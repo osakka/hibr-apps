@@ -20,9 +20,9 @@
 
 strict
 
-# needs: lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube
+# needs: lib/webcfg, lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube
 # replaces: apps/youtube apps/tubi apps/bilibili apps/video-library
-app video "Video Player, every site in one player" 1.10
+app video "Video Player, every site in one player" 1.11
 # part: control-panel/videoset.hibr
 # part: lang/video.ar.json
 # modules: web
@@ -66,7 +66,7 @@ fn vp_carry(new, ok) {
 		v=${DT_CONFJ["settings"]["${o}_${new#VP_}"]-}
 		[ -n "$v" ] || continue
 		case " $ok " in
-		*" $v "*) declare -g "$new=$v"; return 0 ;;
+		*" $v "*) dt_set "$new" "$v"; return 0 ;;
 		esac
 	done
 	return 0
@@ -81,7 +81,7 @@ fn vp_carrygeo() {
 	case $v in
 	"" | *[!0-9\ ]*) return 0 ;;
 	esac
-	declare -g "VP_MINIGEO=$v"
+	dt_set VP_MINIGEO "$v"
 	return 0
 }
 # LEGACY-END
@@ -196,7 +196,7 @@ VP_CSS='html,body{overflow:hidden!important;background:#000!important}video{posi
 VP_CAPS=
 fn vp_has(c) {
 	if [ -z "$VP_CAPS" ]; then
-		dt_has bw_cfg && bw_cfg webkit
+		wc_cfg webkit
 		VP_CAPS := web caps 2> /dev/null
 	fi
 	case " $VP_CAPS " in *" $c "*) return 0 ;; esac
@@ -230,7 +230,7 @@ fn vp_tab(int id, which) {
 	local t=${VP[$id]["$which"]}
 
 	if [ -z "$t" ]; then
-		dt_has bw_cfg && bw_cfg webkit
+		wc_cfg webkit
 		t := web open 2> /dev/null || {
 			VP[$id]["err"]="No browser engine to reach the site with -- install hibr-browser"
 			return 1
@@ -927,6 +927,16 @@ fn vp_sitekey(int id, key) {
 	$fn "$id" "$key"
 }
 
+# The window's frame and its shadow: the desktop owns the window record, so the player asks (dt_winframe, dt_winshadow: told, its own windows only; hibr 0.99.560).
+fn vp_winframe(int id, how) {
+	dt_winframe "$id" "$how"
+}
+
+# on is 1 or 0.
+fn vp_winshadow(int id, on) {
+	if [ "$on" = 1 ]; then dt_winshadow "$id" on; else dt_winshadow "$id" off; fi
+}
+
 # The mini player: only the picture, in a small window with no border,
 # title or bar, kept in view on every workspace and moved by dragging it.
 # A double click or escape goes back to the full player, where it was;
@@ -939,12 +949,10 @@ fn vp_mini(int id) {
 		vp_minikeep "$id"
 		read -ra was <<< "${VP[$id]["norm"]}"
 		VP[$id]["mini"]=
-		DT[$id]["chrome"]=
-		DT[$id]["noshadow"]=
-		[ "${was[4]}" = 1 ] || { command -v dt_sticky > /dev/null && dt_sticky "$id" 0; }
+		vp_winframe "$id" full
+		vp_winshadow "$id" 1
+		[ "${was[4]}" = 1 ] || { dt_sticky "$id" 0; }
 		if [ "${#was[@]}" -ge 4 ]; then
-			DT[$id]["row"]=${was[0]}
-			DT[$id]["col"]=${was[1]}
 			dt_resize "$id" "${was[2]}" "${was[3]}"
 			dt_move "$id" "${was[0]}" "${was[1]}"
 		fi
@@ -974,12 +982,9 @@ fn vp_mini(int id) {
 		w=${g[3]}
 	fi
 	VP[$id]["mini"]=1
-	DT[$id]["chrome"]=none
-	DT[$id]["noshadow"]=
-	[ "${VP_MINISHADOW:-1}" = 1 ] || DT[$id]["noshadow"]=1
-	command -v dt_sticky > /dev/null && dt_sticky "$id" "${VP_MINISTICKY:-1}"
-	DT[$id]["row"]=$r
-	DT[$id]["col"]=$c
+	vp_winframe "$id" none
+	vp_winshadow "$id" "${VP_MINISHADOW:-1}"
+	dt_sticky "$id" "${VP_MINISTICKY:-1}"
 	dt_resize "$id" "$h" "$w"
 	dt_move "$id" "$r" "$c"
 	VP[$id]["sized"]=
@@ -1003,16 +1008,16 @@ fn vp_drawmini(int id, int h, int w) {
 # Remember where the mini player is, for the next time it opens.
 fn vp_minikeep(int id) {
 	[ "${VP[$id]["mini"]}" = 1 ] || return 0
-	VP_MINIGEO="${DT[$id]["row"]} ${DT[$id]["col"]} ${DT[$id]["h"]} ${DT[$id]["w"]}"
-	command -v dt_save > /dev/null && dt_save
+	dt_set VP_MINIGEO "${DT[$id]["row"]} ${DT[$id]["col"]} ${DT[$id]["h"]} ${DT[$id]["w"]}"
 }
 
 # The mini player on every workspace or on its own, from its right-click
 # menu, kept for the next time.
 fn vp_ministicky(int id) {
-	if [ "${DT[$id]["sticky"]:-0}" = 1 ]; then VP_MINISTICKY=0; else VP_MINISTICKY=1; fi
-	command -v dt_sticky > /dev/null && dt_sticky "$id" "$VP_MINISTICKY"
-	command -v dt_save > /dev/null && dt_save
+	local s=1
+	[ "${DT[$id]["sticky"]:-0}" = 1 ] && s=0
+	dt_set VP_MINISTICKY "$s"
+	dt_sticky "$id" "$s"
 }
 
 # A mini player already open takes the settings as Control Panel changes
@@ -1022,19 +1027,18 @@ vp_miniapply() {
 
 	for id in "${!VP[@]}"; do
 		[ "${VP[$id]["mini"]}" = 1 ] || continue
-		DT[$id]["noshadow"]=
-		[ "${VP_MINISHADOW:-1}" = 1 ] || DT[$id]["noshadow"]=1
-		command -v dt_sticky > /dev/null && dt_sticky "$id" "${VP_MINISTICKY:-1}"
+		vp_winshadow "$id" "${VP_MINISHADOW:-1}"
+		dt_sticky "$id" "${VP_MINISTICKY:-1}"
 	done
 	dt_want 10
 }
 
 # Its shadow, on or off, from the same menu.
 fn vp_minishadow(int id) {
-	if [ "${VP_MINISHADOW:-1}" = 1 ]; then VP_MINISHADOW=0; else VP_MINISHADOW=1; fi
-	DT[$id]["noshadow"]=
-	[ "$VP_MINISHADOW" = 1 ] || DT[$id]["noshadow"]=1
-	command -v dt_save > /dev/null && dt_save
+	local s=1
+	[ "${VP_MINISHADOW:-1}" = 1 ] && s=0
+	dt_set VP_MINISHADOW "$s"
+	vp_winshadow "$id" "$s"
 	dt_want 10
 }
 
@@ -2020,7 +2024,7 @@ fn video_resume(int id) {
 	local k=${VP[$id]["kind"]} a=${VP[$id]["arg"]} h=${VP[$id]["head"]}
 
 	[ "${VP[$id]["mini"]}" = 1 ] && vp_mini "$id"
-	[ "${DT[$id]["chrome"]}" = none ] && DT[$id]["chrome"]=
+	[ "${DT[$id]["chrome"]}" = none ] && vp_winframe "$id" full
 
 	VP[$id]["view"]=list
 	VP[$id]["st"]=
@@ -3067,13 +3071,12 @@ vp_mode() {
 
 	while [ "$i" -lt "$n" ]; do
 		if [ "${VP_MODES[$i]}" = "$VP_MODE" ]; then
-			VP_MODE=${VP_MODES[$(( (i + 1) % n ))]}
+			dt_set VP_MODE "${VP_MODES[$(( (i + 1) % n ))]}"
 			break
 		fi
 		i=$((i + 1))
 	done
-	[ "$i" -lt "$n" ] || VP_MODE=${VP_MODES[0]}
-	command -v dt_save > /dev/null && dt_save
+	[ "$i" -lt "$n" ] || dt_set VP_MODE "${VP_MODES[0]}"
 	return 0
 }
 
@@ -3268,11 +3271,9 @@ video_menus() {
 }
 
 fn vp_setmode(v) {
-	VP_MODE=$v
-	command -v dt_save > /dev/null && dt_save
+	dt_set VP_MODE "$v"
 }
 
 vp_autonext() {
-	if [ "$VP_AUTONEXT" = 1 ]; then VP_AUTONEXT=0; else VP_AUTONEXT=1; fi
-	command -v dt_save > /dev/null && dt_save
+	if [ "$VP_AUTONEXT" = 1 ]; then dt_set VP_AUTONEXT 0; else dt_set VP_AUTONEXT 1; fi
 }

@@ -1,0 +1,56 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# webcfg -- what the web engine is started with, for whichever app starts it: the Browser, and the video apps that play a site in a page of their own (Video Player). It was
+# the Browser's `bw_cfg`, which the Video Player called when the Browser was installed; an app in a process of its own has its own web module and its own engine, so each
+# says what that engine is to do, and says it the same way, from this one place. It holds no state of an app's: the settings it reads are the Browser's kept ones (BW_ENGINE, BW_PROGRAM,
+# BW_ARGS, BW_RTC, BW_GPU, BW_PROFILE), and the page for a load that failed is the caller's (the second argument), since it is the caller's look.
+#
+# A library of the catalogue (kind `lib`): installed to <scope>/lib/webcfg.hibr, and named by an app with `# needs: lib/webcfg`.
+#
+# WC_API 1: wc_has, wc_cfg.
+
+strict
+
+app webcfg "The web engine's start-up settings, for the Browser and the video apps" 1.0
+
+WEBCFG_LIBDONE=1
+WC_API=1
+WC_CAPS=
+
+# What the engine can do, as `web caps` says it, asked the first time (both engines' modules answer it).
+fn wc_has(c) {
+	[ -n "$WC_CAPS" ] || WC_CAPS := web caps 2> /dev/null
+	case " $WC_CAPS " in *" $c "*) return 0 ;; esac
+	return 1
+}
+
+# The engine's start-up settings, to be set before the first `web open`. ENGINE names the one to open tabs in (the Browser's own choice when left out; the video apps say
+# webkit, which plays video; ERRPAGE the caller's template for a failed load): chromium is told its program and flags, WebKit has none. An engine that is not there is an error when
+# the tab opens, not a fall-through.
+fn wc_cfg(engine = "", errpage = "") {
+	local x
+
+	if wc_has config; then
+		web config browser "${BW_PROGRAM-}"
+		web config args "${BW_ARGS-}"
+	fi
+	# An older module takes the empty word as nothing to change, a newer one as back to the default.
+	case ${engine:-${BW_ENGINE-auto}} in
+	webkit) web config engine wpe 2> /dev/null ;;
+	light) web config engine lx 2> /dev/null ;;
+	*) web config engine "" 2> /dev/null ;;
+	esac
+	# The page shown for a load that failed or a refused certificate: the caller's own template. An engine or module that does not know it says so, and is left alone.
+	[ -n "$errpage" ] && web config errorpage "$errpage" 2> /dev/null
+	# Calls and meetings need the page's process to have the machine's network, which this engine's sandbox takes away unless asked; off by default, and used when the engine
+	# next starts.
+	if wc_has webrtc; then
+		x=off; [ "${BW_RTC-0}" = 1 ] && x=on
+		web config webrtc "$x"
+	fi
+	wc_has gpu && web config gpu "${BW_GPU-off}" 2> /dev/null
+	web config profile "${BW_PROFILE-}"
+	wc_has notetab && web config notetab on 2> /dev/null
+	return 0
+}

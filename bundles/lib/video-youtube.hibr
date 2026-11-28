@@ -10,7 +10,7 @@
 
 strict
 
-app video-youtube "Video: YouTube, a site for the Video player" 1.7
+app video-youtube "Video: YouTube, a site for the Video player" 1.8
 
 VIDEO_YOUTUBE_LIBDONE=1
 
@@ -30,12 +30,12 @@ VY_AUTOSKIP="${VY_AUTOSKIP-0}"
 # What YouTube's own app saved (YT_QUALITY, YT_CAPTIONS) carries over once: a name with no saved value of its own takes the old one, if it is a choice here.
 if command -v dt_keep > /dev/null; then
 	if [ -z "${DT_CONFJ["settings"]["VY_CAPTIONS"]+x}" ]; then
-		case ${DT_CONFJ["settings"]["YT_CAPTIONS"]-} in 0 | 1) VY_CAPTIONS=${DT_CONFJ["settings"]["YT_CAPTIONS"]} ;; esac
+		case ${DT_CONFJ["settings"]["YT_CAPTIONS"]-} in 0 | 1) dt_set VY_CAPTIONS "${DT_CONFJ["settings"]["YT_CAPTIONS"]}" ;; esac
 	fi
 	if [ -z "${DT_CONFJ["settings"]["VY_QUALITY"]+x}" ]; then
 		VY_OLDQ=${DT_CONFJ["settings"]["YT_QUALITY"]-}
 		case $VY_OLDQ in
-		auto | 144p | 240p | 360p | 480p | 720p | 1080p | 1440p | 2160p | tiny | small | medium | large | hd720 | hd1080 | hd1440 | hd2160 | highres) VY_QUALITY=$VY_OLDQ ;;
+		auto | 144p | 240p | 360p | 480p | 720p | 1080p | 1440p | 2160p | tiny | small | medium | large | hd720 | hd1080 | hd1440 | hd2160 | highres) dt_set VY_QUALITY "$VY_OLDQ" ;;
 		esac
 	fi
 fi
@@ -399,9 +399,9 @@ fn vy_setget(key) {
 }
 fn vy_setset(key, value) {
 	case $key in
-	quality) VY_QUALITY=$value ;;
-	captions) [ "$value" = on ] && VY_CAPTIONS=1 || VY_CAPTIONS=0 ;;
-	autoskip) [ "$value" = on ] && VY_AUTOSKIP=1 || VY_AUTOSKIP=0 ;;
+	quality) dt_set VY_QUALITY "$value" ;;
+	captions) if [ "$value" = on ]; then dt_set VY_CAPTIONS 1; else dt_set VY_CAPTIONS 0; fi ;;
+	autoskip) if [ "$value" = on ]; then dt_set VY_AUTOSKIP 1; else dt_set VY_AUTOSKIP 0; fi ;;
 	esac
 	return 0
 }
@@ -486,8 +486,7 @@ fn vy_qapply() {
 
 # Set the quality and tell every player playing now. Kept for next time as well.
 fn vy_setquality(q) {
-	VY_QUALITY=$q
-	command -v dt_save > /dev/null && dt_save
+	dt_set VY_QUALITY "$q"
 	vy_qapply
 	dt_want 10
 }
@@ -513,11 +512,11 @@ fn vy_quality(int id = 0, int dir = 1) {
 
 # Captions on or off: kept for next time, and told to the player playing now.
 fn vy_captions(int id = 0) {
-	if [ "$VY_CAPTIONS" = 1 ]; then VY_CAPTIONS=0; else VY_CAPTIONS=1; fi
-	command -v dt_save > /dev/null && dt_save
-	local w x
+	local w x c=1
+	[ "$VY_CAPTIONS" = 1 ] && c=0
+	dt_set VY_CAPTIONS "$c"
 	if [ "$id" != 0 ]; then
-		if [ "$VY_CAPTIONS" = 1 ]; then x := dt_tr "Captions on"; else x := dt_tr "Captions off"; fi
+		if [ "$c" = 1 ]; then x := dt_tr "Captions on"; else x := dt_tr "Captions off"; fi
 		vp_flash "$id" "$x"
 	fi
 	w := vy_ccword
@@ -528,8 +527,7 @@ fn vy_captions(int id = 0) {
 }
 
 fn vy_setautoskip() {
-	if [ "${VY_AUTOSKIP:-0}" = 1 ]; then VY_AUTOSKIP=0; else VY_AUTOSKIP=1; fi
-	command -v dt_save > /dev/null && dt_save
+	if [ "${VY_AUTOSKIP:-0}" = 1 ]; then dt_set VY_AUTOSKIP 0; else dt_set VY_AUTOSKIP 1; fi
 	return 0
 }
 

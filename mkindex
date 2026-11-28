@@ -605,6 +605,15 @@ ENTHIBR["system/clipboard"]=0.99.560
 ENTHIBR["system/tasks"]=0.99.560
 ENTHIBR["system/notifications"]=0.99.560
 ENTHIBR["apps/quran"]=0.99.560
+# 2026-11-28 (ADR 0050, hibr 0.99.560): the Browser and the Video Player run in a process of their own. The Browser takes the vault's login from dt_vwget's own answer (not the
+# desktop's DT_VWOUT); the engine's start-up settings are lib/webcfg, which both apps need (the Video Player asked the Browser's bw_cfg before); the Video Player moves its mini
+# window with dt_move/dt_resize/dt_sticky and asks for its frame and shadow with dt_winframe/dt_winshadow; every kept setting is written with dt_set (also the YouTube and Bilibili
+# libraries'); the Browser's Boxer calls go through dt_offers/dt_instcall.
+ENTHIBR["lib/webcfg"]=0.99.560
+ENTHIBR["apps/browser"]=0.99.560
+ENTHIBR["apps/video"]=0.99.560
+ENTHIBR["lib/video-youtube"]=0.99.560
+ENTHIBR["lib/video-bilibili"]=0.99.560
 # And the release whose `apps` has a `mods` kind at all, and whose shell
 # has a module directory of the person's own to put one in (ADR 0044,
 # Gitea #221). Before it there was nowhere for a module to land and `apps`

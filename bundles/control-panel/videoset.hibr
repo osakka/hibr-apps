@@ -10,17 +10,17 @@
 
 strict
 
-app videoset "The Control Panel pane for the Video Player" 1.2
+app videoset "The Control Panel pane for the Video Player" 1.3
 command -v cp_pane > /dev/null && cp_pane videoset "Video Player" "▶" app
 
 # follow is Control Panel > Pictures, which is the one setting meant to reach every picture the desktop draws; the rest say outright.
 VS_MODES=(follow half ascii mono pixels)
 
 # the setters of the dropdowns: (id, value[, which row of many])
-fn cp_set_vpmode(int? id = "", value = "") { VP_MODE=$value; cp_save; }
-fn vs_set_hubpar(int? id = "", value = "") { VP_HUBPAR=$value; cp_save; }
-fn vs_set_hubsecs(int? id = "", value = "") { VP_HUBSECS=$value; cp_save; }
-fn vs_set_keep(int? id = "", value = "") { VP_KEEP=$value; cp_save; }
+fn cp_set_vpmode(int? id = "", value = "") { dt_set VP_MODE "$value"; }
+fn vs_set_hubpar(int? id = "", value = "") { dt_set VP_HUBPAR "$value"; }
+fn vs_set_hubsecs(int? id = "", value = "") { dt_set VP_HUBSECS "$value"; }
+fn vs_set_keep(int? id = "", value = "") { dt_set VP_KEEP "$value"; }
 
 # A site moved to a place in the order (1 is first): the order is kept, and the player's own list of sites follows at once.
 fn vs_set_prio(int? id = "", value = "", site = "") {
@@ -35,9 +35,8 @@ fn vs_set_prio(int? id = "", value = "", site = "") {
 		[ "$i" = "$pos" ] && out+=("$site")
 		[ "$i" -lt "${#rest[@]}" ] && out+=("${rest[$i]}")
 	done
-	VP_SITEORDER="${out[*]}"
+	dt_set VP_SITEORDER "${out[*]}"
 	dt_needs video vp_sites_check && vp_sites_check
-	cp_save
 	return 0
 }
 
@@ -176,7 +175,7 @@ fn videoset_rows(int w) {
 
 # A switch pressed, an action asked for.
 fn videoset_do(int? w = "", k = "", int? dir = "") {
-	local v ps site key p
+	local v ps site key p so ho
 
 	case $k in
 	ps:*)
@@ -197,16 +196,16 @@ fn videoset_do(int? w = "", k = "", int? dir = "") {
 	siteuse:*)
 		v=${k#siteuse:}
 		case " ${VP_SITEOFF-} " in
-		*" $v "*) VP_SITEOFF=" ${VP_SITEOFF-} "; VP_SITEOFF=${VP_SITEOFF// $v / }; VP_SITEOFF=${VP_SITEOFF# }; VP_SITEOFF=${VP_SITEOFF% }; VP_SITEOFF=${VP_SITEOFF//  / } ;;
-		*) VP_SITEOFF="${VP_SITEOFF:+$VP_SITEOFF }$v" ;;
+		*" $v "*) so=" ${VP_SITEOFF-} "; so=${so// $v / }; so=${so# }; so=${so% }; dt_set VP_SITEOFF "${so//  / }" ;;
+		*) dt_set VP_SITEOFF "${VP_SITEOFF:+$VP_SITEOFF }$v" ;;
 		esac
 		dt_needs video vp_sites_check && vp_sites_check
 		;;
 	hubsite:*)
 		v=${k#hubsite:}
 		case " ${VP_HUBOFF-} " in
-		*" $v "*) VP_HUBOFF=" ${VP_HUBOFF-} "; VP_HUBOFF=${VP_HUBOFF// $v / }; VP_HUBOFF=${VP_HUBOFF# }; VP_HUBOFF=${VP_HUBOFF% }; VP_HUBOFF=${VP_HUBOFF//  / } ;;
-		*) VP_HUBOFF="${VP_HUBOFF:+$VP_HUBOFF }$v" ;;
+		*" $v "*) ho=" ${VP_HUBOFF-} "; ho=${ho// $v / }; ho=${ho# }; ho=${ho% }; dt_set VP_HUBOFF "${ho//  / }" ;;
+		*) dt_set VP_HUBOFF "${VP_HUBOFF:+$VP_HUBOFF }$v" ;;
 		esac
 		;;
 	histclear:all) dt_needs video vp_histclear_all && vp_histclear_all ;;

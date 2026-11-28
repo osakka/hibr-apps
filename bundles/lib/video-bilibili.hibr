@@ -10,7 +10,7 @@
 
 strict
 
-app video-bilibili "Video: Bilibili, a site for the Video player" 1.5
+app video-bilibili "Video: Bilibili, a site for the Video player" 1.6
 
 VIDEO_BILIBILI_LIBDONE=1
 
@@ -168,8 +168,7 @@ fn vb_quality(int id = 0, int dir = 1) {
 	return 0
 }
 fn vb_setquality(q) {
-	VB_QUALITY=$q
-	command -v dt_save > /dev/null && dt_save
+	dt_set VB_QUALITY "$q"
 	return 0
 }
 fn vb_key(int id, key) {

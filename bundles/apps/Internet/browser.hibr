@@ -50,7 +50,8 @@
 
 strict
 
-app browser "The web, in a window" 2.58
+# needs: lib/webcfg
+app browser "The web, in a window" 2.59
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -187,41 +188,11 @@ bw_watch() {
 	return 0
 }
 
-# What the engine is started with, for whichever window starts it -- the
-# YouTube player asks for this too, since the two share one engine.  Chromium
-# is told its program and flags; WebKit has none. An engine can be named
-# (the Browser's own choice otherwise).
+# What the engine is started with, for whichever window starts it: lib/webcfg says it (the video apps ask it the same way), with this Browser's own page for a
+# load that failed or a refused certificate.
 bw_cfg() {
-	local x
-	if bw_has config; then
-		web config browser "$BW_PROGRAM"
-		web config args "$BW_ARGS"
-	fi
-	# Which engine a new tab opens in (Control Panel > Browser); an engine
-	# that is not there is an error when the tab opens, not a fall-through.
-	# An older module takes the empty word as nothing to change, a newer one as
-	# back to the default; the YouTube player names webkit, which plays video.
-	case ${1-$BW_ENGINE} in
-	webkit) web config engine wpe 2> /dev/null ;;
-	light) web config engine lx 2> /dev/null ;;
-	*) web config engine "" 2> /dev/null ;;
-	esac
-	# The page shown for a load that failed or a refused certificate: this
-	# Browser's own template (bw_errtemplate), the same look as its other pages.
-	# An engine or module that does not know it says so, and is left alone.
 	[ -n "$BW_ERRPAGE" ] || bw_errtemplate
-	[ -n "$BW_ERRPAGE" ] && web config errorpage "$BW_ERRPAGE" 2> /dev/null
-	# Calls and meetings need the page's process to have the machine's network,
-	# which this engine's sandbox takes away unless asked; off by default, and
-	# used when the engine next starts.
-	if bw_has webrtc; then
-		x=off; [ "$BW_RTC" = 1 ] && x=on
-		web config webrtc "$x"
-	fi
-	bw_has gpu && web config gpu "${BW_GPU:-off}" 2> /dev/null
-	web config profile "$BW_PROFILE"
-	bw_has notetab && web config notetab on 2> /dev/null
-	return 0
+	wc_cfg "${1-}" "$BW_ERRPAGE"
 }
 
 # What the engine can do, asked once it is there; both engines' modules answer
@@ -893,8 +864,7 @@ fn bw_askanswer(int id, how) {
 		# with the network, which asks again and is answered by what was kept.
 		# A Clean Window keeps nothing for a site, so there it asks once more.
 		web permans "$k" deny 2> /dev/null
-		BW_RTC=1
-		command -v dt_save > /dev/null && dt_save
+		dt_set BW_RTC 1
 		web config webrtc on 2> /dev/null
 		if [ "${BW[$id]["clean"]-}" != 1 ]; then
 			if [ "$w" = camera+microphone ]; then
@@ -1555,6 +1525,7 @@ fn browser_draw(int id, int h, int w, int row, int col) {
 	bw_body "$id" "$t" "$h" "$w" "$pt" "$ph"
 	bw_movecheck "$id" "$t"
 	bw_vaultdone "$id" "$t"
+	bw_otptick "$id" "$t"
 	bw_histnote "$id" "$t"
 	if [ "$sr" = 1 ]; then
 		dt_searchdraw "$id" "$h" "$w"
@@ -1596,7 +1567,7 @@ fn bw_drawkey(int id) {
 	local t=${BW[$id]["cur"]} n k x
 
 	bw_tabs "$id"
-	k="$t|${BW_TABS[*]}|${DT[$id]["h"]}x${DT[$id]["w"]}|${BW[$id]["aed"]:-0}|${BW[$id]["abuf"]}|$DT_FACE $DT_IMGMODE $BW_MODE|${BW[$id]["sized"]}"
+	k="$t|${BW_TABS[*]}|${BW[$id]["tsc"]:-0}|${DT[$id]["h"]}x${DT[$id]["w"]}|${BW[$id]["aed"]:-0}|${BW[$id]["abuf"]}|$DT_FACE $DT_IMGMODE $BW_MODE|${BW[$id]["sized"]}"
 	if [ -n "$t" ]; then
 		for n in "${BW_TABS[@]}"; do
 			x := web title "$n" now 2> /dev/null || x=
@@ -1637,6 +1608,7 @@ fn browser_dirty(int id) {
 	# draws the window (a window left alone would keep it on for ever)
 	bw_movecheck "$id" "$t"
 	bw_vaultdone "$id" "$t"
+	bw_otptick "$id" "$t"
 	bw_atpoll "$id"
 	bw_activity
 	bw_memwatch
@@ -1669,13 +1641,13 @@ fn browser_dirty(int id) {
 	return 1
 }
 
-# The tab strip on row 1: each tab, its close box, and + for another.
+# The tab strip on row 1: each tab, its close box, and + for another. Tabs that do not fit are
+# scrolled: arrows at the strip's ends (and the wheel over it) move the first one shown, and the
+# tab that became the current one is brought into view.
 fn bw_strip(int id, t, int w) {
-	local x=1 n tt lab g=${GL[vline]} sm
+	local x=1 n tt lab g=${GL[vline]} sm i=0 cur=-1 cnt s k used fits r avail pass
+	local -a labs ids
 
-	console pen "$DT_DIM" "$DT_WELL"
-	lab := str repeat " " "$w"
-	console put -p "w$id" 1 1 "$lab"
 	for n in "${BW_TABS[@]}"; do
 		tt := web title "$n" now 2> /dev/null
 		[ -n "$tt" ] || tt := web url "$n" 2> /dev/null
@@ -1683,8 +1655,56 @@ fn bw_strip(int id, t, int w) {
 		tt=${tt:0:18}
 		sm := bw_soundmark "$n"
 		[ -n "$sm" ] && tt="$sm $tt"
-		lab=" $tt ${GL[cross]} "
-		[ $((x + ${#lab})) -gt $((w - 3)) ] && break
+		labs[i]=" $tt ${GL[cross]} "
+		ids[i]=$n
+		[ "$n" = "$t" ] && cur=$i
+		i=$((i + 1))
+	done
+	cnt=$i
+	s=${BW[$id]["tsc"]:-0}
+	[ "$s" -ge "$cnt" ] && s=$((cnt - 1))
+	[ "$s" -lt 0 ] && s=0
+	# a tab that has just become the current one is shown; the arrows and the wheel are free to move away from it
+	if [ "${BW[$id]["tcur"]-}" != "$t" ]; then
+		BW[$id]["tcur"]=$t
+		[ "$cur" -ge 0 ] && [ "$cur" -lt "$s" ] && s=$cur
+	else
+		cur=-1
+	fi
+	while :; do
+		avail=$((w - 4))
+		[ "$s" -gt 0 ] && avail=$((avail - 3))
+		r=0
+		for pass in 0 1; do
+			fits=0
+			used=0
+			for ((k = s; k < cnt; k++)); do
+				[ $((used + ${#labs[k]} + 1)) -gt $((avail - r)) ] && break
+				used=$((used + ${#labs[k]} + 1))
+				fits=$((fits + 1))
+			done
+			[ $((s + fits)) -ge "$cnt" ] && break
+			r=3
+		done
+		[ "$fits" -lt 1 ] && fits=1
+		# the current tab past the last one shown: the first one moves on
+		[ "$cur" -lt 0 ] || [ "$cur" -lt $((s + fits)) ] || [ "$s" -ge "$cur" ] && break
+		s=$((s + 1))
+	done
+	BW[$id]["tsc"]=$s
+	BW[$id]["tmore"]=
+	console pen "$DT_DIM" "$DT_WELL"
+	lab := str repeat " " "$w"
+	console put -p "w$id" 1 1 "$lab"
+	if [ "$s" -gt 0 ]; then
+		console pen "$DT_ACTIVE" "$DT_WELL" bold
+		console put -p "w$id" 1 "$x" " ${GL[larr]} "
+		dt_wreg "$id" 1 "$x" 3 tabprev
+		x=$((x + 3))
+	fi
+	for ((k = s; k < s + fits && k < cnt; k++)); do
+		n=${ids[k]}
+		lab=${labs[k]}
 		if [ "$n" = "$t" ]; then
 			console pen "$DT_INK" "$DT_FACE" bold
 		else
@@ -1698,6 +1718,13 @@ fn bw_strip(int id, t, int w) {
 		console put -p "w$id" 1 "$x" "$g"
 		x=$((x + 1))
 	done
+	if [ $((s + fits)) -lt "$cnt" ]; then
+		BW[$id]["tmore"]=1
+		console pen "$DT_ACTIVE" "$DT_WELL" bold
+		console put -p "w$id" 1 "$x" " ${GL[rarr]} "
+		dt_wreg "$id" 1 "$x" 3 tabnext
+		x=$((x + 3))
+	fi
 	# A web app is an application: the strip a page's own window brings has no New Tab button
 	if [ -z "${BW[$id]["app"]-}" ]; then
 		console pen "$DT_ACTIVE" "$DT_WELL" bold
@@ -2230,6 +2257,8 @@ fn browser_click(int id, int r, int c, btn = "") {
 	close:*) bw_closetab "$id" "${tag#close:}"; return 0 ;;
 	ask:*) bw_askanswer "$id" "${tag#ask:}"; return 0 ;;
 	newtab) [ -z "${BW[$id]["app"]-}" ] && bw_newtab "$id"; return 0 ;;
+	tabprev) BW[$id]["tsc"]=$((${BW[$id]["tsc"]:-0} - 1)); return 0 ;;
+	tabnext) BW[$id]["tsc"]=$((${BW[$id]["tsc"]:-0} + 1)); return 0 ;;
 	back) BW[$id]["aed"]=; [ -n "$t" ] && web back "$t" 2> /dev/null; return 0 ;;
 	forward) BW[$id]["aed"]=; [ -n "$t" ] && web forward "$t" 2> /dev/null; return 0 ;;
 	reload) BW[$id]["aed"]=; [ -n "$t" ] && web reload "$t"; return 0 ;;
@@ -2604,31 +2633,95 @@ fn bw_vaultfill(int id) {
 
 # One login, by the vault's id, into the window's page.
 fn bw_vaultfillid(item) {
-	local id=$BW_VWWIN t h u p
+	local id=$BW_VWWIN t h u p c
 
 	[ -n "$id" ] && [ -n "${BW[$id]["tabs"]+x}" ] || return 0
 	t=${BW[$id]["cur"]}
 	# the site as the page said it: empty for a file, which the engine checks as it checks a host
 	[ -n "$t" ] && [ -n "${BW[$id]["vwhost"]+x}" ] || return 0
 	h=${BW[$id]["vwhost"]}
-	dt_vwget username "$item" || { dt_notep high "The vault could not give that login"; return 0; }
-	u=$DT_VWOUT
-	DT_VWOUT=
-	dt_vwget password "$item" || { u=; dt_notep high "The vault could not give that login"; return 0; }
-	p=$DT_VWOUT
-	DT_VWOUT=
+	u := dt_vwget username "$item" || { dt_notep high "The vault could not give that login"; return 0; }
+	p := dt_vwget password "$item" || { u=; dt_notep high "The vault could not give that login"; return 0; }
 	web fill "$t" "$h" "$u" "$p" 2> /dev/null
 	u=
 	p=
 	BW[$id]["fillwait"]=1
 	BW[$id]["fillat"]=$EPOCHSECONDS
-	# a two-factor code, where the login has one, to the clipboard for the page's next field
-	if dt_vwget totp "$item" 2> /dev/null && [ -n "$DT_VWOUT" ]; then
-		DT_VWOUT=
-		dt_vwcopy totp "$item"
+	# a two-factor code, where the login has one: put into the page's code field when it shows one (bw_otptick; asked of the vault at that moment, not now, since it is good for
+	# about thirty seconds); an engine that cannot (no `fillcode` in `web caps`) is left with the code on the clipboard for the page's next field
+	c := dt_vwget totp "$item" 2> /dev/null || c=
+	if [ -n "$c" ]; then
+		c=
+		if bw_has fillcode; then
+			BW[$id]["otpitem"]=$item
+			BW[$id]["otphost"]=$h
+			BW[$id]["otpat"]=$EPOCHSECONDS
+			BW[$id]["otpstep"]=
+		else
+			dt_vwcopy totp "$item"
+		fi
 	fi
-	DT_VWOUT=
 	dt_want 10
+	return 0
+}
+
+# The vault's one-time code, for a login that has one, into the page's code field when the page shows one: looked for once a second for two minutes after the password went in (the
+# engine looks and says; the vault is asked for a code only when there is a field), put in once, said in the status line, never shown or kept.
+fn bw_otptick(int id, t) {
+	local it=${BW[$id]["otpitem"]-} r c
+
+	[ -n "$it" ] && [ -n "$t" ] || return 0
+	if [ $((EPOCHSECONDS - ${BW[$id]["otpat"]:-0})) -gt 120 ]; then
+		BW[$id]["otpitem"]=
+		return 0
+	fi
+	# the password's own answer first
+	[ "${BW[$id]["fillwait"]-}" = 1 ] && return 0
+	case ${BW[$id]["otpstep"]-} in
+	"")
+		if [ "${BW[$id]["otpl"]:-0}" = "$EPOCHSECONDS" ]; then
+			dt_want 500
+			return 0
+		fi
+		BW[$id]["otpl"]=$EPOCHSECONDS
+		if ! web fillcode "$t" "${BW[$id]["otphost"]}" - 2> /dev/null; then
+			BW[$id]["otpitem"]=
+			return 0
+		fi
+		BW[$id]["otpstep"]=look
+		dt_want 100
+		;;
+	look)
+		if ! r := web filled "$t" 2> /dev/null; then
+			dt_want 100
+			return 0
+		fi
+		BW[$id]["otpstep"]=
+		case $r in
+		found)
+			c := dt_vwget totp "$it" 2> /dev/null || c=
+			if [ -n "$c" ] && web fillcode "$t" "${BW[$id]["otphost"]}" "$c" 2> /dev/null; then
+				BW[$id]["otpstep"]=fill
+				dt_want 100
+			else
+				BW[$id]["otpitem"]=
+			fi
+			c=
+			;;
+		moved) BW[$id]["otpitem"]= ;;
+		*) dt_want 1000 ;;
+		esac
+		;;
+	fill)
+		if ! r := web filled "$t" 2> /dev/null; then
+			dt_want 100
+			return 0
+		fi
+		BW[$id]["otpstep"]=
+		BW[$id]["otpitem"]=
+		[ "$r" = ok ] && dt_notep low "Filled the one-time code from the vault"
+		;;
+	esac
 	return 0
 }
 
@@ -2999,6 +3092,16 @@ fn bw_reopenwk(int id, which = "") {
 fn browser_wheel(int id, dir, int r = 0, int c = 0) {
 	local t=${BW[$id]["cur"]}
 
+	# over the tab strip (row 1, where there is one) the wheel scrolls the tabs, not the page
+	bw_tabs "$id"
+	if [ "$r" = 1 ] && [ "${#BW_TABS[@]}" -gt 1 ]; then
+		if [ "$dir" = up ]; then
+			BW[$id]["tsc"]=$((${BW[$id]["tsc"]:-0} - 1))
+		else
+			[ -n "${BW[$id]["tmore"]-}" ] && BW[$id]["tsc"]=$((${BW[$id]["tsc"]:-0} + 1))
+		fi
+		return 0
+	fi
 	[ -n "$t" ] || return 0
 	bw_drawmode
 	if [ "$BW_DRAWN" = text ]; then
@@ -3964,23 +4067,22 @@ fn bw_copyaddr(text) {
 # to the box waiting for it, BWCOVP the file it lands in to that box.
 declare -gA BWCOV BWCOVP BWCOVG
 fn bw_cover(int id, src) {
-	local l g r c
+	local g r c
 	local -a games
 
 	[ -n "$src" ] || return 0
-	# Boxer 1.29 and on fill BX_GAMELIST in-process (bx_gamelist); an older
-	# one prints its boxes (bx_games), read through a file, since $(...) would
-	# fork inside a desktop callback.
+	# The games are Boxer's to list: asked of Boxer's own process (dt_instcall), which answers its boxes, one path to a line
 	local -a boxes
-	if dt_has bx_gamelist; then
-		bx_gamelist 2> /dev/null
-		boxes=("${BX_GAMELIST[@]}")
+	local x
+	if dt_offers bx_gamelist; then
+		x := dt_instcall bx_gamelist 2> /dev/null || x=
 	else
-		l=${XDG_RUNTIME_DIR:-/tmp}/hibr-browser-games.$$
-		bx_games > "$l" 2> /dev/null
-		mapfile -t boxes < "$l"
-		rm -f "$l"
+		x=
 	fi
+	while [ -n "$x" ]; do
+		boxes+=("${x%%$'\n'*}")
+		if [[ $x == *$'\n'* ]]; then x=${x#*$'\n'}; else x=; fi
+	done
 	BWCOVG=()
 	for g in "${boxes[@]}"; do
 		[ -n "$g" ] || continue
@@ -4052,7 +4154,7 @@ fn bw_coverdone(how, f, why) {
 	title=${title%.gamebox}
 	if [ "$how" != done ]; then
 		dt_notep high "The picture for %s did not download: %s" "$title" "${why:-no reason given}"
-	elif bx_setcover "$box" "$f" 2> /dev/null; then
+	elif dt_instcall bx_setcover "$box" "$f" 2> /dev/null; then
 		dt_notep normal "%s has a new cover" "$title"
 	else
 		dt_notep high "Boxer could not use that picture as the cover of %s" "$title"
@@ -4133,7 +4235,7 @@ fn browser_context(int? id = "") {
 		dt_item "Copy Image Address" d bw_copyaddr "$BW_AT_SRC"
 		bw_tabhas "$t" download && dt_item "Save Image As${GL[ellipsis]}" v bw_saveurl "$id" "$BW_AT_SRC"
 		# Boxer loaded: the picture can be a game's box art (bx_setcover).
-		dt_has bx_setcover && bw_tabhas "$t" download &&
+		dt_offers bx_setcover && bw_tabhas "$t" download &&
 			dt_item "Use as Cover for a Game${GL[ellipsis]}" g bw_cover "$id" "$BW_AT_SRC"
 		dt_sep
 		;;

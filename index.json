@@ -234,23 +234,24 @@
     },
     "apps/browser": {
       "title": "Browser",
-      "version": "2.58",
+      "version": "2.59",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "b9c243ef0bc3bf1859347c66f4be7db638b2ecb4b3c1c4cdc5d70dbe66d125d7",
+      "sha256": "8ed95f44db3a36ef549c4876c6ec648bb5fab9d64df92e98fb207355b0b8e1a4",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "browser",
-      "hibr": "0.99.534",
+      "hibr": "0.99.560",
       "modules": "web",
+      "needs": "lib/webcfg",
       "dir": "Internet",
       "parts": [
         {
           "kind": "control-panel",
           "as": "browserset.hibr",
           "path": "bundles/control-panel/browserset.hibr",
-          "sha256": "de84f9f46509f040eb917a2b7d2552c5391cba451934496d1399250665003a5c"
+          "sha256": "d12979caa9d3267952bccf49ddac7d0f346cd8adb1b4da9d7c6156913254f466"
         },
         {
           "kind": "control-panel",
@@ -402,17 +403,17 @@
     },
     "apps/video": {
       "title": "Video Player",
-      "version": "1.10",
+      "version": "1.11",
       "kind": "apps",
       "bundle": "bundles/apps/Sound%20%26%20Video/video.hibr",
-      "sha256": "98866b318018c8f2fdc01494e0a1e4abf0a15dc81f18f74ff92463e35520a9a2",
+      "sha256": "470045fad15b3f7b3c6775c034f45dc5684f69d6cb50ce5d6c55977666ca749e",
       "about": "Video Player, every site in one player\n\nevery video site in one player: YouTube, Tubi, Bilibili and the ones a lib of the catalogue adds (kind `lib`, `lib/video-<site>`). One list (the site's popular or home page, a search, the history, the favourites), one player (the picture drawn as cells or pixels and the sound through the machine's own device, a bar, a clock, resume, the parts of a video, the next one), one set of menus and keys, whichever site a title is from.\n\nNothing here is a client of a site. The site's own page runs in the web module's WebKit engine, which fetches, decodes and plays the video itself; the page the video is in is drawn here and this app drives its one <video>: play and pause, a time, the volume. What only a site knows -- the address of a list, how to read it, how to start a title, what to say to its player -- is its provider's (`lib/video-<site>`, which adds itself to VIDEO_SITES and whose functions this app calls by their prefix). The shared core (lib/videocore) keeps the history, favourites and library lines.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "video",
-      "hibr": "0.99.548",
+      "hibr": "0.99.560",
       "modules": "web",
-      "needs": "lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube",
+      "needs": "lib/webcfg, lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube",
       "replaces": "apps/youtube apps/tubi apps/bilibili apps/video-library",
       "dir": "Sound & Video",
       "parts": [
@@ -420,7 +421,7 @@
           "kind": "control-panel",
           "as": "videoset.hibr",
           "path": "bundles/control-panel/videoset.hibr",
-          "sha256": "e214cbaff4b9aa62c347a9c4d28882d45fa2825734c988e6aabccfa074845b73"
+          "sha256": "991f148a2d9dfcdb080cc8bda93c5a64f275364dbf2fdabe30b206e7484887bd"
         },
         {
           "kind": "lang",
@@ -1706,15 +1707,15 @@
     },
     "lib/video-bilibili": {
       "title": "video-bilibili",
-      "version": "1.5",
+      "version": "1.6",
       "kind": "lib",
       "bundle": "bundles/lib/video-bilibili.hibr",
-      "sha256": "cbbcaafec8c24f7070789f2ec50ddbd94644eb15515371c23e0fecc67a10635d",
+      "sha256": "ecebb9630e617451307125d73ea7bdc75c544fbdd446fa6163e1144e1834c68e",
       "about": "Video: Bilibili, a site for the Video player\n\nBilibili (bilibili.com) for the Video player (apps/video): what only Bilibili knows. A provider lib (kind `lib`): it adds itself to VIDEO_SITES, and the app calls its functions by their prefix, vb_. Bilibili's lists are its own public pages of data (the popular list, a search), which the engine loads like any page and the app reads, after one visit to the site in the window (a search is refused without its cookies). A video is looked up in two steps -- its part, then its file, an MP4 of 720p or 360p that expires, so it is asked for each time one starts -- and played in a small page of this lib's own with one <video> in it. A file the engine cannot reach or play never says so (it stalls): the player gives a title up after thirty seconds. Only ids that look like Bilibili's (BV and letters and digits) are played.",
       "licence": "GPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "video-bilibili",
-      "hibr": "0.99.526"
+      "hibr": "0.99.560"
     },
     "lib/video-bilibilitv": {
       "title": "video-bilibilitv",
@@ -1742,15 +1743,15 @@
     },
     "lib/video-youtube": {
       "title": "video-youtube",
-      "version": "1.7",
+      "version": "1.8",
       "kind": "lib",
       "bundle": "bundles/lib/video-youtube.hibr",
-      "sha256": "bb7a75299915e666b2dec1555327ead371e44c02b7a587ccf4cb69fc362bd59a",
+      "sha256": "293ed7e58332bb2749af46a76d11f2a80fa8cba424e665ce7f3ad6acc30f4b4e",
       "about": "Video: YouTube, a site for the Video player\n\nYouTube (youtube.com) for the Video player (apps/video): what only YouTube knows. A provider lib (kind `lib`): it adds itself to VIDEO_SITES, and the app calls its functions by their prefix, vy_. YouTube's lists (a search, a playlist, a channel) are its own pages' data (ytInitialData), read once the page has made it; a title is YouTube's watch page, which the engine plays itself, cut down to its one <video>; the player is driven through YouTube's own (movie_player) calls. What only YouTube has is here: its adverts (their time and length are not the video's), a page that goes on to another video by itself (followed), its own autoplay switch (turned off, the player's Play Next Automatically is the one), the qualities it offers and its captions.",
       "licence": "GPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "video-youtube",
-      "hibr": "0.99.526"
+      "hibr": "0.99.560"
     },
     "lib/videocore": {
       "title": "videocore",
@@ -1763,6 +1764,18 @@
       "author": "Omar Sakka",
       "name": "videocore",
       "hibr": "0.99.526"
+    },
+    "lib/webcfg": {
+      "title": "webcfg",
+      "version": "1.0",
+      "kind": "lib",
+      "bundle": "bundles/lib/webcfg.hibr",
+      "sha256": "ef2baf4b6df4e7ca5e1e4c8da6506e0030012a896bf6d4c5b7e4a00b4e1c96db",
+      "about": "The web engine's start-up settings, for the Browser and the video apps\n\nwhat the web engine is started with, for whichever app starts it: the Browser, and the video apps that play a site in a page of their own (Video Player). It was the Browser's `bw_cfg`, which the Video Player called when the Browser was installed; an app in a process of its own has its own web module and its own engine, so each says what that engine is to do, and says it the same way, from this one place. It holds no state of an app's: the settings it reads are the Browser's kept ones (BW_ENGINE, BW_PROGRAM, BW_ARGS, BW_RTC, BW_GPU, BW_PROFILE), and the page for a load that failed is the caller's (the second argument), since it is the caller's look.\n\nA library of the catalogue (kind `lib`): installed to <scope>/lib/webcfg.hibr, and named by an app with `# needs: lib/webcfg`.",
+      "licence": "GPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "webcfg",
+      "hibr": "0.99.560"
     },
     "bundles/bluetooth": {
       "title": "Bluetooth",
@@ -1996,16 +2009,17 @@
     },
     "browser": {
       "title": "Browser",
-      "version": "2.58",
+      "version": "2.59",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "b9c243ef0bc3bf1859347c66f4be7db638b2ecb4b3c1c4cdc5d70dbe66d125d7",
+      "sha256": "8ed95f44db3a36ef549c4876c6ec648bb5fab9d64df92e98fb207355b0b8e1a4",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "browser",
-      "hibr": "0.99.534",
+      "hibr": "0.99.560",
       "modules": "web",
+      "needs": "lib/webcfg",
       "dir": "Internet"
     },
     "mail": {
@@ -2108,17 +2122,17 @@
     },
     "video": {
       "title": "Video Player",
-      "version": "1.10",
+      "version": "1.11",
       "kind": "apps",
       "bundle": "bundles/apps/Sound%20%26%20Video/video.hibr",
-      "sha256": "98866b318018c8f2fdc01494e0a1e4abf0a15dc81f18f74ff92463e35520a9a2",
+      "sha256": "470045fad15b3f7b3c6775c034f45dc5684f69d6cb50ce5d6c55977666ca749e",
       "about": "Video Player, every site in one player\n\nevery video site in one player: YouTube, Tubi, Bilibili and the ones a lib of the catalogue adds (kind `lib`, `lib/video-<site>`). One list (the site's popular or home page, a search, the history, the favourites), one player (the picture drawn as cells or pixels and the sound through the machine's own device, a bar, a clock, resume, the parts of a video, the next one), one set of menus and keys, whichever site a title is from.\n\nNothing here is a client of a site. The site's own page runs in the web module's WebKit engine, which fetches, decodes and plays the video itself; the page the video is in is drawn here and this app drives its one <video>: play and pause, a time, the volume. What only a site knows -- the address of a list, how to read it, how to start a title, what to say to its player -- is its provider's (`lib/video-<site>`, which adds itself to VIDEO_SITES and whose functions this app calls by their prefix). The shared core (lib/videocore) keeps the history, favourites and library lines.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "video",
-      "hibr": "0.99.548",
+      "hibr": "0.99.560",
       "modules": "web",
-      "needs": "lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube",
+      "needs": "lib/webcfg, lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube",
       "replaces": "apps/youtube apps/tubi apps/bilibili apps/video-library",
       "dir": "Sound & Video"
     },
@@ -2734,15 +2748,15 @@
     },
     "video-bilibili": {
       "title": "video-bilibili",
-      "version": "1.5",
+      "version": "1.6",
       "kind": "lib",
       "bundle": "bundles/lib/video-bilibili.hibr",
-      "sha256": "cbbcaafec8c24f7070789f2ec50ddbd94644eb15515371c23e0fecc67a10635d",
+      "sha256": "ecebb9630e617451307125d73ea7bdc75c544fbdd446fa6163e1144e1834c68e",
       "about": "Video: Bilibili, a site for the Video player\n\nBilibili (bilibili.com) for the Video player (apps/video): what only Bilibili knows. A provider lib (kind `lib`): it adds itself to VIDEO_SITES, and the app calls its functions by their prefix, vb_. Bilibili's lists are its own public pages of data (the popular list, a search), which the engine loads like any page and the app reads, after one visit to the site in the window (a search is refused without its cookies). A video is looked up in two steps -- its part, then its file, an MP4 of 720p or 360p that expires, so it is asked for each time one starts -- and played in a small page of this lib's own with one <video> in it. A file the engine cannot reach or play never says so (it stalls): the player gives a title up after thirty seconds. Only ids that look like Bilibili's (BV and letters and digits) are played.",
       "licence": "GPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "video-bilibili",
-      "hibr": "0.99.526"
+      "hibr": "0.99.560"
     },
     "video-bilibilitv": {
       "title": "video-bilibilitv",
@@ -2770,15 +2784,15 @@
     },
     "video-youtube": {
       "title": "video-youtube",
-      "version": "1.7",
+      "version": "1.8",
       "kind": "lib",
       "bundle": "bundles/lib/video-youtube.hibr",
-      "sha256": "bb7a75299915e666b2dec1555327ead371e44c02b7a587ccf4cb69fc362bd59a",
+      "sha256": "293ed7e58332bb2749af46a76d11f2a80fa8cba424e665ce7f3ad6acc30f4b4e",
       "about": "Video: YouTube, a site for the Video player\n\nYouTube (youtube.com) for the Video player (apps/video): what only YouTube knows. A provider lib (kind `lib`): it adds itself to VIDEO_SITES, and the app calls its functions by their prefix, vy_. YouTube's lists (a search, a playlist, a channel) are its own pages' data (ytInitialData), read once the page has made it; a title is YouTube's watch page, which the engine plays itself, cut down to its one <video>; the player is driven through YouTube's own (movie_player) calls. What only YouTube has is here: its adverts (their time and length are not the video's), a page that goes on to another video by itself (followed), its own autoplay switch (turned off, the player's Play Next Automatically is the one), the qualities it offers and its captions.",
       "licence": "GPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "video-youtube",
-      "hibr": "0.99.526"
+      "hibr": "0.99.560"
     },
     "videocore": {
       "title": "videocore",
@@ -2791,6 +2805,18 @@
       "author": "Omar Sakka",
       "name": "videocore",
       "hibr": "0.99.526"
+    },
+    "webcfg": {
+      "title": "webcfg",
+      "version": "1.0",
+      "kind": "lib",
+      "bundle": "bundles/lib/webcfg.hibr",
+      "sha256": "ef2baf4b6df4e7ca5e1e4c8da6506e0030012a896bf6d4c5b7e4a00b4e1c96db",
+      "about": "The web engine's start-up settings, for the Browser and the video apps\n\nwhat the web engine is started with, for whichever app starts it: the Browser, and the video apps that play a site in a page of their own (Video Player). It was the Browser's `bw_cfg`, which the Video Player called when the Browser was installed; an app in a process of its own has its own web module and its own engine, so each says what that engine is to do, and says it the same way, from this one place. It holds no state of an app's: the settings it reads are the Browser's kept ones (BW_ENGINE, BW_PROGRAM, BW_ARGS, BW_RTC, BW_GPU, BW_PROFILE), and the page for a load that failed is the caller's (the second argument), since it is the caller's look.\n\nA library of the catalogue (kind `lib`): installed to <scope>/lib/webcfg.hibr, and named by an app with `# needs: lib/webcfg`.",
+      "licence": "GPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "webcfg",
+      "hibr": "0.99.560"
     }
   }
 }
