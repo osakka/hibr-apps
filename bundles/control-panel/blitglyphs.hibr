@@ -12,7 +12,7 @@
 # glyph sets come later, from the Catalogue (Blit ADR 0245). The source of
 # this pane is this file, in the hibr catalogue (itdlabs/hibr-apps).
 strict
-app blitglyphs "Blit's fonts and glyph sets, read-only" 0.1.0
+app blitglyphs "Blit's fonts and glyph sets, read-only" 0.1.1
 # needs: control-panel/blit
 command -v cp_pane > /dev/null && cp_pane blit_glyphs "Blit Glyphs" "@blit:▦" hardware
 
@@ -69,20 +69,48 @@ BGS_PMORE=
 BGS_PLAST=
 BGS_PCOUNT=0
 
+BGS_SWEPT=
 fn blit_gs_ready() {
-    [ -n "$BGS_DIR" ] && [ -d "$BGS_DIR" ] && return 0
-    BGS_DIR=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/hibr-blitglyphs-$UID/$$
-    ( umask 077; mkdir -p "$BGS_DIR" ) 2> /dev/null || return 1
+    local base=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/hibr-blitglyphs-$UID
+    [ -d "$base" ] || mkdir -m 700 -- "$base" 2> /dev/null
+    [ -d "$base" ] && [ ! -L "$base" ] && [ -O "$base" ] || return 1
+    # Once a process: the folders of this pane's processes that have
+    # ended, and those every process before 0.1.1 left behind.
+    [ -n "$BGS_SWEPT" ] || { BGS_SWEPT=1; blit_gs_sweep "$base"; }
+    BGS_DIR=$base/$$
+    [ -d "$BGS_DIR" ] || mkdir -m 700 -- "$BGS_DIR" 2> /dev/null
+    [ -d "$BGS_DIR" ] && [ ! -L "$BGS_DIR" ] && [ -O "$BGS_DIR" ]
+}
+
+# A folder under base named by a pid that is no longer running, a plain
+# folder of this person's own (never a link): its one file and itself
+# removed. Anything else in it, it is left.
+fn blit_gs_sweep(base) {
+    local d p
+    for d in "$base"/*; do
+        p=${d##*/}
+        [[ $p == +([0-9]) ]] && [ "$p" != "$$" ] || continue
+        [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+        ! kill -0 "$p" 2> /dev/null || continue
+        [ ! -e "$d/mode" ] || [ -L "$d/mode" ] || rm -f -- "$d/mode"
+        rm -d -- "$d" 2> /dev/null
+    done
+    return 0
 }
 
 # A file's mode as ls -l writes it, from hibr's own ls module, as the Blit
-# pane reads it.
+# pane reads it: through a file in a private folder of this process's own,
+# made for the one look and removed after it (keyed by pid, as the Blit
+# pane's is: two processes of it can run at once).
 fn blit_gs_mode(path) {
-    local l
+    local l st=0
     need ls 2> /dev/null || return 1
     blit_gs_ready || return 1
-    ls -ld "$path" > "$BGS_DIR/mode" 2> /dev/null || return 1
-    read -r l _ < "$BGS_DIR/mode"
+    ls -ld "$path" > "$BGS_DIR/mode" 2> /dev/null || st=1
+    [ "$st" = 1 ] || read -r l _ < "$BGS_DIR/mode"
+    rm -f -- "$BGS_DIR/mode"
+    rm -d -- "$BGS_DIR" 2> /dev/null
+    [ "$st" = 0 ] || return 1
     ret "$l"
 }
 
@@ -179,7 +207,7 @@ fn blit_gs_http(path) {
 fn blit_gs_work(what, a = "", b = "") {
     local ok=0 old=0 raw
     local -A envelope reply
-    export HIBR_DAV_TIMEOUT=6
+    local HIBR_DAV_TIMEOUT=6   # this job's, never the desktop's (hibr ADR 0050)
     json parse reply '{}'
     case $what in
     refresh)
@@ -629,12 +657,39 @@ fn blit_gs_answer(value, int id) {
     return 0
 }
 
+# The Blit pane, in this process (`# needs:`, one process since hibr
+# 0.99.560), changed the server or the token since this pane read with
+# them: what was read is another server's, or read with another token, so
+# it is dropped and read again at once. Compared with what the Blit pane
+# holds, never copied: its address, and its token once it has read its
+# saved one for that address (BCP_CONNECTION_READY). BGS_MOVED holds that a
+# difference was acted on, so one that a read does not settle (the Blit
+# pane's token not saved) is not read again on every frame.
+BGS_MOVED=0
+fn blit_gs_moved() {
+    local moved=0
+    [ -n "${BCP_URL+x}" ] && [ "$BGS_CONN" = ok ] && [ -n "$BGS_URL" ] || { BGS_MOVED=0; return 0; }
+    [ "${BCP_URL%/}" = "$BGS_URL" ] || moved=1
+    if [ "$moved" = 0 ] && [ "${BCP_CONNECTION_READY-}" = 1 ] &&
+       [ "${BCP_CREDENTIAL_URL%/}" = "${BCP_URL%/}" ] && [ "${BCP_TOKEN-}" != "$BGS_TOKEN" ]; then
+        moved=1
+    fi
+    if [ "$moved" = 1 ] && [ "$BGS_MOVED" = 0 ] && [ "$BGS_BUSY" = 0 ]; then
+        blit_gs_forget
+        BGS_FAILURES=0
+        BGS_NEXT=0
+    fi
+    BGS_MOVED=$moved
+    return 0
+}
+
 fn blit_gs_tick(int w) {
     local left
     # Hibr asks every pane for scratch rows during search; that is not a
     # visible pane and must not start I/O or wake the desktop.
     [ "$w" != 999999 ] || return 0
     blit_gs_poll
+    blit_gs_moved
     blit_gs_kick
     if [ "$BGS_BUSY" = 1 ]; then left=250
     else

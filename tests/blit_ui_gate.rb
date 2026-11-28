@@ -48,8 +48,10 @@ Dir.mktmpdir('blit-panel-ui') do |root|
     strict
     mod load img; mod load pty; mod load term; mod load hold
     source #{HIBR_DESKTOP}/desktop.hibr
-    source #{HIBR_DESKTOP}/system/panel.hibr
-    source '#{ROOT}/bundles/control-panel/blit.hibr'
+    # Registered by being read (hibr 0.99.560, ADR 0050): the panel is the
+    # desktop's, the Blit panes run in a process of their own.
+    dt_regload #{HIBR_DESKTOP}/system/panel.hibr
+    dt_regload '#{ROOT}/bundles/control-panel/blit.hibr'
     # Which hibr this is, for the pass line: its version, and whether its
     # dt_set leaves the redraw to each setting's own effects (dt_onset,
     # 0.99.555) rather than forcing a whole frame.
@@ -76,9 +78,11 @@ Dir.mktmpdir('blit-panel-ui') do |root|
     session=req('POST','/v1/terminal-sessions',{'command'=>HIBR,'arguments'=>[script],
       'pane_id'=>'pane-display-1-1','environment'=>{'HOME'=>root,'XDG_CONFIG_HOME'=>File.join(root,'config'),
        'XDG_DATA_HOME'=>File.join(root,'data'),'TMPDIR'=>root,'XDG_RUNTIME_DIR'=>root,
-       # With a trailing slash, which the pane drops (dt_set) as it first
-       # draws: until it has, the address is refused and nothing connects.
-       'BLIT_CP_URL'=>"#{BASE}/",'DT_LOG'=>File.join(root,'desktop.log'),
+       # The desktop's kept Server, given in its environment (pane 0.1.41:
+       # BLIT_CP_URL is no longer read), with a trailing slash, which the
+       # pane drops (dt_set) as it first draws: until it has, the address
+       # is refused and nothing connects.
+       'BCP_URL'=>"#{BASE}/",'DT_LOG'=>File.join(root,'desktop.log'),
        **(ENV['HIBR_MODPATH'] ? {'HIBR_MODPATH'=>ENV['HIBR_MODPATH']} : {})}})
     surface="/v1/surfaces/#{session['surface_id']}/cells"
     text=-> do
@@ -130,7 +134,8 @@ Dir.mktmpdir('blit-panel-ui') do |root|
       cells=req('GET',surface)['cells']
       row=cells.group_by{|c|c['y']}.find{|_,r|r.sort_by{|c|c['x']}.map{|c|c['text']}.join.include?(label)}
       raise "missing slider #{label}" unless row
-      y=row[0]; track=row[1].select{|c|['●','─'].include?(c['text'])}.map{|c|c['x']}.min
+      # The track's first cell: the part filled below the knob (━) is track too.
+      y=row[0]; track=row[1].select{|c|['●','─','━'].include?(c['text'])}.map{|c|c['x']}.min
       raise 'missing native slider track' unless track
       grid=req('GET','/v1/topology')['panes'][0]['cell_grid']
       move=->(column){req('POST','/v1/input/inject',{kind:'pointer_motion',x:grid['origin_x']+column*grid['cell_width']+grid['cell_width']/2,y:grid['origin_y']+y*grid['cell_height']+grid['cell_height']/2})}
@@ -192,7 +197,7 @@ Dir.mktmpdir('blit-panel-ui') do |root|
       capture.call('effects-stepped-live')
       settle.call('switching effects off')
       cells=req('GET',surface)['cells']
-      row=cells.group_by{|c|c['y']}.find{|_,r|r.sort_by{|c|c['x']}.map{|c|c['text']}.join.match?(/│  Effects +\[/)}
+      row=cells.group_by{|c|c['y']}.find{|_,r|r.sort_by{|c|c['x']}.map{|c|c['text']}.join.match?(/│ +Effects +\[/)}
       raise 'master switch missing' unless row
       box=row[1].sort_by{|c|c['x']}.select{|c|c['text']=='x'}.last
       raise 'master switch is not on' unless box
@@ -217,6 +222,14 @@ Dir.mktmpdir('blit-panel-ui') do |root|
       drag.call('Pointer Size',10)
       await('native pointer size drag'){text.call.include?('Pointer Size (64 px)')}
       capture.call('pointer-size-dragged')
+      # The pane is longer than its window: the arrows walk its rows, the
+      # view following, until the save action is on screen.
+      60.times do
+        break if text.call.include?('Save all staged Blit')
+        input.call("\e[B")
+        sleep 0.1
+      end
+      settle.call('saving')
       cells=req('GET',surface)['cells']
       row=cells.group_by{|c|c['y']}.find{|_,r|r.sort_by{|c|c['x']}.map{|c|c['text']}.join.include?('Save all staged Blit')}
       raise 'save action missing' unless row

@@ -1,5 +1,31 @@
 # Blit Control Panel
 
+## In a process of its own (pane 0.1.41, Blit Glyphs 0.1.1)
+
+From Hibr 0.99.560 a pane is read by the desktop and runs in a process of
+its own (hibr ADR 0050); the four Blit panes and Blit Glyphs, which needs
+the Blit pane, share one. The **Server** default is written out
+(`: "${BCP_URL:=http://127.0.0.1:8080}"`) so the desktop can read it, and
+the pane never assigns the desktop's kept setting: `BCP_URL` in the
+desktop's environment is the address it starts with (`BLIT_CP_URL` is no
+longer read by the pane). Requests hold `HIBR_DAV_TIMEOUT` local to their
+job. Since the panes now outlive being hidden, Blit Glyphs compares the
+server and token it read with against the Blit pane's own, whenever it is
+drawn, and drops its reading and reads again when either has changed, so it
+never shows the old server's sets. Each pane's private folder under
+`$XDG_RUNTIME_DIR` (`hibr-blit-UID/PID`, `hibr-blitglyphs-UID/PID`), which
+only carries `ls`'s line about the connection file, is now made for that one
+look and removed after it; on its first look a process also removes the
+folders of processes that have ended, including those earlier versions left
+(a plain folder of the person's own, never a link, holding no more than that
+one file). `tests/blit_panel_gate.rb`, `blit_glyphs_gate.rb`, `blit_mouse_gate.rb`
+and `blit_keyboard_gate.rb` host the panes in a real desktop with Hibr's own
+`tests/screen.py` and drive them through the Control Panel window with its
+`screen.Panel`; they need a Hibr tree that has it (`HIBR_TREE`, or beside
+`HIBR_DESKTOP`). `blit_ui_gate.rb` runs
+the desktop in a Blit terminal session, as before, with the panes registered
+by `dt_regload` and the Server given as `BCP_URL`.
+
 ## Arabic (pane 0.1.40)
 
 The **Arabic** row is gone. Blit draws Arabic one way, shaped as words in
@@ -10,7 +36,7 @@ chose. Pane 0.1.39's row showed `naskh` or `modern`.
 ## The Server address (pane 0.1.38)
 
 The **Server** address is kept without a trailing slash, however it was
-typed or given in `BLIT_CP_URL`, so `http://host:8080/` and
+typed or given (`BCP_URL` since pane 0.1.41), so `http://host:8080/` and
 `http://host:8080` are the same server. The pane needs Hibr 0.99.554 or
 later.
 

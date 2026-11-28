@@ -13,13 +13,17 @@
 # token is never requested. The source of this pane is this file, in the
 # hibr catalogue (itdlabs/hibr-apps), not the Blit tree.
 strict
-app blit "API configuration and diagnostics for the Blit display server" 0.1.40
+app blit "API configuration and diagnostics for the Blit display server" 0.1.41
 command -v cp_pane > /dev/null && cp_pane blit "Blit" "▦" hardware
 command -v cp_pane > /dev/null && cp_pane blit_mouse "Blit Mouse" "◎" hardware
 command -v cp_pane > /dev/null && cp_pane blit_keyboard "Blit Keyboard" "⌨" hardware
 command -v cp_pane > /dev/null && cp_pane blit_effects "Blit Effects" "◐" hardware
 
-BCP_URL=${BCP_URL:-${BLIT_CP_URL:-http://127.0.0.1:8080}}
+# The server's address is the desktop's kept setting: its default written
+# out, so the desktop reads it from this file, and never written here, where
+# a pane in a process of its own holds it read-only (hibr ADR 0050). A
+# BCP_URL in the desktop's environment is the address it starts with.
+: "${BCP_URL:=http://127.0.0.1:8080}"
 command -v dt_keep > /dev/null && dt_keep BCP_URL
 BCP_TOKEN=
 BCP_CREDENTIAL_STATUS=
@@ -146,26 +150,57 @@ fn blit_cp_credentials(load = "1") {
 
 # A file's mode as ls -l writes it (drwx------), from hibr's own ls module:
 # in this process, and the same on Linux and macOS, where stat(1) is not.
+# ls's line goes through a file in a private folder of this process's own,
+# made for the one look and removed after it, so none is left however the
+# process ends (hibr 0.99.560 starts one per pane process). Keyed by pid:
+# two processes of this pane can run at once -- two desktops of one person,
+# or a restarted desktop's process starting while the old one ends.
 fn blit_cp_mode(path) {
-    local l
+    local l st=0
     need ls 2> /dev/null || return 1
     blit_cp_ready || return 1
-    ls -ld "$path" > "$BCP_DIR/mode" 2> /dev/null || return 1
-    read -r l _ < "$BCP_DIR/mode"
+    ls -ld "$path" > "$BCP_DIR/mode" 2> /dev/null || st=1
+    [ "$st" = 1 ] || read -r l _ < "$BCP_DIR/mode"
+    rm -f -- "$BCP_DIR/mode"
+    rm -d -- "$BCP_DIR" 2> /dev/null
+    [ "$st" = 0 ] || return 1
     ret "$l"
 }
 # cp_panes loads this bundle before dt_open calls dt_load. Read credentials
 # on first use, after the saved URL exists, never against a guessed default.
 
+BCP_SWEPT=
 fn blit_cp_ready() {
-    [ -n "$BCP_DIR" ] && [ -d "$BCP_DIR" ] && return 0
-    BCP_DIR=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/hibr-blit-$UID/$$
-    ( umask 077; mkdir -p "$BCP_DIR" ) 2> /dev/null || return 1
+    local base=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/hibr-blit-$UID
+    [ -d "$base" ] || mkdir -m 700 -- "$base" 2> /dev/null
+    [ -d "$base" ] && [ ! -L "$base" ] && [ -O "$base" ] || return 1
+    # Once a process: the folders of this pane's processes that have
+    # ended, and those every process before 0.1.41 left behind.
+    [ -n "$BCP_SWEPT" ] || { BCP_SWEPT=1; blit_cp_sweep "$base"; }
+    BCP_DIR=$base/$$
+    [ -d "$BCP_DIR" ] || mkdir -m 700 -- "$BCP_DIR" 2> /dev/null
+    [ -d "$BCP_DIR" ] && [ ! -L "$BCP_DIR" ] && [ -O "$BCP_DIR" ]
+}
+
+# A folder under base named by a pid that is no longer running, a plain
+# folder of this person's own (never a link): its one file and itself
+# removed. Anything else in it, it is left.
+fn blit_cp_sweep(base) {
+    local d p
+    for d in "$base"/*; do
+        p=${d##*/}
+        [[ $p == +([0-9]) ]] && [ "$p" != "$$" ] || continue
+        [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+        ! kill -0 "$p" 2> /dev/null || continue
+        [ ! -e "$d/mode" ] || [ -L "$d/mode" ] || rm -f -- "$d/mode"
+        rm -d -- "$d" 2> /dev/null
+    done
+    return 0
 }
 
 # One request, through hibr's dav module: the token is a header on a
 # builtin, so no command line ever holds it. HIBR_DAV_TIMEOUT bounds the
-# connect and every read; the job that calls this sets it. The reply is in
+# connect and every read; the job that calls this sets it, locally. The reply is in
 # BCP_HTTP, its status in BCP_HTTP_CODE (000 when no server answered).
 fn blit_cp_http(method, path, body = "", revision = "") {
     local -a o
@@ -192,7 +227,7 @@ fn blit_cp_http(method, path, body = "", revision = "") {
 fn blit_cp_work(what, method = "GET", path = "", body = "", revision = "") {
     local ok=0 raw
     local -A envelope reply
-    export HIBR_DAV_TIMEOUT=6
+    local HIBR_DAV_TIMEOUT=6   # this job's, never the desktop's (hibr ADR 0050)
     json parse reply '{}'
     if [ "$what" = refresh ]; then
         if blit_cp_http GET /v1/diagnostics/observation; then
@@ -1420,8 +1455,8 @@ fn blit_do(int w, key, int dir) {
         param=${spec%% *}
         [ "$param" != radius_px ] || step=1
         blit_cp_effect 0 "$key" "$(( ${BCP_FX[$output][$ordinal][$value][$param]:-0} + dir * step ))" ;;
-    export) dt_filepick save "Export Blit Configuration" "JSON:*.json" "$HOME" blit.json blit_cp_exported "" ;;
-    import) dt_filepick open "Import Blit Configuration" "JSON:*.json" "$HOME" "" blit_cp_imported "" ;;
+    export) dt_filepick save "Export Blit Configuration" "JSON:json" "$HOME" blit.json blit_cp_exported "" ;;
+    import) dt_filepick open "Import Blit Configuration" "JSON:json" "$HOME" "" blit_cp_imported "" ;;
     esac
     return 0
 }
@@ -1969,13 +2004,15 @@ fn blit_keyboard_do(int w, key, int dir) {
     return 0
 }
 
-fn blit_cp_exported(path, context = "") {
+# The Open and Save dialog's answer (hibr wm/filepick): `callback for path
+# type`, for being what the dialog was asked for ("" here).
+fn blit_cp_exported(for, path, type = "") {
     [ -n "$path" ] || return 0
     umask 077
     if json emit BCP_DRAFT -p > "$path"; then BCP_STATUS="Exported configuration (no connection secrets)";
     else BCP_STATUS="Export failed"; fi
 }
-fn blit_cp_imported(path, context = "") {
+fn blit_cp_imported(for, path, type = "") {
     local -A doc
     [ -n "$path" ] || return 0
     if ! json parse doc < "$path" 2> /dev/null || [ "${doc[version]}" != 1 ]; then
