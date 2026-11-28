@@ -329,7 +329,7 @@ ENTHIBR["control-panel/loginmgr"]=0.99.400
 ENTHIBR["apps/vault"]=0.99.400
 # Boxer 1.26 has no full-screen key of its own: Alt+Enter is the desktop's Full Screen key, which ships in
 # 0.99.403, so on an older desktop a game would have none. (Its player needs hibr-retro 0.1.7, a package.)
-ENTHIBR["apps/boxer"]=0.99.468
+ENTHIBR["apps/boxer"]=0.99.560
 # Screens (hibr #493) replaced X Screen and the Steam window, both withdrawn here; the X Screen lines above
 # are its history. Its pane's strings, the Wayland engine's frames input, _focus and dt_keysall, and
 # Full Screen under every key all come with 0.99.474's desktop.
@@ -519,7 +519,7 @@ ENTHIBR["control-panel/arabizi"]=0.99.534
 ENTHIBR["control-panel/blit"]=0.99.534
 ENTHIBR["menubar/tray"]=0.99.535
 ENTHIBR["control-panel/pnotes"]=0.99.536
-ENTHIBR["apps/boxer"]=0.99.534
+ENTHIBR["apps/boxer"]=0.99.560
 ENTHIBR["menubar/keyboard"]=0.99.538
 ENTHIBR["menubar/tray"]=0.99.539
 # longwire's pane declares every dropdown with cp_choice, with no list of its own (longwire 0.5.58, ADR 0072).

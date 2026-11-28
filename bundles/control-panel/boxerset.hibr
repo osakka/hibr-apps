@@ -9,7 +9,7 @@
 
 strict
 
-app boxerset "The Control Panel pane for Boxer" 0.13.1
+app boxerset "The Control Panel pane for Boxer" 0.14
 command -v cp_pane > /dev/null && cp_pane boxerset "Boxer" "▣" app
 command -v dt_app > /dev/null &&
 	dt_app bxfield "Games Folder" 9 64 "" "" fixed hidden
@@ -29,7 +29,8 @@ fn bxs_defshelf() {
 	fi
 }
 BXS_DEF=
-[ -n "${BX_SHELF-}" ] || { BXS_DEF := bxs_defshelf; BX_SHELF=$BXS_DEF; }
+BXS_DEF := bxs_defshelf
+BX_SHELF="${BX_SHELF-$BXS_DEF}"
 BX_PIC="${BX_PIC-follow}"
 BX_ASPECT="${BX_ASPECT-4:3}"
 BX_HOLD="${BX_HOLD-120}"
@@ -38,9 +39,8 @@ BX_SOUND="${BX_SOUND-on}"
 BX_MOUSE="${BX_MOUSE-relative}"
 # The mouse was direct until BX_MOUSEV 2; a setting still saying direct was the old default, not a choice.
 BX_MOUSEV="${BX_MOUSEV-}"
-if [ "$BX_MOUSEV" != 2 ]; then
-	[ "$BX_MOUSE" = direct ] && BX_MOUSE=relative
-	BX_MOUSEV=2
+if [ "$BX_MOUSEV" != 2 ] && command -v dt_set > /dev/null; then
+	if [ "$BX_MOUSE" = direct ]; then dt_set BX_MOUSE relative BX_MOUSEV 2; else dt_set BX_MOUSEV 2; fi
 fi
 BX_CAPTURE="${BX_CAPTURE-click}"
 BX_RELKEY="${BX_RELKEY-f12}"
@@ -51,10 +51,10 @@ BX_MIDIDIR="${BX_MIDIDIR-}"
 BX_MIDI="${BX_MIDI-disabled}"
 BX_ART="${BX_ART-off}"
 BX_BORDER="${BX_BORDER-#000000}"
-BX_SEARCH="${BX_SEARCH-}"
-[ -n "$BX_SEARCH" ] || BX_SEARCH="{name} box cover"
-BX_ENGINE="${BX_ENGINE-}"
-[ -n "$BX_ENGINE" ] || BX_ENGINE="https://duckduckgo.com/?q={q}&iax=images&ia=images"
+BXS_SEARCH_DEF="{name} box cover"
+BXS_ENGINE_DEF="https://duckduckgo.com/?q={q}&iax=images&ia=images"
+BX_SEARCH="${BX_SEARCH:-$BXS_SEARCH_DEF}"
+BX_ENGINE="${BX_ENGINE:-$BXS_ENGINE_DEF}"
 command -v dt_keep > /dev/null && dt_keep BX_BORDER BX_SEARCH BX_ENGINE BX_ART BX_SHELF BX_PIC BX_ASPECT BX_HOLD BX_SOUND BX_MOUSE BX_MOUSEV BX_CAPTURE BX_RELKEY BX_CONFIRM BX_AUTOCLOSE BX_LIMIT BX_CARD BX_MIDIDIR BX_MIDI
 
 # follow is Control Panel > Pictures, as the wallpaper's and YouTube's are.
@@ -73,15 +73,15 @@ BXS_CARDS=(sb16 sbpro2 sb1 none)
 declare -gA BXF
 declare -gA BXC
 
-fn cp_set_bxpic(int? id = "", value = "") { BX_PIC=$value; cp_save; }
-fn cp_set_bxaspect(int? id = "", value = "") { BX_ASPECT=$value; cp_save; }
-fn cp_set_bxhold(int? id = "", value = "") { BX_HOLD=$value; cp_save; }
-fn cp_set_bxmouse(int? id = "", value = "") { BX_MOUSE=$value; cp_save; }
-fn cp_set_bxrel(int? id = "", value = "") { BX_RELKEY=$value; cp_save; }
-fn cp_set_bxcap(int? id = "", value = "") { BX_CAPTURE=$value; cp_save; }
-fn cp_set_bxlimit(int? id = "", value = "") { BX_LIMIT=$value; cp_save; }
-fn cp_set_bxcard(int? id = "", value = "") { BX_CARD=$value; cp_save; }
-fn cp_set_bxmidi(int? id = "", value = "") { BX_MIDI=$value; cp_save; }
+fn cp_set_bxpic(int? id = "", value = "") { dt_set BX_PIC "$value"; }
+fn cp_set_bxaspect(int? id = "", value = "") { dt_set BX_ASPECT "$value"; }
+fn cp_set_bxhold(int? id = "", value = "") { dt_set BX_HOLD "$value"; }
+fn cp_set_bxmouse(int? id = "", value = "") { dt_set BX_MOUSE "$value"; }
+fn cp_set_bxrel(int? id = "", value = "") { dt_set BX_RELKEY "$value"; }
+fn cp_set_bxcap(int? id = "", value = "") { dt_set BX_CAPTURE "$value"; }
+fn cp_set_bxlimit(int? id = "", value = "") { dt_set BX_LIMIT "$value"; }
+fn cp_set_bxcard(int? id = "", value = "") { dt_set BX_CARD "$value"; }
+fn cp_set_bxmidi(int? id = "", value = "") { dt_set BX_MIDI "$value"; }
 
 # The MIDI outputs on offer: none, and whatever synths the folder holds.
 fn bxs_midis() {
@@ -98,8 +98,7 @@ fn bxs_midis() {
 }
 
 fn boxerset_rows(int w) {
-	local n=0 m
-	local -a ml
+	local n=0
 
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Games"; n=$((n + 1))
 	CP[$w][$n]["kind"]=action; CP[$w][$n]["text"]="Folder${GL[ellipsis]}"
@@ -118,37 +117,30 @@ fn boxerset_rows(int w) {
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Display"; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Rendering"
-	CP[$w][$n]["key"]=pic
-	cp_choice "$w" "$n" "$BX_PIC" cp_set_bxpic "${BXS_PICS[@]}"
+	CP[$w][$n]["val"]="$BX_PIC"; CP[$w][$n]["key"]=pic
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Shape"
-	CP[$w][$n]["key"]=aspect
-	cp_choice "$w" "$n" "$BX_ASPECT" cp_set_bxaspect "${BXS_ASPECTS[@]}"
+	CP[$w][$n]["val"]="$BX_ASPECT"; CP[$w][$n]["key"]=aspect
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=action; CP[$w][$n]["text"]="Full Screen Border${GL[ellipsis]}"
 	CP[$w][$n]["val"]="$BX_BORDER"; CP[$w][$n]["key"]=border
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Keys"; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Release Mouse Key"
-	CP[$w][$n]["key"]=relkey
-	cp_choice "$w" "$n" "$BX_RELKEY" cp_set_bxrel "${BXS_RELKEYS[@]}"
+	CP[$w][$n]["val"]="$BX_RELKEY"; CP[$w][$n]["key"]=relkey
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Key Held (ms)"
-	CP[$w][$n]["key"]=hold
-	cp_choice "$w" "$n" "$BX_HOLD" cp_set_bxhold "${BXS_HOLDS[@]}"
+	CP[$w][$n]["val"]="$BX_HOLD"; CP[$w][$n]["key"]=hold
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Mouse"
-	CP[$w][$n]["key"]=mouse
-	cp_choice "$w" "$n" "$BX_MOUSE" cp_set_bxmouse "${BXS_MICE[@]}"
+	CP[$w][$n]["val"]="$BX_MOUSE"; CP[$w][$n]["key"]=mouse
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Mouse Capture"
-	CP[$w][$n]["key"]=capture
-	cp_choice "$w" "$n" "$BX_CAPTURE" cp_set_bxcap "${BXS_CAPS[@]}"
+	CP[$w][$n]["val"]="$BX_CAPTURE"; CP[$w][$n]["key"]=capture
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Speed"; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Speed Limit"
-	CP[$w][$n]["key"]=limit
-	cp_choice "$w" "$n" "$BX_LIMIT" cp_set_bxlimit "${BXS_LIMITS[@]}"
+	CP[$w][$n]["val"]="$BX_LIMIT"; CP[$w][$n]["key"]=limit
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Quitting"; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Confirm On Exit"
@@ -165,35 +157,60 @@ fn boxerset_rows(int w) {
 	CP[$w][$n]["val"]=off; [ "$BX_SOUND" = on ] && CP[$w][$n]["val"]=on
 	CP[$w][$n]["key"]=sound; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Sound Card"
-	CP[$w][$n]["key"]=card
-	cp_choice "$w" "$n" "$BX_CARD" cp_set_bxcard "${BXS_CARDS[@]}"
+	CP[$w][$n]["val"]="$BX_CARD"; CP[$w][$n]["key"]=card
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="MIDI"; n=$((n + 1))
 	CP[$w][$n]["kind"]=action; CP[$w][$n]["text"]="Synth Folder${GL[ellipsis]}"
 	CP[$w][$n]["val"]="${BX_MIDIDIR:-none}"; CP[$w][$n]["key"]=mididir
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="MIDI Output"
-	CP[$w][$n]["key"]=midi
-	m := bxs_midis
-	read -ra ml <<< "$m"
-	cp_choice "$w" "$n" "$BX_MIDI" cp_set_bxmidi "${ml[@]}"
+	CP[$w][$n]["val"]="$BX_MIDI"; CP[$w][$n]["key"]=midi
 	n=$((n + 1))
 	ret "$n"
 }
 
 fn boxerset_do(int? w = "", k = "", int? dir = "") {
+	local v m
+	local -a ml
+
 	case $k in
 	shelf) bxs_dialog shelf; return 0 ;;
+	pic) v := cp_next "$BX_PIC" "$dir" "${BXS_PICS[@]}"; dt_set BX_PIC "$v" ;;
+	aspect) v := cp_next "$BX_ASPECT" "$dir" "${BXS_ASPECTS[@]}"; dt_set BX_ASPECT "$v" ;;
 	border) bxs_colours; return 0 ;;
-	confirm) [ "$BX_CONFIRM" = on ] && BX_CONFIRM=off || BX_CONFIRM=on ;;
-	autoclose) [ "$BX_AUTOCLOSE" = on ] && BX_AUTOCLOSE=off || BX_AUTOCLOSE=on ;;
-	art) [ "$BX_ART" = on ] && BX_ART=off || BX_ART=on ;;
-	sound) [ "$BX_SOUND" = on ] && BX_SOUND=off || BX_SOUND=on ;;
+	relkey) v := cp_next "$BX_RELKEY" "$dir" "${BXS_RELKEYS[@]}"; dt_set BX_RELKEY "$v" ;;
+	hold) v := cp_next "$BX_HOLD" "$dir" "${BXS_HOLDS[@]}"; dt_set BX_HOLD "$v" ;;
+	mouse) v := cp_next "$BX_MOUSE" "$dir" "${BXS_MICE[@]}"; dt_set BX_MOUSE "$v" ;;
+	capture) v := cp_next "$BX_CAPTURE" "$dir" "${BXS_CAPS[@]}"; dt_set BX_CAPTURE "$v" ;;
+	limit) v := cp_next "$BX_LIMIT" "$dir" "${BXS_LIMITS[@]}"; dt_set BX_LIMIT "$v" ;;
+	confirm) [ "$BX_CONFIRM" = on ] && v=off || v=on; dt_set BX_CONFIRM "$v" ;;
+	autoclose) [ "$BX_AUTOCLOSE" = on ] && v=off || v=on; dt_set BX_AUTOCLOSE "$v" ;;
+	art) [ "$BX_ART" = on ] && v=off || v=on; dt_set BX_ART "$v" ;;
+	sound) [ "$BX_SOUND" = on ] && v=off || v=on; dt_set BX_SOUND "$v" ;;
+	card) v := cp_next "$BX_CARD" "$dir" "${BXS_CARDS[@]}"; dt_set BX_CARD "$v" ;;
 	mididir) bxs_dialog midi; return 0 ;;
 	search) bxs_dialog search; return 0 ;;
 	engine) bxs_dialog engine; return 0 ;;
+	midi) m := bxs_midis; read -ra ml <<< "$m"; v := cp_next "$BX_MIDI" "$dir" "${ml[@]}"; dt_set BX_MIDI "$v" ;;
 	esac
-	cp_save
+}
+
+fn boxerset_drop(int? w = "", int? r = "", int? c = "", k = "") {
+	local m
+	local -a ml
+
+	case $k in
+	pic) dt_droplist "$w" "$r" "$c" cp_set_bxpic "${BXS_PICS[@]}" ;;
+	aspect) dt_droplist "$w" "$r" "$c" cp_set_bxaspect "${BXS_ASPECTS[@]}" ;;
+	border) bxs_colours ;;
+	relkey) dt_droplist "$w" "$r" "$c" cp_set_bxrel "${BXS_RELKEYS[@]}" ;;
+	hold) dt_droplist "$w" "$r" "$c" cp_set_bxhold "${BXS_HOLDS[@]}" ;;
+	mouse) dt_droplist "$w" "$r" "$c" cp_set_bxmouse "${BXS_MICE[@]}" ;;
+	capture) dt_droplist "$w" "$r" "$c" cp_set_bxcap "${BXS_CAPS[@]}" ;;
+	limit) dt_droplist "$w" "$r" "$c" cp_set_bxlimit "${BXS_LIMITS[@]}" ;;
+	card) dt_droplist "$w" "$r" "$c" cp_set_bxcard "${BXS_CARDS[@]}" ;;
+	midi) m := bxs_midis; read -ra ml <<< "$m"; dt_droplist "$w" "$r" "$c" cp_set_bxmidi "${ml[@]}" ;;
+	esac
 }
 
 # --- the border colour picker --------------------------------------------------
@@ -240,8 +257,7 @@ fn bxcolour_draw(int id, int h, int w, int row, int col) {
 }
 
 fn bxcolour_pick(int id) {
-	BX_BORDER=${BXS_COLOURS[${BXC[$id]["sel"]}]}
-	cp_save
+	dt_set BX_BORDER "${BXS_COLOURS[${BXC[$id]["sel"]}]}"
 	dt_del "$id"
 }
 
@@ -339,8 +355,7 @@ fn bxfield_ok(int id) {
 		if [ -z "${p// /}" ]; then
 			[ "${BXF[$id]["what"]}" = search ] && p="{name} box cover" || p="https://duckduckgo.com/?q={q}&iax=images&ia=images"
 		fi
-		[ "${BXF[$id]["what"]}" = search ] && BX_SEARCH=$p || BX_ENGINE=$p
-		cp_save
+		if [ "${BXF[$id]["what"]}" = search ]; then dt_set BX_SEARCH "$p"; else dt_set BX_ENGINE "$p"; fi
 		dt_del "$id"
 		return 0
 		;;
@@ -351,8 +366,7 @@ fn bxfield_ok(int id) {
 			dt_notep high "There is no such folder"
 			return 0
 		fi
-		BX_MIDIDIR=$p
-		cp_save
+		dt_set BX_MIDIDIR "$p"
 		dt_del "$id"
 		return 0
 	fi
@@ -364,8 +378,7 @@ fn bxfield_ok(int id) {
 		dt_notep high "Cannot make that folder"
 		return 0
 	}
-	BX_SHELF=$p
-	cp_save
+	dt_set BX_SHELF "$p"
 	dt_del "$id"
 }
 
