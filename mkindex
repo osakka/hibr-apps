@@ -564,6 +564,41 @@ ENTHIBR["control-panel/mouse"]=0.99.556
 # first release (it predates the contract). A published floor never drops,
 # so it stays until the pane's version next moves.
 ENTHIBR["control-panel/pnotes"]=0.99.555
+# 0.99.560's round: these run as hosted processes and change kept settings
+# through dt_set, which only 0.99.560's runtime carries for all of them.
+ENTHIBR["apps/camera"]=0.99.560
+ENTHIBR["apps/imgview"]=0.99.560
+ENTHIBR["apps/stickies"]=0.99.560
+ENTHIBR["apps/mail"]=0.99.560
+ENTHIBR["apps/dbase"]=0.99.560
+ENTHIBR["apps/diagram"]=0.99.560
+ENTHIBR["apps/pdfr"]=0.99.560
+ENTHIBR["apps/sheet"]=0.99.560
+ENTHIBR["apps/write"]=0.99.560
+ENTHIBR["apps/archives"]=0.99.560
+ENTHIBR["apps/calendar"]=0.99.560
+ENTHIBR["apps/contacts"]=0.99.560
+ENTHIBR["apps/files"]=0.99.560
+ENTHIBR["apps/term"]=0.99.560
+ENTHIBR["control-panel/appearance"]=0.99.560
+ENTHIBR["control-panel/control-strip"]=0.99.560
+ENTHIBR["control-panel/desktop"]=0.99.560
+ENTHIBR["control-panel/language"]=0.99.560
+ENTHIBR["control-panel/menubar"]=0.99.560
+ENTHIBR["control-panel/menuedit"]=0.99.560
+ENTHIBR["control-panel/pnotes"]=0.99.560
+ENTHIBR["control-panel/wallset"]=0.99.560
+ENTHIBR["control-strip/cursor"]=0.99.560
+ENTHIBR["control-strip/theme"]=0.99.560
+ENTHIBR["menubar/keyboard"]=0.99.560
+ENTHIBR["menubar/tray"]=0.99.560
+ENTHIBR["lang/ar"]=0.99.560
+ENTHIBR["system/about"]=0.99.560
+ENTHIBR["system/catalogue"]=0.99.560
+ENTHIBR["system/clipboard"]=0.99.560
+ENTHIBR["system/tasks"]=0.99.560
+ENTHIBR["system/notifications"]=0.99.560
+ENTHIBR["apps/quran"]=0.99.560
 # And the release whose `apps` has a `mods` kind at all, and whose shell
 # has a module directory of the person's own to put one in (ADR 0044,
 # Gitea #221). Before it there was nowhere for a module to land and `apps`

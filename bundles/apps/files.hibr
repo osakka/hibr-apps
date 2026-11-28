@@ -21,7 +21,7 @@
 
 strict
 
-app files "A file browser" 3.13.5
+app files "A file browser" 3.13.6
 # part: control-panel/filesview.hibr
 
 # What the hibr menu shows, how big a new window is, and whether a second
@@ -190,15 +190,29 @@ mod load ls > /dev/null 2>&1
 # Entries past ["n"] are left over from a larger directory and never read,
 # because everything that walks the list stops there.
 fn fb_scan(int id) {
-	local f n=0 base d dirs files q=${FB[$id]["q"]} x
+	local d x
 
+	# A location's folder still being listed is asked again, not the
+	# folder the window shows meanwhile: Archives' index done says so.
+	if [ -n "${FB[$id]["loading"]-}" ] && [ -n "${FB[$id]["lsfor"]-}" ]; then
+		fb_lscan "$id" "${FB[$id]["lsfor"]}" "${FB[$id]["lsthen"]-}"
+		return
+	fi
 	d=${FB[$id]["dir"]}
 	if x := dt_locof "$d"; then
 		FB[$id]["stamp"]=
 		fb_unwatch "$id"
-		fb_lscan "$id" "$d" "$x"
+		fb_lscan "$id" "$d"
 		return
 	fi
+	fb_dirscan "$id"
+}
+
+# Read window id's folder on this machine into FL, watching it for changes.
+fn fb_dirscan(int id) {
+	local f n=0 base d dirs files q=${FB[$id]["q"]}
+
+	d=${FB[$id]["dir"]}
 	fb_watchdir "$id"
 	if [ "$d" != / ] && [ "$FB_SHOWUP" = 1 ]; then
 		FL[$id][$n]["name"]=".."
@@ -273,23 +287,187 @@ fn fb_scan(int id) {
 # ls. Only on success does anything change -- a location that cannot be
 # reached leaves the window where it was, with a note saying why. Hidden
 # names, dots first, follow the same switch as local ones.
-fn fb_lscan(int id, d, x) {
-	local r k n=0 nm q=${FB[$id]["q"]} hid=${FB[$id]["hidden"]} pass dir t top=
+#
+# The listing itself is the location's to make, and it may wait on a server:
+# it is asked for as a job the desktop runs (dt_locjob), the window says
+# Loading meanwhile, and fb_lsdone takes the answer up when it comes --
+# with then, what goes on once it is in: "go" for a folder gone to, "new:NAME"
+# for a folder just made there. Whether the location can be reached at all
+# is the listing's own first question, asked in the job with it.
+fn fb_lscan(int id, d, then = "") {
+	FB[$id]["lsfor"]=$d
+	FB[$id]["lsthen"]=$then
+	FB[$id]["loading"]=1
+	# Which asking this is: an answer to one asked before is let go.
+	FB[$id]["lsn"]=$((${FB[$id]["lsn"]:-0} + 1))
+	dt_locjob "$d" ls fb_lsdone "$id ${FB[$id]["lsn"]}" "$d"
+	return 0
+}
+
+# A listing asked for by fb_lscan has come: put in, and what was to follow
+# done, if the window still wants that folder; said, if it could not be
+# made. The window stays where it was until then.
+fn fb_lsdone(tag, st, why, j) {
+	local id=${tag%% *} d t
+	local -A lsr
+
+	[ -n "${FB[$id]["loading"]-}" ] && [ "${tag#* }" = "${FB[$id]["lsn"]-}" ] || return 0
+	d=${FB[$id]["lsfor"]-}
+	FB[$id]["loading"]=
+	FB[$id]["lgen"]=$((${FB[$id]["lgen"]:-0} + 1))
+	dt_want 0
+	# Not ready yet (a location's status 3): the window waits, and is
+	# told to look again when it is (dt_changed, fb_scan).
+	if [ "$st" = 3 ]; then
+		FB[$id]["loading"]=1
+		return 0
+	fi
+	if [ "$st" != 0 ] || ! json parse lsr <<< "$j" 2> /dev/null; then
+		t := fb_locname "$d"
+		dt_notep high "Could not list %s: %s" "$t" "$why"
+		return 0
+	fi
+	# A location in an installable's own process names its folder, its
+	# top and what can be done there only when asked, never at once
+	# (dt_locdo and dt_loccan answer 3): each is asked for as the listing
+	# was, and the listing is put in once all are in (fb_lsfact).
+	FB[$id]["loctitle"]=
+	FB[$id]["loctop"]=
+	dt_locdo "$d" title "$d" > /dev/null
+	if [ "$?" = 3 ]; then
+		FB[$id]["lsj"]=$j
+		FB[$id]["loading"]=1
+		dt_locjob "$d" title fb_lsfact "$id title ${FB[$id]["lsn"]}" "$d"
+		return 0
+	fi
+	fb_lsput "$id" "$d" lsr
+}
+
+# A location's title or top for the listing fb_lsdone holds: kept, the
+# next asked, and the listing put in once both are in. One it could not
+# give is had without, as for a location with no such function.
+FB_CANOPS=(write mkdir rename delete open leave)
+declare -gA FB_LOCCAN
+fn fb_lsfact(tag, st, why, j) {
+	local id what n d x o
+	local -A v lsr
+
+	read -r id what n <<< "$tag"
+	[ -n "${FB[$id]["loading"]-}" ] && [ "$n" = "${FB[$id]["lsn"]-}" ] || return 0
+	d=${FB[$id]["lsfor"]-}
+	case $what in
+	can:*)
+		x=0
+		[ "$st" = 0 ] && x=1
+		FB_LOCCAN["$d|${what#can:}"]=$x
+		;;
+	*)
+		if [ "$st" = 0 ] && json parse v <<< "{\"v\":$j}" 2> /dev/null; then
+			FB[$id]["loc$what"]=${v["v"]}
+		fi
+		;;
+	esac
+	# The next of what Files asks a folder, in order.
+	x=
+	for o in title top "${FB_CANOPS[@]/#/can:}"; do
+		[ -z "$x" ] || { x=$o; break; }
+		[ "$o" = "$what" ] && x=-
+	done
+	if [ -n "$x" ] && [ "$x" != - ]; then
+		case $x in
+		can:*) dt_locjob "$d" can fb_lsfact "$id $x $n" "${x#can:}" "$d" ;;
+		*) dt_locjob "$d" "$x" fb_lsfact "$id $x $n" "$d" ;;
+		esac
+		return 0
+	fi
+	FB[$id]["loading"]=
+	dt_want 0
+	json parse lsr <<< "${FB[$id]["lsj"]}" 2> /dev/null || return 0
+	FB[$id]["lsj"]=
+	fb_lsput "$id" "$d" lsr
+}
+
+# A listing in: put into the window, and what was to follow done.
+fn fb_lsput(int id, d, rname) {
+	fb_lsfill "$id" "$d" "$rname"
+	case ${FB[$id]["lsthen"]-} in
+	go)
+		FB[$id]["q"]=
+		dt_searchclear "$id"
+		FB[$id]["view"] := fb_dirview "$d"
+		fb_dirapply "$id" "$d"
+		fb_retitle "$id" "$d"
+		;;
+	new:*) fb_newsel "$id" "${FB[$id]["lsthen"]#new:}" ;;
+	esac
+	return 0
+}
+
+# A folder just made in a location, its listing in: the new one selected and
+# its Rename window open, as for a folder made on this machine.
+fn fb_newsel(int id, nm) {
+	local n=${FB[$id]["n"]} i=0
+
+	while [ "$i" -lt "$n" ]; do
+		if [ "${FL[$id][$i]["name"]}" = "$nm" ]; then
+			FB[$id]["sel"]=$i
+			break
+		fi
+		i=$((i + 1))
+	done
+	fb_show "$id"
+	files_rename "$id"
+}
+
+# A folder made in a location (dt_locjob mkdir): listed again, the new one
+# taken up there; or said why not.
+fn fb_mkdone(tag, st, why, j) {
+	local id nm
+
+	read -r id nm <<< "$tag"
+	if [ "$st" != 0 ]; then
+		dt_notep high "Could not make a folder: %s" "$why"
+		return 0
+	fi
+	[ -n "${FB[$id]["dir"]+x}" ] || return 0
+	fb_lscan "$id" "${FB[$id]["dir"]}" "new:$nm"
+}
+
+# A rename in a location (dt_locjob mv) done: the Rename window goes and
+# every window looks again; or it stays and says why not.
+fn fb_mvdone(tag, st, why, j) {
+	if [ "$st" != 0 ]; then
+		dt_notep high "Could not rename it: %s" "$why"
+		return 0
+	fi
+	dt_changed
+	dt_del "$tag"
+	return 0
+}
+
+# What a location's listing holds, into the window's list.
+fn fb_lsfill(int id, d, rname) {
+	local k n=0 nm q=${FB[$id]["q"]} hid=${FB[$id]["hidden"]} pass t top=
 	local -a keys
 	local -A rank
+	local -n r=$rname
 
-	if dt_has "${x}_ok" && ! "${x}_ok"; then
-		dt_notep high "$DT_WHY"
-		return 1
-	fi
-	if ! r := "${x}_ls" "$d"; then
-		t := fb_locname "$d"
-		dt_notep high "$t: $DT_WHY"
-		return 1
-	fi
+	# The window is a location's now: the folder on this machine it showed
+	# until the listing came -- its home folder, for one opened on a server
+	# -- is no longer watched for it, or a change there read the location
+	# again as a local folder, empty (fb_watch), as fb_scan already lets go
+	# for a location it reads itself.
+	FB[$id]["stamp"]=
+	fb_unwatch "$id"
 	FB[$id]["dir"]=$d
-	dt_has "${x}_top" && top := "${x}_top" "$d"
-	if { [ "$d" != "$top" ] || dt_loccan "$d" leave; } &&
+	FB[$id]["locdir"]=$d
+	if [ -n "${FB[$id]["loctitle"]-}" ]; then
+		FB[$id]["locname"]=${FB[$id]["loctitle"]}
+	else
+		FB[$id]["locname"] := fb_locname "$d"
+	fi
+	top := dt_locdo "$d" top "$d" || top=${FB[$id]["loctop"]-}
+	if { [ "$d" != "$top" ] || fb_loccan "$d" leave; } &&
 	   [ "$FB_SHOWUP" = 1 ]; then
 		FL[$id][$n]["name"]=".."
 		FL[$id][$n]["dir"]=1
@@ -361,42 +539,53 @@ fn fb_located(int id) {
 # Whether the folder a window shows can have op done to it: always on this
 # machine, and what its location says elsewhere (wm/locations.hibr).
 fn fb_can(int id, op) {
-	dt_loccan "${FB[$id]["dir"]}" "$op"
+	fb_loccan "${FB[$id]["dir"]}" "$op"
+}
+
+# Whether a location can do op at path p: asked of the desktop, or, for
+# one whose process cannot be waited on (status 3), what it answered when
+# p's folder -- or p itself, a folder -- was listed (fb_lsfact).
+fn fb_loccan(p, op) {
+	local st
+
+	dt_loccan "$p" "$op"
+	st=$?
+	[ "$st" = 3 ] || return "$st"
+	[ "${FB_LOCCAN["$p|$op"]-}" = 1 ] || [ "${FB_LOCCAN["${p%/*}|$op"]-}" = 1 ]
 }
 
 # What a window calls a location's folder: as the location names it.
 fn fb_locname(d) {
-	local x
-
-	x := dt_locof "$d" || { ret "$d"; return 0; }
-	dt_has "${x}_title" || { ret "$d"; return 0; }
-	"${x}_title" "$d"
+	dt_locdo "$d" title "$d" || { ret "$d"; return 0; }
 	ret -k
 }
 
 # Open a file in a location, with app when one was chosen: the location
 # fetches it and opens the copy, since no program can read a scheme.
 fn fb_locopen(p, app = "") {
-	local x
+	local st
 
-	x := dt_locof "$p" || return 1
-	if ! dt_loccan "$p" open || ! dt_has "${x}_open"; then
-		dt_notep low "Files cannot be opened from here"
-		return 1
+	dt_locof "$p" > /dev/null || return 1
+	if fb_loccan "$p" open; then
+		dt_locdo "$p" open "$p" "$app"
+		st=$?
+		[ "$st" = 2 ] || return "$st"
 	fi
-	"${x}_open" "$p" "$app"
+	dt_notep low "Files cannot be opened from here"
+	return 1
 }
 
-# Rename in a location: its own rule, and DT_WHY when it says no.
-fn fb_locmv(old, new) {
-	local x
-
-	x := dt_locof "$old" || return 1
-	if ! dt_loccan "$old" rename || ! dt_has "${x}_mv"; then
-		DT_WHY := dt_tr "Nothing can be renamed here"
-		return 1
+# Rename in a location, from the Rename window win: started as a job the
+# desktop runs (dt_locjob), fb_mvdone closing win once it is done. Status
+# 1, with DT_WHY, when nothing can be renamed there.
+fn fb_locmv(old, new, int win) {
+	dt_locof "$old" > /dev/null || return 1
+	if fb_loccan "$old" rename; then
+		dt_locjob "$old" mv fb_mvdone "$win" "$old" "$new"
+		return 0
 	fi
-	"${x}_mv" "$old" "$new"
+	DT_WHY := dt_tr "Nothing can be renamed here"
+	return 1
 }
 
 # --- what is selected ----------------------------------------------------
@@ -471,11 +660,10 @@ FB_CRUMBS=()
 # is what the breadcrumb shows and what it means -- dt_droplist has no room
 # for a label distinct from the value it hands back. Into FB_CRUMBS.
 fn fb_crumbs(d) {
-	local rest seg cur= x
+	local rest seg cur=
 
-	if x := dt_locof "$d"; then
-		cur=$d
-		dt_has "${x}_top" && cur := "${x}_top" "$d"
+	if dt_locof "$d" > /dev/null; then
+		cur := dt_locdo "$d" top "$d" || cur=$d
 		FB_CRUMBS=("$cur")
 		rest=${d#"$cur"}
 		rest=${rest#/}
@@ -759,7 +947,11 @@ fn fb_path(int id, int i) {
 fn fb_retitle(int id, t) {
 	local room
 
-	dt_locof "$t" && t := fb_locname "$t"
+	# A location's folder by the name it gave when it was listed
+	# (fb_lscan), never asked again as the window is drawn.
+	if dt_locof "$t"; then
+		[ "${FB[$id]["locdir"]-}" = "$t" ] && t=${FB[$id]["locname"]}
+	fi
 	case $t in
 	"$HOME") t="~" ;;
 	"$HOME"/*) t="~${t#$HOME}" ;;
@@ -782,6 +974,7 @@ fn fb_retitle(int id, t) {
 		FB[$id]["titlew"]=${DT[$id]["w"]-}
 		;;
 	esac
+	FB[$id]["titleas"]=${FB_TITLE:-name}
 	if command -v dt_retitle > /dev/null; then
 		local wt
 		wt := dt_wintitle Files "$t"
@@ -796,16 +989,17 @@ fn fb_go(int id, d) {
 	if [[ $d != /* ]] && [[ $d != ?*://* ]] && dt_locof "$old"; then
 		d="$old/$d"
 	fi
-	if x := dt_locof "$d"; then
-		dt_has "${x}_norm" && d := "${x}_norm" "$d"
-		if dt_locof "$d"; then
-			fb_lscan "$id" "$d" "$x" || return 1
-			FB[$id]["q"]=
-			dt_searchclear "$id"
-			FB[$id]["view"] := fb_dirview "$d"
-			fb_dirapply "$id" "$d"
-			fb_retitle "$id" "$d"
+	if dt_locof "$d" > /dev/null; then
+		if x := dt_locdo "$d" norm "$d"; then
+			d=$x
+		elif [ "$?" = 3 ]; then
+			# Its process tidies it, when it answers (fb_godone).
+			dt_locjob "$d" norm fb_godone "$id" "$d"
 			return 0
+		fi
+		if dt_locof "$d" > /dev/null; then
+			fb_lscan "$id" "$d" go
+			return
 		fi
 	fi
 	case $d in
@@ -834,6 +1028,26 @@ fn fb_go(int id, d) {
 	fb_dirapply "$id" "$d"
 	fb_retitle "$id" "$d"
 	fb_scan "$id"
+}
+
+# A location's path tidied in its own process: gone to, a location's
+# folder or the folder on this machine its .. leaves for; as it was when
+# it gave no answer.
+fn fb_godone(tag, st, why, j) {
+	local id=$tag d
+	local -A v
+
+	d=
+	if [ "$st" = 0 ] && json parse v <<< "{\"v\":$j}" 2> /dev/null; then
+		d=${v["v"]}
+	fi
+	[ -n "$d" ] || return 0
+	if dt_locof "$d" > /dev/null; then
+		fb_lscan "$id" "$d" go
+	else
+		fb_go "$id" "$d"
+	fi
+	return 0
 }
 
 # Keep the selection on screen after it moves.  Positions are items, and
@@ -930,6 +1144,9 @@ fn fb_dset(dir, key, value = "") {
 
 # Show a folder the way it was left: its order, its icons and background
 # from its own record where it has one, else from Control Panel > Files.
+# Its icons and background are left empty where it has none, so they are
+# read from Control Panel > Files when drawn: a default changed there
+# reaches a window already open, never only the next folder shown.
 fn fb_dirapply(int id, dir) {
 	local v
 
@@ -938,11 +1155,11 @@ fn fb_dirapply(int id, dir) {
 	FB[$id]["sort"]=$v
 	v := fb_dget "$dir" sdir || v=asc
 	FB[$id]["sdir"]=$v
-	v := fb_dget "$dir" isz || v=$FB_ICONSIZE
+	v := fb_dget "$dir" isz || v=
 	FB[$id]["isz"]=$v
-	v := fb_dget "$dir" icol || v=$FB_ICONCOLOUR
+	v := fb_dget "$dir" icol || v=
 	FB[$id]["icol"]=$v
-	v := fb_dget "$dir" bg || v=$FB_BGDEF
+	v := fb_dget "$dir" bg || v=
 	FB[$id]["bg"]=$v
 	return 0
 }
@@ -1035,8 +1252,10 @@ fn files_open(int id, d) {
 	fb_geomuse "$id" "$d"
 	FB[$id]["vis"]=1
 	FB[$id]["per"]=1
-	fb_retitle "$id" "$d"
+	# Read first: a location's folder is titled by the name its listing
+	# gave (fb_lscan).
 	fb_scan "$id"
+	fb_retitle "$id" "$d"
 	[ -n "$want" ] && fb_go "$id" "$want"
 	return 0
 }
@@ -1140,10 +1359,13 @@ fn fb_paint(int id, int h, int w, int row, int col) {
 	local t n sel pw=$w bw=0 q=${FB[$id]["q"]} on sx px srows bp
 
 	dt_wclear "$id"
-	# A title that fits the path to the window is fitted again when the
-	# window is a different width.
-	[ "${FB_TITLE:-name}" = pathend ] && [ "${FB[$id]["titlew"]-}" != "${DT[$id]["w"]-}" ] &&
+	# A title made under another Window Title (Control Panel > Files) is
+	# made again, and one that fits the path to the window is fitted again
+	# when the window is a different width.
+	if [ "${FB[$id]["titleas"]-}" != "${FB_TITLE:-name}" ] ||
+		{ [ "${FB_TITLE:-name}" = pathend ] && [ "${FB[$id]["titlew"]-}" != "${DT[$id]["w"]-}" ]; }; then
 		fb_retitle "$id" "${FB[$id]["dir"]}"
+	fi
 	# The search, when `/` has asked for it, takes the window's bottom
 	# row; the status row is the one above it.
 	srows := dt_searchrows "$id"
@@ -1152,7 +1374,7 @@ fn fb_paint(int id, int h, int w, int row, int col) {
 	# status row is the window's own, one bar in the theme's colours.
 	FB_FACENOW=
 	FB_INKNOW=
-	bp := fb_bgpair "${FB[$id]["bg"]-$FB_BGDEF}"
+	bp := fb_bgpair "${FB[$id]["bg"]:-$FB_BGDEF}"
 	if [ -n "$bp" ]; then
 		FB_FACENOW=${bp% *}
 		FB_INKNOW=${bp#* }
@@ -1183,7 +1405,9 @@ fn fb_paint(int id, int h, int w, int row, int col) {
 	sel=${FB[$id]["sel"]}
 	console pen "$DT_DIM" "$DT_FACE"
 	console fill -p "w$id" $((h - srows)) 1 1 "$w" " "
-	if [ "${FB[$id]["marks"]}" -gt 0 ]; then
+	if [ -n "${FB[$id]["loading"]-}" ]; then
+		t := dt_tr "Loading${GL[ellipsis]}"
+	elif [ "${FB[$id]["marks"]}" -gt 0 ]; then
 		t := dt_tr "%s selected" "${FB[$id]["marks"]}"
 	elif [ "${n:-0}" = 0 ]; then
 		t := dt_tr "Empty"
@@ -1223,7 +1447,7 @@ fn fb_drawkey(int id) {
 	local c=
 
 	[ "${DT_CLIPKIND-}" = paths ] && c=$DT_CLIP
-	ret "${DT[$id]["h"]} ${DT[$id]["w"]} ${FB[$id]["dir"]} ${FB[$id]["n"]} ${FB[$id]["lgen"]:-0} ${FB[$id]["top"]} ${FB[$id]["sel"]} ${FB[$id]["view"]} ${FB[$id]["sort"]} ${FB[$id]["marks"]} ${FB[$id]["cgen"]} ${FB[$id]["covers"]} ${FB[$id]["meta"]} ${FB[$id]["bg"]-} ${FB[$id]["band"]-} ${FB[$id]["bandr"]-} ${FB[$id]["hx"]-} ${FB[$id]["per"]} ${FB[$id]["q"]-}|${DT_CLIPKIND-}|$c|$DT_MIRRORON|$FB_TITLE|$FB_ICONSIZE $FB_ICONCOLOUR $FB_BGDEF ${FB_USECOVER-} ${FB_COVER-}"
+	ret "${DT[$id]["h"]} ${DT[$id]["w"]} ${FB[$id]["dir"]} ${FB[$id]["n"]} ${FB[$id]["lgen"]:-0} ${FB[$id]["top"]} ${FB[$id]["sel"]} ${FB[$id]["view"]} ${FB[$id]["sort"]} ${FB[$id]["marks"]} ${FB[$id]["cgen"]} ${FB[$id]["covers"]} ${FB[$id]["meta"]} ${FB[$id]["bg"]-} ${FB[$id]["band"]-} ${FB[$id]["bandr"]-} ${FB[$id]["hx"]-} ${FB[$id]["per"]} ${FB[$id]["q"]-} ${FB[$id]["loading"]-}|${DT_CLIPKIND-}|$c|$DT_MIRRORON|$FB_TITLE|$FB_ICONSIZE $FB_ICONCOLOUR $FB_BGDEF ${FB_USECOVER-} ${FB_COVER-}"
 }
 
 # Whether this window has anything new to draw (see fb_drawkey). A window
@@ -1939,12 +2163,7 @@ fn rn_commit(int id) {
 		return 0
 	fi
 	if dt_locof "$old"; then
-		if fb_locmv "$old" "$new"; then
-			dt_del "$id"
-			dt_changed
-		else
-			dt_notep high "Could not rename it: %s" "$DT_WHY"
-		fi
+		fb_locmv "$old" "$new" "$id" || dt_notep high "Could not rename it: %s" "$DT_WHY"
 		return 0
 	fi
 	if [ -e "$new" ] || [ -L "$new" ]; then
@@ -2188,11 +2407,8 @@ fn gi_apply(int? id = "") {
 			return 0
 		fi
 		if [ "$new" != "$old" ]; then
-			if ! fb_locmv "$old" "$new"; then
-				dt_notep high "Could not rename it: %s" "$DT_WHY"
-				return 0
-			fi
-			dt_changed
+			fb_locmv "$old" "$new" "$id" || dt_notep high "Could not rename it: %s" "$DT_WHY"
+			return 0
 		fi
 		dt_del "$id"
 		return 0
@@ -2398,22 +2614,18 @@ fn files_selall(int id) { files_key "$id" ctrl-a; }
 # Delete what files_trash asked about, once the answer is yes.
 FB_DELPATHS=()
 fb_delete() {
-	local x
-
 	[ "${#FB_DELPATHS[@]}" -gt 0 ] || return 0
-	if x := dt_locof "${FB_DELPATHS[0]}" && dt_has "${x}_delete"; then
-		"${x}_delete" "${FB_DELPATHS[@]}"
-	fi
+	dt_locdo "${FB_DELPATHS[0]}" delete "${FB_DELPATHS[@]}"
 	FB_DELPATHS=()
 }
 
 # A new folder in the one shown, named so it takes nothing's place, then
 # the Rename window on it.
 fn files_newfolder(int id) {
-	local d=${FB[$id]["dir"]} nm="New Folder" i=2 n x
+	local d=${FB[$id]["dir"]} nm="New Folder" i=2 n
 
-	if x := dt_locof "$d"; then
-		if ! fb_can "$id" mkdir || ! dt_has "${x}_mkdir"; then
+	if dt_locof "$d" > /dev/null; then
+		if ! fb_can "$id" mkdir; then
 			dt_notep low "No folder can be made here"
 			return 0
 		fi
@@ -2421,10 +2633,8 @@ fn files_newfolder(int id) {
 			nm="New Folder $i"
 			i=$((i + 1))
 		done
-		if ! "${x}_mkdir" "$d/$nm"; then
-			dt_notep high "Could not make a folder: %s" "$DT_WHY"
-			return 0
-		fi
+		dt_locjob "$d" mkdir fb_mkdone "$id $nm" "$d/$nm"
+		return 0
 	else
 		while [ -e "$d/$nm" ] || [ -L "$d/$nm" ]; do
 			nm="New Folder $i"
@@ -2561,7 +2771,7 @@ files_menus() {
 	for v in "${FB_BGS[@]}"; do
 		v=${v%%|*}
 		on=0
-		[ "${FB[$id]["bg"]-$FB_BGDEF}" = "$v" ] && on=1
+		[ "${FB[$id]["bg"]:-$FB_BGDEF}" = "$v" ] && on=1
 		dt_mark "$v" "" "$on" files_bg "$id" "$v"
 	done
 	dt_end
@@ -2861,7 +3071,7 @@ fn files_context(int id) {
 		fi
 	fi
 	if [ "$DT_FBTERMHERE" = 1 ] && dt_has dt_termhere &&
-	   dt_has term_draw && ! fb_located "$id"; then
+	   dt_offers term_draw && ! fb_located "$id"; then
 		dt_item "Open Terminal Here" h files_termhere "$id"
 	fi
 	dt_sep
@@ -2882,7 +3092,10 @@ fn files_context(int id) {
 		fi
 		dt_item "Copy" c dt_edit copy
 	fi
-	if [ -n "$DT_CLIP" ] && fb_can "$id" write; then
+	# Whether the clipboard holds anything: the entry of its history it is
+	# (DT_CHCUR, shared), since the clipboard's own text is handed only to
+	# what it is pasted into and never to this process (ADR 0050).
+	if [ -n "$DT_CHCUR" ] && fb_can "$id" write; then
 		dt_item "Paste" v dt_edit paste
 	else
 		dt_dim "Paste"
@@ -3100,13 +3313,19 @@ command -v dt_ticker > /dev/null && dt_ticker fb_watch
 # Read the folder again for fb_watch: the selection on the same name, the
 # view where it was, and every name that was marked still marked.
 fn fb_autorefresh(int id) {
-	local top=${FB[$id]["top"]} i n m=0
+	local top=${FB[$id]["top"]} i n m=0 nm
 	local -A was
 
 	for ((i = 0; i < ${FB[$id]["n"]}; i++)); do
 		[ "${FL[$id][$i]["m"]-}" = 1 ] && was["${FL[$id][$i]["name"]}"]=1
 	done
-	files_refresh "$id"
+	# Only a folder on this machine is watched, so only one is read here:
+	# a location's folder is read again when asked (files_refresh).
+	i=${FB[$id]["sel"]}
+	nm=${FL[$id][$i]["name"]}
+	fb_dirscan "$id"
+	fb_selname "$id" "$nm"
+	fb_show "$id"
 	n=${FB[$id]["n"]}
 	for ((i = 0; i < n; i++)); do
 		if [ -n "${was["${FL[$id][$i]["name"]}"]-}" ]; then
@@ -3123,11 +3342,19 @@ fn fb_autorefresh(int id) {
 # Something changed on disk: read the folder again, keeping the selection
 # on the same name where it is still there.
 fn files_refresh(int id) {
-	local sel nm i n
+	local sel nm
 
 	sel=${FB[$id]["sel"]}
 	nm=${FL[$id][$sel]["name"]}
 	fb_scan "$id"
+	fb_selname "$id" "$nm"
+	fb_show "$id"
+}
+
+# The selection on the entry named nm, where window id's list still has it.
+fn fb_selname(int id, nm) {
+	local i n
+
 	n=${FB[$id]["n"]}
 	i=0
 	while [ "$i" -lt "$n" ]; do
@@ -3137,7 +3364,7 @@ fn files_refresh(int id) {
 		fi
 		i=$((i + 1))
 	done
-	fb_show "$id"
+	return 0
 }
 
 # The wheel moves the view and leaves the selection where it is, which is

@@ -14,15 +14,15 @@
     },
     "apps/camera": {
       "title": "Camera",
-      "version": "2.1.2",
+      "version": "2.1.3",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/camera.hibr",
-      "sha256": "31f7dd535b7e1c72ab996cd67fa8b6106b142117a3f26b7494c0afbf8b0fd8fa",
-      "about": "The computer's camera in a window, and photos taken with it\n\nthe computer's camera in a window: the live picture, Take Photo (space, or the button) to keep one in ~/Pictures/Camera, and Record (r) to keep the picture as a film in ~/Videos/Camera, with the microphone's sound where one answers and without it where none does. ffmpeg reads the camera -- video4linux on Linux, AVFoundation on a Mac -- and streams it down a pipe into a media player, the path a film takes, so the picture moves at the camera's own rate. Beside that it rewrites one full size JPEG twice a second, which is what a photo copies. ffmpeg writes to that pipe, so it ends with the player, however the desktop ends. A machine with two cameras, or one that lists a metadata node beside its picture, is tried device by device until one gives a frame; the Camera menu chooses among them and among the sizes the camera says it offers, and the size chosen is kept for next time.",
+      "sha256": "1e9569838f62b54fe7974b62b24d4cb971e75dbead0a1d72b6a1ea849badf1d4",
+      "about": "The computer's camera in a window, and photos taken with it\n\nthe computer's camera in a window: the live picture, Take Photo (space, or the button) to keep one in ~/Pictures/Camera, and Record (r) to keep the picture as a film in ~/Videos/Camera, with the microphone's sound where one answers and without it where none does. ffmpeg reads the camera -- video4linux on Linux, AVFoundation on a Mac -- and streams it down a pipe into a media player, the path a film takes, so the picture moves at the camera's own rate. Beside that it rewrites one full size JPEG twice a second, which is what a photo copies. ffmpeg writes to that pipe, so it ends with the player, however the desktop ends. A machine with two cameras, or one that lists a metadata node beside its picture, is tried device by device until one gives a frame; the Camera menu chooses among them, among the sizes the camera says it offers, and among the microphones ffmpeg finds, and the size chosen is kept for next time.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "camera",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "modules": "media pty",
       "dir": "Accessories",
       "parts": [
@@ -48,15 +48,15 @@
     },
     "apps/imgview": {
       "title": "Image Viewer",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/imgview.hibr",
-      "sha256": "dc5ecf9c0d64561c1a308b50904e3478867a012f9c045be6418026c225072636",
+      "sha256": "05209bf2426ace7761d557896c7521eaf1f5347ac797f94a5d02950dcf171998",
       "about": "A picture in a window, drawn by the img module. Opens with a path (dt_launch imgview \"$path\", the same as any other app takes one through its own _open), or empty and waiting for one dropped onto it from a file browser -- there is no file-open dialog anywhere in this desktop, so a drop is the only way in short of already knowing the path.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "imgview",
-      "hibr": "0.99.555",
+      "hibr": "0.99.560",
       "modules": "img term",
       "dir": "Accessories"
     },
@@ -108,28 +108,29 @@
     },
     "apps/quran": {
       "title": "Quran",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/quran.hibr",
-      "sha256": "365f9caeb0cc715bf20257b42c695ead755e03dcf53cc294eaff940ac3fe8b90",
+      "sha256": "f7ea0e656d9eeeb5af01da798091dbfa4d3fb70607ff164badb04e1468ed8018",
       "about": "The Quran in Arabic, with tashkeel, to read, search and hear\n\nthe Quran in a window, in Arabic only and with every mark of tashkeel, laid out a word at a time so that a word can be heard: click it for that word, enter for the ayah, s for the sura from there on.\n\nThe text is read from Quran.com's public API once, on first use, by a job in the background, and kept as plain files under ~/.local/share/hibr/quran/ -- after that the Quran reads and searches offline, and only the sound needs the network. Nothing is translated: the window draws the Quran in Arabic whatever language the desktop speaks. Words are the API's own, each with the number of the clip the word-by-word recitation (audio.qurancdn.com) holds for it -- a word and the sign of stopping after it are one word here, as they are there. An ayah's recitation is everyayah.com's, in the reciter chosen on the Reciter menu.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "quran",
+      "hibr": "0.99.560",
       "modules": "media dav",
       "dir": "Accessories"
     },
     "apps/stickies": {
       "title": "Stickies",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/stickies.hibr",
-      "sha256": "4cc15e9a0b77efe5f9b40047deb228a2670a3a5358194ddca2ec05ee38be3144",
+      "sha256": "240e22e46f6e2bc227e53d97bfb0e58375564d9266a552cfaeede04bea3c9b78",
       "about": "Notes stuck on the desktop, each its own colour\n\nnotes stuck on the desktop, as many as you like, each its own colour, each saved as you type. Launching Stickies opens every note there is (a first, empty one if there are none); the Note menu makes a new one, changes the colour, and deletes one. Closing a note only puts it away until Stickies is opened again -- it is still there.\n\nThe colours are the notes' own, not the theme's, the way a game's art is: a yellow note is yellow on every theme. Text wraps at the window's width, and the desktop's Edit menu works on it -- undo and redo, cut, copy, paste, select all.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "stickies",
-      "hibr": "0.99.555",
+      "hibr": "0.99.560",
       "dir": "Accessories",
       "parts": [
         {
@@ -267,15 +268,15 @@
     },
     "apps/mail": {
       "title": "Mail",
-      "version": "2.5.6",
+      "version": "2.5.7",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/mail.hibr",
-      "sha256": "15ccf20bcfd5b791ffe49d76189670e1d87a01f88c10d536ea80ba441bbaf02d",
+      "sha256": "22706b5477482a2fc1eb0f13b53fab0b25ae7df46558acad64ddd9aca187d586",
       "about": "Email, offline, labels and conversations as Gmail has them\n\nemail in a window, laid out as Gmail lays it out: a search bar, the labels down the side with their unread counts, the conversations in a list -- the sender, the subject and a snippet, the date -- and a conversation opened in place, each message's text drawn from its HTML by the html module, its attached pictures by the img module. Gmail's keys work: j and k move, o or enter opens, u goes back, e archives, # deletes, s stars, I and U mark read and unread, l labels, v moves, c composes, r and a reply and reply to all, f forwards, / searches, and g then i, s, t, d or a goes to the inbox, starred, sent, drafts or all mail.\n\nEverything is kept offline, per account, under ~/.local/share/hibr/mail/ACCOUNT -- msgs.db and the messages themselves -- by lib/mailsync.hibr, run in the background; a second job waits in IMAP IDLE and starts a sync the moment something arrives. What is done here is done to the copy at once and queued for the server, which the next sync brings it to. Accounts are the email module's (~/.config/hibr/mail, readable only by you), set up in Control Panel > Mail; a Google account uses an app password.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mail",
-      "hibr": "0.99.556",
+      "hibr": "0.99.560",
       "modules": "db email html img",
       "dir": "Internet",
       "parts": [
@@ -283,63 +284,63 @@
           "kind": "control-panel",
           "as": "mailset.hibr",
           "path": "bundles/control-panel/mailset.hibr",
-          "sha256": "61255637e3bd83368f1119522551b59e2be30fc07f265c57e7d873bb7d49b336"
+          "sha256": "141b605f54adea712f4fdee22294502cdccf75fb5bf0b67507a444f97e39b759"
         }
       ]
     },
     "apps/dbase": {
       "title": "dBASE",
-      "version": "1.3",
+      "version": "1.3.1",
       "kind": "apps",
       "bundle": "bundles/apps/Office/dbase.hibr",
-      "sha256": "97c3b35c3cae181f391ac402b341b9fb706a6fc8de4f967bb7f865875790f68c",
+      "sha256": "edc299bac5847deeeb8f552093c8d86005861ee36bf086bb192722a6105ec333",
       "about": "A little dBASE III: dot prompt, BROWSE, APPEND\n\na little dBASE III, on the db module: the dot prompt, BROWSE, an APPEND form, and System 7 style menus driving the same commands.\n\n  . CREATE stats          fields asked for one at a time, as below   . USE stats   . APPEND                a form: tab or enter between fields, escape out   . LIST FOR load > 2.5 .AND. host = 'web1'   . COUNT FOR host = 'web1'   . SUM load    . AVERAGE load FOR host = 'web2'   . BROWSE                arrows and page keys, escape back   . DISPLAY STRUCTURE     . DIR     . ? RECCOUNT()     . HELP     . QUIT",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "dbase",
-      "hibr": "0.99.300",
+      "hibr": "0.99.560",
       "modules": "db",
       "dir": "Office"
     },
     "apps/diagram": {
       "title": "Diagram",
-      "version": "1.5",
+      "version": "1.5.1",
       "kind": "apps",
       "bundle": "bundles/apps/Office/diagram.hibr",
-      "sha256": "29533529d6be54647dfcf1404ff9b8ccf3ea0a921100b40f18a0940a79db5d08",
+      "sha256": "4a3756689ab80ad67d2514882cfcae9ec39b54b13a24306149dca198989d961b",
       "about": "A Mermaid diagram editor: the text, and the diagram\n\na Mermaid diagram editor: the text on one side, the drawing on the other, each following the other as it changes.\n\nThe editor half is widgets/textarea.hibr as it comes -- a buffer, a cursor, a selection, undo and the clipboard -- and the drawing half is mods/mermaid, which answers with the text of every row and the style of every character in it as runs. widgets/putruns.hibr draws those with a pen a letter, so the diagram is in the window's own theme colours and nothing here parses an escape sequence. See mods/mermaid/README.md for the three kinds of diagram this understands and what it says plainly that it does not.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "diagram",
-      "hibr": "0.99.258",
+      "hibr": "0.99.560",
       "modules": "mermaid",
       "dir": "Office"
     },
     "apps/pdfr": {
       "title": "PDF Reader",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "kind": "apps",
       "bundle": "bundles/apps/Office/pdfr.hibr",
-      "sha256": "fab66fcff1dab05c05077ed5029953b5782028fb2056eae68a1456867f52d042",
+      "sha256": "b50b0a86aa55ef480ec4f8a7f64b7157b1837649becbcd57381f14a5d110f9c9",
       "about": "A PDF reader: pages as pictures where the terminal can, text where it cannot\n\na PDF reader (Gitea #348). The pages are drawn by the pdf module, which renders through Poppler loaded at run time, and placed by the img module, so a page is pixels on a terminal that takes them, half blocks or characters on one that does not, and -- under View > Text, or with no img at all -- the page's own text, wrapped to the window.\n\nThe document is one continuous column of pages: the wheel, the arrows, page up and down and the scroll bar move through it, and a view that spans the foot of one page and the head of the next is one picture. Fit Width is where a document opens; Fit Page, and zoom in and out, are on the View menu and on w, f, + and -. / searches the whole document, n and N step through what it found, each marked on its page. o shows the contents beside the pages; a link on a page is followed by clicking it -- to its page, or an address to the Browser. A drag selects text, and Copy takes it (or the whole page when nothing is selected); g goes to a page.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "pdfr",
-      "hibr": "0.99.292",
+      "hibr": "0.99.560",
       "modules": "pdf img",
       "dir": "Office"
     },
     "apps/sheet": {
       "title": "Sheet",
-      "version": "1.7.2",
+      "version": "1.7.3",
       "kind": "apps",
       "bundle": "bundles/apps/Office/sheet.hibr",
-      "sha256": "8dcdcc5c98a2885f03295b701db8b4f08fbde5430bf4d4c33014cd88eae8f90c",
+      "sha256": "6db1aaf5bffe1be0f379fcab328585d20f0c2c5d08c4c45de8e2b3135b933339",
       "about": "A spreadsheet whose formulas are hibr.\n\nWhat this comment says is now a page as well -- docs/sheet.md -- because for twenty releases it was the *only* place any of it was written down, and nobody using the app was ever going to read a source file. Reported as \"I have no idea how to use it this way ... there are no examples either\" (Gitea #150). The app itself says it too: the formula bar shows what a formula looks like on an empty cell, Help > How Formulas Work is a page of it, and Help > Open the Tour is a sheet of worked examples with one cell the sandbox refuses, which is the only way to see what it does. Keep the three in step: this comment, that page, and the Help window.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "sheet",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "modules": "csv db math",
       "dir": "Office",
       "parts": [
@@ -353,15 +354,15 @@
     },
     "apps/write": {
       "title": "Write",
-      "version": "1.7.2",
+      "version": "1.7.3",
       "kind": "apps",
       "bundle": "bundles/apps/Office/write.hibr",
-      "sha256": "804b433f31cb4b5895a1d83d5cc10d7fe9a4adfac373524b380528007640aea9",
+      "sha256": "7d82edcc4eddd7408334590397d8f798bfef2ef55e41f19750ef53d3886c1378",
       "about": "A word processor for markdown, shown as it reads\n\na word processor for markdown, after MacWrite: what you write is shown as it will read -- headings large, bold bold, italic italic, lists with their bullets, quotes with their bar, code shaded, links underlined, rules drawn -- and only the line the cursor is on shows its markdown, the marks dimmed, so it can always be edited exactly. The toolbar and the Format menu put the marks in for you: on the selection, or on the line.\n\nA .txt file -- or anything that is not markdown -- is edited as plain text, wrapped, nothing rendered. Files are opened from Files (Write is what .md and .txt open in), with File > Open…, or dropped on the window; File > Save writes the file (ctrl-s, settable as Save), Save As… asks where. A window with unsaved changes asks before it closes, and keeps them across Restart Desktop.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "write",
-      "hibr": "0.99.517",
+      "hibr": "0.99.560",
       "modules": "md mermaid",
       "dir": "Office"
     },
@@ -431,15 +432,15 @@
     },
     "apps/archives": {
       "title": "Archives",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "kind": "apps",
       "bundle": "bundles/apps/archives.hibr",
-      "sha256": "3fdffcff107fec46b465f3c4a5a97608bbf1af255b8ef7df82de7d8feb3bf6fc",
+      "sha256": "e89e069147cf389ff97890cf9f952ecca9860fb31629420312898e47c56e5946",
       "about": "Show archives as folders in Files, compress and extract them\n\nan archive in Files is a folder (Gitea #475, ADR 0053).\n\nA catalogue extension: it opens no window of its own. It registers a location, archive://FILE/path, which Files shows read-only, an opener that sends an archive there, and the verbs Compress, Extract Here and Extract To. Removed, an archive is a plain file again and Files is exactly as it was: Files names none of this.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "archives",
-      "hibr": "0.99.558",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
@@ -451,15 +452,15 @@
     },
     "apps/calendar": {
       "title": "Calendar",
-      "version": "1.9.4",
+      "version": "1.9.5",
       "kind": "apps",
       "bundle": "bundles/apps/calendar.hibr",
-      "sha256": "cfee1ce114032dc761d50145af818b9c41114d137dbd752eb62bdf66e6c4c4c9",
+      "sha256": "e24bfc476af58d76d415c34a43af7ee94c8a66f96285cc4451704b4fcaad2319",
       "about": "Your calendars, a month at a time, kept offline from CalDAV\n\nyour calendars, kept on this machine from a CalDAV server (Nextcloud, Fastmail, iCloud, Radicale, anything standard): a month at a time, each day's events in it, and the chosen day's events listed underneath; or an agenda of what is coming. The arrows choose a day, n and p (or page down and up) change month, t comes back to today, a and m switch to the agenda and back, tab moves between the month and the day's list, c makes an event on the chosen day, enter makes one there or edits the one chosen in the list, # removes it, R syncs now.\n\nThe servers are Contacts' -- Control Panel > PIM -- and lib/pimsync.hibr keeps their calendars under ~/.local/share/hibr/pim/SERVER: each event's file, and every occurrence from a year back to two years on, which this reads by date. A change made here is queued and sent at the next sync. Reminders go off whether or not a Calendar window is open: a ticker run after every frame looks for the next one and asks for the frame it is due in.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "calendar",
-      "hibr": "0.99.556",
+      "hibr": "0.99.560",
       "modules": "dav db email pim",
       "parts": [
         {
@@ -472,15 +473,15 @@
     },
     "apps/contacts": {
       "title": "Contacts",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "kind": "apps",
       "bundle": "bundles/apps/contacts.hibr",
-      "sha256": "d2429e77f507b2b8c8cb668b85fa1bfb18cf72eeed997958d10af3192a4719bc",
+      "sha256": "0500ec824d235a1b907a111e247fc9411b20cc6ba9627fee32f3f35c7a39989b",
       "about": "The people in your address books, kept offline from CardDAV\n\nthe people in your address books, kept on this machine from a CardDAV server (Nextcloud, Fastmail, iCloud, Radicale, anything standard): a list down the left, searchable, and the person chosen on the right -- their emails, any of which writes them a message in Mail, their phones, address, organisation and note. n adds someone, e or enter edits, # or delete removes, / searches, j and k move, R syncs now.\n\nWhich servers are used is Control Panel > PIM, from the Servers list; each is kept under ~/.local/share/hibr/pim/SERVER by lib/pimsync.hibr, run in the background -- the only thing that writes there. A change made here is made to the list at once and queued for the server, conditional on the copy it was read from; the next sync sends it. Mail reads the same copies to finish an address as it is typed.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "contacts",
-      "hibr": "0.99.556",
+      "hibr": "0.99.560",
       "modules": "dav db pim",
       "parts": [
         {
@@ -493,15 +494,15 @@
     },
     "apps/files": {
       "title": "Files",
-      "version": "3.13.5",
+      "version": "3.13.6",
       "kind": "apps",
       "bundle": "bundles/apps/files.hibr",
-      "sha256": "15948458f91488d3a5e27209961c0fb7bd8beb1586dc6c3d9f8614b0af4db191",
+      "sha256": "032c70a4deffc302b9f8df9b0275b0d8cb40b3fe839603ffc59e86c283afd688",
       "about": "A file browser for the desktop, and a lister on its own.\n\n    hibr programs/desktop/apps/files.hibr /etc",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "files",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
@@ -526,22 +527,22 @@
     },
     "apps/term": {
       "title": "Terminal",
-      "version": "1.8.9",
+      "version": "1.8.10",
       "kind": "apps",
       "bundle": "bundles/apps/term.hibr",
-      "sha256": "d2a9dcd5dc0a0f579159f19d5f48b776dd2f9e81d7d8ef33f25660b14529d8b5",
+      "sha256": "0b2ba89a92f9709662bd011073485ce1ba95195f9c0307383cdcc98599c5ccbf",
       "about": "A shell in a window, which is the last step of decision 0020.\n\nThe window manager hands this app a rectangle and some keys; the term module runs a program on a pseudo terminal, keeps a picture of its screen and paints that picture into the rectangle. What runs inside is a real program with a real terminal: it edits its own line, draws its own colours and does not know it is in a window.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "term",
-      "hibr": "0.99.558",
+      "hibr": "0.99.560",
       "modules": "pty term",
       "parts": [
         {
           "kind": "control-panel",
           "as": "terminal.hibr",
           "path": "bundles/control-panel/terminal.hibr",
-          "sha256": "7efa5984c7920d964be5362d3a46b05ae047b42a5cceda15867cf2003f4baac1"
+          "sha256": "4ec8cf6e5711a3e74629f9dc7ee46e6389215734ac18b8b8c3cf5f064819e4ad"
         }
       ]
     },
@@ -580,15 +581,15 @@
     },
     "system/about": {
       "title": "About This Computer",
-      "version": "1.5.2",
+      "version": "1.5.3",
       "kind": "system",
       "bundle": "bundles/system/about.hibr",
-      "sha256": "0ee879a7f52be1041471a26ad8aaf1b8d0a17bb58af5edf01f5b15a8de2bb9dd",
+      "sha256": "b194ff1934c195ee681b079d59d91c9fafbf96efc86929109eb2910dff8ee860",
       "about": "About this computer: the machine, and the desktop running on it\n\nwhat this is, and what it is running on.\n\nOn Linux the machine's own numbers come from /proc, read directly and costing no fork, the same way mods/sysinfo does in C. Nothing else keeps a /proc, so everywhere else forks a system command instead -- vm_stat and sysctl for memory, top for CPU, both throttled to AB_SLOWMS since forking a command every frame is not something to do at DT_TICK's pace. A window rather than the one-line note it used to be, because a bar that means something has to keep being redrawn, and a note fades on its own.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "about",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
@@ -600,27 +601,27 @@
     },
     "system/catalogue": {
       "title": "Catalogue",
-      "version": "2.9.1",
+      "version": "2.9.2",
       "kind": "system",
       "bundle": "bundles/system/catalogue.hibr",
-      "sha256": "f571b0283afcc7fdf2a97cd25ad24b8528340307b632b99d6f5146af69edb1d6",
+      "sha256": "a359b8016dde7f71523fc90b13757e8efb1facd0d02ff214a6a68e641c2a8e54",
       "about": "The application catalogue: browse, install, update and remove\n\nthe Catalogue window: the catalogue in a window. The `catalogue` command is the whole implementation and this is a window around it, the way the Vault accessory is a window around `vw` -- anything one can do the other can, because there is only one of them (Gitea #219).\n\nIt reads `catalogue list -j`, never the columns `catalogue` prints for a person: the command answers JSON for exactly this, so the window and the command read one answer instead of one parsing the other's layout. Parsing a layout is how a window comes to disagree with its own command.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "catalogue",
-      "hibr": "0.99.534"
+      "hibr": "0.99.560"
     },
     "system/clipboard": {
       "title": "Clipboard",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "kind": "system",
       "bundle": "bundles/system/clipboard.hibr",
-      "sha256": "8175434ccdd3ee0ff99ea05f9b9adb10e56d688c7df90b9c40c861e5429c9b5a",
+      "sha256": "254fe4d83fc79cb2a3e72c0e76581585fffb080c96684d896db1d68a2e90ffb0",
       "about": "The clipboard's history: copy something back, pin it, keep it\n\nthe clipboard's history, newest first (wm/clip.hibr keeps it). Each line is when it was copied, a ★ if pinned, a • on what is on the clipboard now, and the start of the text. Enter makes the selected one the clipboard again; p pins it, so it is never dropped; delete takes it away. A paste into this window -- alt-v, or the machine's own -- keeps what was pasted, to come back to later; Copy takes the selected one.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "clipboard",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
@@ -644,21 +645,21 @@
     },
     "system/notifications": {
       "title": "Notifications",
-      "version": "1.6.5",
+      "version": "1.6.6",
       "kind": "system",
       "bundle": "bundles/system/notifications.hibr",
-      "sha256": "c213069c7cb6025d6b20040a8298d0d9596b527941e0b5953022d99bc41bd176",
+      "sha256": "6c5c79395f874aa7a18defe4c3467acc09e2e21ec3dd8690d1766a8d7ce9da96",
       "about": "A read-only look back at recent notifications\n\na look back at what DT_NOTEHIST kept: newest first, each note's time, priority, sender and text. Up and down select one, delete clears it, and the History menu clears the low ones or all of them.\n\nOpened directly by the menu bar's icon (dt_bar in wm/bar.hibr, dt_mouse in wm/input.hibr) and by the Notifications pane's own \"View History\" row, never from a generic Applications pick -- hidden, the same reason About and Process Details are: nothing about \"show me what already happened\" makes sense launched with no history behind it, though here an empty one just shows an empty list rather than being refused.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "notifications",
-      "hibr": "0.99.555",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
           "as": "notifications.hibr",
           "path": "bundles/control-panel/notifications.hibr",
-          "sha256": "05f140464eac4318fe713c0555e569f11eba5963e003f2cb99e542517a661959"
+          "sha256": "1b2c658c072678b252c1df3dac69bfeafcc9653c7ee9ce699ab393063bcc6b6a"
         }
       ]
     },
@@ -675,21 +676,21 @@
     },
     "system/tasks": {
       "title": "Task Manager",
-      "version": "1.7.2",
+      "version": "1.7.3",
       "kind": "system",
       "bundle": "bundles/system/tasks.hibr",
-      "sha256": "5d7a8e0f70df88330fc658c57a8ce4adc043bdad58ba121b2757f4a4edd853e1",
+      "sha256": "4ef9da62749a27b55c61c600209ee79f4efba592dd91b4c0448a5f7cf530ff6b",
       "about": "What is running, and a way to end one of them.\n\nOn Linux, reads /proc directly, the same technique mods/mon and the about window both use: no forking, and no dependency on anything but the kernel giving a truthful /proc. Elsewhere, one ps -axo per scan, since there is no /proc to read there at all -- ps already computes %CPU itself, so there is no delta of its own to keep between scans, unlike the Linux path. Sorted by CPU or memory, x or Task > End Task sends the selected one SIGTERM, shift-x sends SIGKILL.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "tasks",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
           "as": "taskmgr.hibr",
           "path": "bundles/control-panel/taskmgr.hibr",
-          "sha256": "f6f739efd7257d291f156bf5152b831caeb693474c9dc0da40725ec07d81422c"
+          "sha256": "33e2281d31b51ef80a63a83aa78872e2dd507298965e91b0eadf9190ded23499"
         }
       ]
     },
@@ -707,15 +708,15 @@
     },
     "control-panel/appearance": {
       "title": "Appearance",
-      "version": "2.17.4",
+      "version": "2.17.6",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/appearance.hibr",
-      "sha256": "3a7d738aec128e65b8f5e8d4bdf99d7f8917daa7850da91a692c24afaa2ebd6d",
+      "sha256": "918674a3cfa34eba23fa2d53d66b446b5808a5d02206986cbf26b05218f22b60",
       "about": "The Control Panel pane for how the desktop looks: the theme (the whole look at once), the colour scheme, the glyphs and trees, the shadows, and how dialog buttons look. The menu bar has a pane of its own since 0.99.356 (menubar.hibr, Gitea #396), its look and its items. The wallpaper has a pane of its own since 0.99.246 (wallset.hibr, Gitea #284), though a theme still carries one and applies it here. A theme or a colour scheme sets the variables the window manager already reads every frame, so a change shows on the next one, in every window at once.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "appearance",
-      "hibr": "0.99.556"
+      "hibr": "0.99.560"
     },
     "control-panel/arabizi": {
       "title": "Arabizi",
@@ -769,15 +770,15 @@
     },
     "control-panel/control-strip": {
       "title": "Control Strip",
-      "version": "1.4.3",
+      "version": "1.4.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/control-strip.hibr",
-      "sha256": "b2bea36060033adb643e50cc0da3143d3e3b3399490e27b9bbf95c1586c8890b",
+      "sha256": "f712686d311ae8bbfe9586353d3d25b9054f24b8759ee85277880b70ea57b5a1",
       "about": "The Control Panel pane for the strip itself: which side it docks to, and whether it casts its own shadow, the same reasoning as Behaviour's own Window Shadow and Menu Shadow rows. Position, collapse and length are dragged directly on the strip, the same as a window is moved and resized on itself rather than from a settings row -- this pane only carries the two things that are otherwise nowhere to see or change.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "control-strip",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "control-panel/datetime": {
       "title": "Date & Time",
@@ -793,15 +794,23 @@
     },
     "control-panel/desktop": {
       "title": "Desktop",
-      "version": "1.5.3",
+      "version": "1.5.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/desktop.hibr",
-      "sha256": "da8275e19d316411e98a43b110e2cab18e6c8cdadf31dfac06cb3b2e936e5733",
+      "sha256": "c943b512cf81a5c770adcce56111bcb259716f419715f1bce42d8377134f8997",
       "about": "The Control Panel pane for the bare desktop: which icons sit on it, how many workspaces it has, whether Cycle goes through this one's windows or every one's, how often a busy screen is redrawn, and how screenshots are taken and where they go.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "desktop",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560",
+      "parts": [
+        {
+          "kind": "control-panel",
+          "as": "screenshots.hibr",
+          "path": "bundles/control-panel/screenshots.hibr",
+          "sha256": "464f15f7efe3e7346d633fd42064e5e0abc9f6981b77fe3f1866f3298ff68243"
+        }
+      ]
     },
     "control-panel/displays": {
       "title": "Displays",
@@ -829,15 +838,15 @@
     },
     "control-panel/language": {
       "title": "Language & Region",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/language.hibr",
-      "sha256": "d424298d017cc819a98acb576b148d7b187366cda8d05dfcd53cb8ef2fadfe59",
+      "sha256": "2aab48fb0d7ba1c60cc8ee73a32c36d7eebb6a1d91fd5448d662173235ed290c",
       "about": "The system's language and region, and how the desktop shows them\n\nthe Control Panel pane for Language & Region (Gitea #526): the system's language, which programs speak and the desktop's own words follow wherever hibr has a catalogue (#68, ADR 0032), and its region, the formats programs write dates, numbers, money, measures and paper in, each of which may be set on its own. They are the system's, one source of truth: read from it and changed through localectl, which asks for an administrator (wm/locale.hibr). Below them, how the desktop itself shows right-to-left text and digits.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "language",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "control-panel/loginmgr": {
       "title": "Login Manager",
@@ -867,27 +876,27 @@
     },
     "control-panel/menubar": {
       "title": "Menu Bar",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/menubar.hibr",
-      "sha256": "20143f1c3b7f961692bd7d31d90a78fed2ae004a38adb46530fc0c61853443e7",
+      "sha256": "7dc85f49b7594dfeae8b5da610ae0cab78d8d3a360afb308ce0a9f3fbb0167c7",
       "about": "The Control Panel pane for the menu bar: how it looks -- the gap between its items, how much of a picture shows through it, the notification icon, its shadow, bold titles and how wide a menu may grow -- and what is on it, Menu Bar Items, every item on its right ticked on or off and dragged into the order it reads in (Gitea #396). These were Appearance's own Menu Bar rows until 0.99.356; the settings are the same ones, so nothing saved moves.\n\nThe pane is called barset, not menubar: dt_menubar is the window manager's own loader, and a pane's name is the prefix its callbacks are looked up by.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "menubar",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "control-panel/menuedit": {
       "title": "Applications Menu",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/menuedit.hibr",
-      "sha256": "3b778b6bc580d88ecabaa2e4853ad625fbb875340cdfc2eb17d6100e3316c286",
+      "sha256": "8ba8bf6c8c8da0100640f8509a2c55af372158e156ab7a955c1b61fe7326c52d",
       "about": "The Control Panel pane for what the Applications menu holds\n\nControl Panel > Applications Menu (Gitea #502): what the Applications menu holds besides the desktop's own apps. The programs installed on the machine are listed by themselves (wm/programs.hibr), each a row here that opens to change it, or Hide to take it off the menu; Add Program makes one of the person's own -- a name, a command, the folder under Applications it goes in, and whether it runs in a window of its own or in a Terminal window. What is changed here is the person's, kept as data in $XDG_DATA_HOME/hibr/menu.json, and wins over the machine's. Replaces Screens and its pane (owner, 2026-11-10). The dialog is pmfield.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "menuedit",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "control-panel/mouse": {
       "title": "Mouse",
@@ -940,15 +949,15 @@
     },
     "control-panel/pnotes": {
       "title": "Program Notifications",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/pnotes.hibr",
-      "sha256": "b0fa951aec333491e538be31630f3d6fecfe2d99ced8013f0ba70595c0929c0c",
-      "about": "Programs' notifications as the desktop's own, switched in Notifications\n\nprograms' notifications as the desktop's own (Gitea #505): a catalogue entry, not part of the package (the owner, 2026-11-15). The listener alone: its switch is a row of Notifications, which shows it while this is installed, since a pane of its own beside Notifications was a second place for the same notes (the owner, 2026-11-15, 0.99.536). Installed and switched on, the desktop is the session's org.freedesktop.Notifications, through the dbus module and wm/bus.hibr: what a program says becomes one of the desktop's notes -- the same stack, history, per-app rules and Do Not Disturb -- under the program's own name, at a priority from its urgency. A click runs the program's default action (or its first); a note the program replaces is replaced; one it closes goes; and the program is told when each has gone, by a click or its time running out. Another program already the session's notification server keeps the name, and the log says so.\n\nRemoved while the desktop runs, it lets the name go (dt_onunload), so the notifications go back to whatever else the session has.",
+      "sha256": "0ca7f84d9a0cf1dff80f36424c043d6511bc2c3202738ceb4c9eab34b95d5e0d",
+      "about": "Programs' notifications as the desktop's own, switched in Notifications\n\nprograms' notifications as the desktop's own (Gitea #505): a catalogue entry, not part of the package (the owner, 2026-11-15). The listener alone: its switch is a row of Notifications, which shows it while this is installed, since a pane of its own beside Notifications was a second place for the same notes (the owner, 2026-11-15, 0.99.536). Installed and switched on, the desktop is the session's org.freedesktop.Notifications, through the desktop's one bus connection (wm/bus.hibr), whose events it is handed and which it asks (dt_busget, dt_bus) from its own process, which has none (ADR 0050): what a program says becomes one of the desktop's notes -- the same stack, history, per-app rules and Do Not Disturb -- under the program's own name, at a priority from its urgency. A click runs the program's default action (or its first); a note the program replaces is replaced; one it closes goes; and the program is told when each has gone, by a click or its time running out. Another program already the session's notification server keeps the name, and the log says so.\n\nRemoved while the desktop runs, it lets the name go (dt_onunload), so the notifications go back to whatever else the session has.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "pnotes",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "control-panel/power": {
       "title": "Power",
@@ -1013,15 +1022,16 @@
     },
     "control-panel/wallset": {
       "title": "Wallpaper",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/wallset.hibr",
-      "sha256": "8057ac53822d3980c07752bf9ce908b81b339447dfbddb7b7f775aa8b4f5e37e",
+      "sha256": "975e658a596ffd8b9ea5759e50fac19178347c616784c331ea9e1434d971ba0e",
       "about": "The Control Panel pane for the wallpaper of each display\n\nthe Control Panel pane for the wallpaper: the pattern, or an image chosen in a picker of its own (control-panel/wallpaper.hibr), how it fills the screen, and how it is drawn -- for every display at once, or for one display by its name (Gitea #284). It was a section of Appearance until then; it is a pane of its own because a Display row choosing what every row below it applies to reads plainly here, and would not among Appearance's rows, which all apply everywhere.\n\nA display is known by the name it attached under: --name if it was given one, otherwise the machine it connects from (dt_dispname), so a reattach finds it again. One with a wallpaper of its own keeps it in DT_WALLDIMG, DT_WALLDMODE and DT_WALLDPIC (wm/wallpaper.hibr); one with none follows All Displays, which is DT_WALLIMG, DT_WALLMODE and DT_WALLIMGMODE as before -- so a settings file written before this pane existed means exactly what it did. The pattern is one for the whole desktop, and is only offered under All Displays.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "wallset",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560",
+      "needs": "control-panel/wallpaper"
     },
     "control-panel/windows": {
       "title": "Windows",
@@ -1051,15 +1061,15 @@
     },
     "control-strip/cursor": {
       "title": "Cursor",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "kind": "control-strip",
       "bundle": "bundles/control-strip/cursor.hibr",
-      "sha256": "9f7a5e38670c87fe1eac5148d3120b3b4c235e609e56215c57e54edbd442f000",
+      "sha256": "a36607aea7f8037d9517a5b4a6a3b4fc4a4128502f4dc0680c3b6e4a8cedba08",
       "about": "A Control Strip module for a new terminal's cursor style, the same DT_CURSOR setting Behaviour's own Cursor row changes. Its own name rather than a shape or a letter -- a click opens the three styles as a dropdown, the same as Behaviour's own Cursor row does from a click on its value, so the current style is seen and chosen in the same place.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "cursor",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "control-strip/longwire": {
       "title": "Longwire",
@@ -1100,15 +1110,15 @@
     },
     "control-strip/theme": {
       "title": "Theme",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "kind": "control-strip",
       "bundle": "bundles/control-strip/theme.hibr",
-      "sha256": "97177b5a75f2b06a2485225bcb18c78b8bb15ae8dc9feff33bfb45996b0ed3f0",
-      "about": "A Control Strip module cycling the desktop's colour theme\n\na Control Strip module cycling the desktop's own colour theme, by its own name rather than a first letter or a swatch -- a click opens every theme as a dropdown, reusing Appearance's own cp_theme() and CP_THEMES rather than a second copy of the list of themes. If Control Panel is not loaded there is nothing to offer, so a click does nothing, honestly, rather than switching only some of the colours.",
+      "sha256": "49b923fd6cbf2baaba95b3d12e02bf6ef6efd47650f9352fac5c0263d145132a",
+      "about": "A Control Strip module cycling the desktop's colour theme\n\na Control Strip module cycling the desktop's own colour theme, by its own name rather than a first letter or a swatch -- a click opens every theme as a dropdown, the Appearance pane's own list, opened and applied in that pane's process (cp_themedrop) rather than from a second copy of the list of themes. Where that pane is not installed there is nothing to offer, so a click does nothing, honestly, rather than switching only some of the colours.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "theme",
-      "hibr": "0.99.534"
+      "hibr": "0.99.560"
     },
     "control-strip/wallpaper": {
       "title": "Wallpaper",
@@ -1160,15 +1170,15 @@
     },
     "menubar/keyboard": {
       "title": "Keyboard",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "kind": "menubar",
       "bundle": "bundles/menubar/keyboard.hibr",
-      "sha256": "36f845054c30fb1884977a96eabe5f7a2333a26df561e3d84b4744826e14ea06",
+      "sha256": "6b27d7315b55ae02b305dd54ad11f66b98a442da46a5160808a841d69f66d687",
       "about": "The keyboard typing now, on the menu bar: a keyboard and the current one's short label beside it (US, AR), when there is more than one to choose between, with every one listed in its menu.\n\nThe list is the window manager's (wm/kbd.hibr): Blit's keyboards, or the desktop's own away from Blit -- the terminal's keyboard and each input method hibr-ime has installed -- and Next Keyboard moves through it whether this item is there or not. This is only how it is shown, an item of its own so it can be taken off the bar or put back from the catalogue like the speaker or the network (the owner, 2026-11-13). The window manager reaches it only through dt_has. A catalogue entry, not part of the package (the owner, 2026-11-15). Its one setting is a row of Language & Region, there while this is installed, not a pane of its own (the owner, 2026-11-15, 0.99.538).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "keyboard",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "menubar/longwire": {
       "title": "Longwire",
@@ -1220,15 +1230,15 @@
     },
     "menubar/tray": {
       "title": "Tray Icons",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "kind": "menubar",
       "bundle": "bundles/menubar/tray.hibr",
-      "sha256": "3db341a2936deb4cce7336bc47fca9586a313887316584484c4103e2300b7a5d",
-      "about": "Programs' tray icons on the menu bar (Gitea #505): Steam, a chat program, anything that puts up a StatusNotifierItem. A catalogue entry, not part of the package (the owner, 2026-11-15): installed, the desktop asks to be the session's tray -- its watcher, or a host where another program already is -- and each item a program registers is drawn on the bar as its own picture, or its letter where the terminal shows no pixels. A left click activates the program (or opens its menu, as chosen, or for one that is only a menu), a right click opens its menu in its own words, the wheel scrolls it. Switched off or removed, the desktop lets the names go, so no program hides itself in a tray nobody draws.\n\nThe bus is never waited on, and this does not read it: wm/bus.hibr does, once for everybody, and hands this the events it asks for.",
+      "sha256": "29fbb7bd2ceba45405836731e58f8c01e59939b30496659ec99062f0aba2eada",
+      "about": "Programs' tray icons on the menu bar (Gitea #505): Steam, a chat program, anything that puts up a StatusNotifierItem. A catalogue entry, not part of the package (the owner, 2026-11-15): installed, the desktop asks to be the session's tray -- its watcher, or a host where another program already is -- and each item a program registers is drawn on the bar as its own picture, or its letter where the terminal shows no pixels. A left click activates the program (or opens its menu, as chosen, or for one that is only a menu), a right click opens its menu in its own words, the wheel scrolls it. Switched off or removed, the desktop lets the names go, so no program hides itself in a tray nobody draws.\n\nThe bus is never waited on, and this does not read it: wm/bus.hibr does, once for everybody, and hands this the events it asks for; and what this does on the bus it asks of the desktop (dt_busget, dt_bus), whose one connection it is -- this runs in a process of its own, which has none (ADR 0050).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "tray",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "parts": [
         {
           "kind": "control-panel",
@@ -1615,15 +1625,15 @@
     },
     "lang/ar": {
       "title": "العربية",
-      "version": "3.99.21",
+      "version": "3.99.23",
       "kind": "lang",
       "bundle": "bundles/lang/ar.json",
-      "sha256": "6ad2186c861732a122e7fa68aa24a66c6d6219d98837920a3d1a5bfbc3877ab7",
-      "about": "The desktop's own words in العربية (ar): 1460 strings, read right to left.",
+      "sha256": "12df7e290ab6672c3f00bc60489cb18144b90a59e93eb422ddf6dfd3c3698dfe",
+      "about": "The desktop's own words in العربية (ar): 1466 strings, read right to left.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "ar",
-      "hibr": "0.99.523"
+      "hibr": "0.99.560"
     },
     "cli/forgesync": {
       "title": "forgesync",
@@ -1828,29 +1838,29 @@
     },
     "camera": {
       "title": "Camera",
-      "version": "2.1.2",
+      "version": "2.1.3",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/camera.hibr",
-      "sha256": "31f7dd535b7e1c72ab996cd67fa8b6106b142117a3f26b7494c0afbf8b0fd8fa",
-      "about": "The computer's camera in a window, and photos taken with it\n\nthe computer's camera in a window: the live picture, Take Photo (space, or the button) to keep one in ~/Pictures/Camera, and Record (r) to keep the picture as a film in ~/Videos/Camera, with the microphone's sound where one answers and without it where none does. ffmpeg reads the camera -- video4linux on Linux, AVFoundation on a Mac -- and streams it down a pipe into a media player, the path a film takes, so the picture moves at the camera's own rate. Beside that it rewrites one full size JPEG twice a second, which is what a photo copies. ffmpeg writes to that pipe, so it ends with the player, however the desktop ends. A machine with two cameras, or one that lists a metadata node beside its picture, is tried device by device until one gives a frame; the Camera menu chooses among them and among the sizes the camera says it offers, and the size chosen is kept for next time.",
+      "sha256": "1e9569838f62b54fe7974b62b24d4cb971e75dbead0a1d72b6a1ea849badf1d4",
+      "about": "The computer's camera in a window, and photos taken with it\n\nthe computer's camera in a window: the live picture, Take Photo (space, or the button) to keep one in ~/Pictures/Camera, and Record (r) to keep the picture as a film in ~/Videos/Camera, with the microphone's sound where one answers and without it where none does. ffmpeg reads the camera -- video4linux on Linux, AVFoundation on a Mac -- and streams it down a pipe into a media player, the path a film takes, so the picture moves at the camera's own rate. Beside that it rewrites one full size JPEG twice a second, which is what a photo copies. ffmpeg writes to that pipe, so it ends with the player, however the desktop ends. A machine with two cameras, or one that lists a metadata node beside its picture, is tried device by device until one gives a frame; the Camera menu chooses among them, among the sizes the camera says it offers, and among the microphones ffmpeg finds, and the size chosen is kept for next time.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "camera",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "modules": "media pty",
       "dir": "Accessories"
     },
     "imgview": {
       "title": "Image Viewer",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/imgview.hibr",
-      "sha256": "dc5ecf9c0d64561c1a308b50904e3478867a012f9c045be6418026c225072636",
+      "sha256": "05209bf2426ace7761d557896c7521eaf1f5347ac797f94a5d02950dcf171998",
       "about": "A picture in a window, drawn by the img module. Opens with a path (dt_launch imgview \"$path\", the same as any other app takes one through its own _open), or empty and waiting for one dropped onto it from a file browser -- there is no file-open dialog anywhere in this desktop, so a drop is the only way in short of already knowing the path.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "imgview",
-      "hibr": "0.99.555",
+      "hibr": "0.99.560",
       "modules": "img term",
       "dir": "Accessories"
     },
@@ -1882,28 +1892,29 @@
     },
     "quran": {
       "title": "Quran",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/quran.hibr",
-      "sha256": "365f9caeb0cc715bf20257b42c695ead755e03dcf53cc294eaff940ac3fe8b90",
+      "sha256": "f7ea0e656d9eeeb5af01da798091dbfa4d3fb70607ff164badb04e1468ed8018",
       "about": "The Quran in Arabic, with tashkeel, to read, search and hear\n\nthe Quran in a window, in Arabic only and with every mark of tashkeel, laid out a word at a time so that a word can be heard: click it for that word, enter for the ayah, s for the sura from there on.\n\nThe text is read from Quran.com's public API once, on first use, by a job in the background, and kept as plain files under ~/.local/share/hibr/quran/ -- after that the Quran reads and searches offline, and only the sound needs the network. Nothing is translated: the window draws the Quran in Arabic whatever language the desktop speaks. Words are the API's own, each with the number of the clip the word-by-word recitation (audio.qurancdn.com) holds for it -- a word and the sign of stopping after it are one word here, as they are there. An ayah's recitation is everyayah.com's, in the reciter chosen on the Reciter menu.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "quran",
+      "hibr": "0.99.560",
       "modules": "media dav",
       "dir": "Accessories"
     },
     "stickies": {
       "title": "Stickies",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "kind": "apps",
       "bundle": "bundles/apps/Accessories/stickies.hibr",
-      "sha256": "4cc15e9a0b77efe5f9b40047deb228a2670a3a5358194ddca2ec05ee38be3144",
+      "sha256": "240e22e46f6e2bc227e53d97bfb0e58375564d9266a552cfaeede04bea3c9b78",
       "about": "Notes stuck on the desktop, each its own colour\n\nnotes stuck on the desktop, as many as you like, each its own colour, each saved as you type. Launching Stickies opens every note there is (a first, empty one if there are none); the Note menu makes a new one, changes the colour, and deletes one. Closing a note only puts it away until Stickies is opened again -- it is still there.\n\nThe colours are the notes' own, not the theme's, the way a game's art is: a yellow note is yellow on every theme. Text wraps at the window's width, and the desktop's Edit menu works on it -- undo and redo, cut, copy, paste, select all.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "stickies",
-      "hibr": "0.99.555",
+      "hibr": "0.99.560",
       "dir": "Accessories"
     },
     "coding": {
@@ -1999,85 +2010,85 @@
     },
     "mail": {
       "title": "Mail",
-      "version": "2.5.6",
+      "version": "2.5.7",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/mail.hibr",
-      "sha256": "15ccf20bcfd5b791ffe49d76189670e1d87a01f88c10d536ea80ba441bbaf02d",
+      "sha256": "22706b5477482a2fc1eb0f13b53fab0b25ae7df46558acad64ddd9aca187d586",
       "about": "Email, offline, labels and conversations as Gmail has them\n\nemail in a window, laid out as Gmail lays it out: a search bar, the labels down the side with their unread counts, the conversations in a list -- the sender, the subject and a snippet, the date -- and a conversation opened in place, each message's text drawn from its HTML by the html module, its attached pictures by the img module. Gmail's keys work: j and k move, o or enter opens, u goes back, e archives, # deletes, s stars, I and U mark read and unread, l labels, v moves, c composes, r and a reply and reply to all, f forwards, / searches, and g then i, s, t, d or a goes to the inbox, starred, sent, drafts or all mail.\n\nEverything is kept offline, per account, under ~/.local/share/hibr/mail/ACCOUNT -- msgs.db and the messages themselves -- by lib/mailsync.hibr, run in the background; a second job waits in IMAP IDLE and starts a sync the moment something arrives. What is done here is done to the copy at once and queued for the server, which the next sync brings it to. Accounts are the email module's (~/.config/hibr/mail, readable only by you), set up in Control Panel > Mail; a Google account uses an app password.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mail",
-      "hibr": "0.99.556",
+      "hibr": "0.99.560",
       "modules": "db email html img",
       "dir": "Internet"
     },
     "dbase": {
       "title": "dBASE",
-      "version": "1.3",
+      "version": "1.3.1",
       "kind": "apps",
       "bundle": "bundles/apps/Office/dbase.hibr",
-      "sha256": "97c3b35c3cae181f391ac402b341b9fb706a6fc8de4f967bb7f865875790f68c",
+      "sha256": "edc299bac5847deeeb8f552093c8d86005861ee36bf086bb192722a6105ec333",
       "about": "A little dBASE III: dot prompt, BROWSE, APPEND\n\na little dBASE III, on the db module: the dot prompt, BROWSE, an APPEND form, and System 7 style menus driving the same commands.\n\n  . CREATE stats          fields asked for one at a time, as below   . USE stats   . APPEND                a form: tab or enter between fields, escape out   . LIST FOR load > 2.5 .AND. host = 'web1'   . COUNT FOR host = 'web1'   . SUM load    . AVERAGE load FOR host = 'web2'   . BROWSE                arrows and page keys, escape back   . DISPLAY STRUCTURE     . DIR     . ? RECCOUNT()     . HELP     . QUIT",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "dbase",
-      "hibr": "0.99.300",
+      "hibr": "0.99.560",
       "modules": "db",
       "dir": "Office"
     },
     "diagram": {
       "title": "Diagram",
-      "version": "1.5",
+      "version": "1.5.1",
       "kind": "apps",
       "bundle": "bundles/apps/Office/diagram.hibr",
-      "sha256": "29533529d6be54647dfcf1404ff9b8ccf3ea0a921100b40f18a0940a79db5d08",
+      "sha256": "4a3756689ab80ad67d2514882cfcae9ec39b54b13a24306149dca198989d961b",
       "about": "A Mermaid diagram editor: the text, and the diagram\n\na Mermaid diagram editor: the text on one side, the drawing on the other, each following the other as it changes.\n\nThe editor half is widgets/textarea.hibr as it comes -- a buffer, a cursor, a selection, undo and the clipboard -- and the drawing half is mods/mermaid, which answers with the text of every row and the style of every character in it as runs. widgets/putruns.hibr draws those with a pen a letter, so the diagram is in the window's own theme colours and nothing here parses an escape sequence. See mods/mermaid/README.md for the three kinds of diagram this understands and what it says plainly that it does not.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "diagram",
-      "hibr": "0.99.258",
+      "hibr": "0.99.560",
       "modules": "mermaid",
       "dir": "Office"
     },
     "pdfr": {
       "title": "PDF Reader",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "kind": "apps",
       "bundle": "bundles/apps/Office/pdfr.hibr",
-      "sha256": "fab66fcff1dab05c05077ed5029953b5782028fb2056eae68a1456867f52d042",
+      "sha256": "b50b0a86aa55ef480ec4f8a7f64b7157b1837649becbcd57381f14a5d110f9c9",
       "about": "A PDF reader: pages as pictures where the terminal can, text where it cannot\n\na PDF reader (Gitea #348). The pages are drawn by the pdf module, which renders through Poppler loaded at run time, and placed by the img module, so a page is pixels on a terminal that takes them, half blocks or characters on one that does not, and -- under View > Text, or with no img at all -- the page's own text, wrapped to the window.\n\nThe document is one continuous column of pages: the wheel, the arrows, page up and down and the scroll bar move through it, and a view that spans the foot of one page and the head of the next is one picture. Fit Width is where a document opens; Fit Page, and zoom in and out, are on the View menu and on w, f, + and -. / searches the whole document, n and N step through what it found, each marked on its page. o shows the contents beside the pages; a link on a page is followed by clicking it -- to its page, or an address to the Browser. A drag selects text, and Copy takes it (or the whole page when nothing is selected); g goes to a page.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "pdfr",
-      "hibr": "0.99.292",
+      "hibr": "0.99.560",
       "modules": "pdf img",
       "dir": "Office"
     },
     "sheet": {
       "title": "Sheet",
-      "version": "1.7.2",
+      "version": "1.7.3",
       "kind": "apps",
       "bundle": "bundles/apps/Office/sheet.hibr",
-      "sha256": "8dcdcc5c98a2885f03295b701db8b4f08fbde5430bf4d4c33014cd88eae8f90c",
+      "sha256": "6db1aaf5bffe1be0f379fcab328585d20f0c2c5d08c4c45de8e2b3135b933339",
       "about": "A spreadsheet whose formulas are hibr.\n\nWhat this comment says is now a page as well -- docs/sheet.md -- because for twenty releases it was the *only* place any of it was written down, and nobody using the app was ever going to read a source file. Reported as \"I have no idea how to use it this way ... there are no examples either\" (Gitea #150). The app itself says it too: the formula bar shows what a formula looks like on an empty cell, Help > How Formulas Work is a page of it, and Help > Open the Tour is a sheet of worked examples with one cell the sandbox refuses, which is the only way to see what it does. Keep the three in step: this comment, that page, and the Help window.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "sheet",
-      "hibr": "0.99.554",
+      "hibr": "0.99.560",
       "modules": "csv db math",
       "dir": "Office"
     },
     "write": {
       "title": "Write",
-      "version": "1.7.2",
+      "version": "1.7.3",
       "kind": "apps",
       "bundle": "bundles/apps/Office/write.hibr",
-      "sha256": "804b433f31cb4b5895a1d83d5cc10d7fe9a4adfac373524b380528007640aea9",
+      "sha256": "7d82edcc4eddd7408334590397d8f798bfef2ef55e41f19750ef53d3886c1378",
       "about": "A word processor for markdown, shown as it reads\n\na word processor for markdown, after MacWrite: what you write is shown as it will read -- headings large, bold bold, italic italic, lists with their bullets, quotes with their bar, code shaded, links underlined, rules drawn -- and only the line the cursor is on shows its markdown, the marks dimmed, so it can always be edited exactly. The toolbar and the Format menu put the marks in for you: on the selection, or on the line.\n\nA .txt file -- or anything that is not markdown -- is edited as plain text, wrapped, nothing rendered. Files are opened from Files (Write is what .md and .txt open in), with File > Open…, or dropped on the window; File > Save writes the file (ctrl-s, settable as Save), Save As… asks where. A window with unsaved changes asks before it closes, and keeps them across Restart Desktop.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "write",
-      "hibr": "0.99.517",
+      "hibr": "0.99.560",
       "modules": "md mermaid",
       "dir": "Office"
     },
@@ -2113,53 +2124,53 @@
     },
     "archives": {
       "title": "Archives",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "kind": "apps",
       "bundle": "bundles/apps/archives.hibr",
-      "sha256": "3fdffcff107fec46b465f3c4a5a97608bbf1af255b8ef7df82de7d8feb3bf6fc",
+      "sha256": "e89e069147cf389ff97890cf9f952ecca9860fb31629420312898e47c56e5946",
       "about": "Show archives as folders in Files, compress and extract them\n\nan archive in Files is a folder (Gitea #475, ADR 0053).\n\nA catalogue extension: it opens no window of its own. It registers a location, archive://FILE/path, which Files shows read-only, an opener that sends an archive there, and the verbs Compress, Extract Here and Extract To. Removed, an archive is a plain file again and Files is exactly as it was: Files names none of this.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "archives",
-      "hibr": "0.99.558"
+      "hibr": "0.99.560"
     },
     "calendar": {
       "title": "Calendar",
-      "version": "1.9.4",
+      "version": "1.9.5",
       "kind": "apps",
       "bundle": "bundles/apps/calendar.hibr",
-      "sha256": "cfee1ce114032dc761d50145af818b9c41114d137dbd752eb62bdf66e6c4c4c9",
+      "sha256": "e24bfc476af58d76d415c34a43af7ee94c8a66f96285cc4451704b4fcaad2319",
       "about": "Your calendars, a month at a time, kept offline from CalDAV\n\nyour calendars, kept on this machine from a CalDAV server (Nextcloud, Fastmail, iCloud, Radicale, anything standard): a month at a time, each day's events in it, and the chosen day's events listed underneath; or an agenda of what is coming. The arrows choose a day, n and p (or page down and up) change month, t comes back to today, a and m switch to the agenda and back, tab moves between the month and the day's list, c makes an event on the chosen day, enter makes one there or edits the one chosen in the list, # removes it, R syncs now.\n\nThe servers are Contacts' -- Control Panel > PIM -- and lib/pimsync.hibr keeps their calendars under ~/.local/share/hibr/pim/SERVER: each event's file, and every occurrence from a year back to two years on, which this reads by date. A change made here is queued and sent at the next sync. Reminders go off whether or not a Calendar window is open: a ticker run after every frame looks for the next one and asks for the frame it is due in.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "calendar",
-      "hibr": "0.99.556",
+      "hibr": "0.99.560",
       "modules": "dav db email pim"
     },
     "contacts": {
       "title": "Contacts",
-      "version": "1.8.3",
+      "version": "1.8.4",
       "kind": "apps",
       "bundle": "bundles/apps/contacts.hibr",
-      "sha256": "d2429e77f507b2b8c8cb668b85fa1bfb18cf72eeed997958d10af3192a4719bc",
+      "sha256": "0500ec824d235a1b907a111e247fc9411b20cc6ba9627fee32f3f35c7a39989b",
       "about": "The people in your address books, kept offline from CardDAV\n\nthe people in your address books, kept on this machine from a CardDAV server (Nextcloud, Fastmail, iCloud, Radicale, anything standard): a list down the left, searchable, and the person chosen on the right -- their emails, any of which writes them a message in Mail, their phones, address, organisation and note. n adds someone, e or enter edits, # or delete removes, / searches, j and k move, R syncs now.\n\nWhich servers are used is Control Panel > PIM, from the Servers list; each is kept under ~/.local/share/hibr/pim/SERVER by lib/pimsync.hibr, run in the background -- the only thing that writes there. A change made here is made to the list at once and queued for the server, conditional on the copy it was read from; the next sync sends it. Mail reads the same copies to finish an address as it is typed.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "contacts",
-      "hibr": "0.99.556",
+      "hibr": "0.99.560",
       "modules": "dav db pim"
     },
     "files": {
       "title": "Files",
-      "version": "3.13.5",
+      "version": "3.13.6",
       "kind": "apps",
       "bundle": "bundles/apps/files.hibr",
-      "sha256": "15948458f91488d3a5e27209961c0fb7bd8beb1586dc6c3d9f8614b0af4db191",
+      "sha256": "032c70a4deffc302b9f8df9b0275b0d8cb40b3fe839603ffc59e86c283afd688",
       "about": "A file browser for the desktop, and a lister on its own.\n\n    hibr programs/desktop/apps/files.hibr /etc",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "files",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "switchboard": {
       "title": "Switchboard",
@@ -2176,15 +2187,15 @@
     },
     "term": {
       "title": "Terminal",
-      "version": "1.8.9",
+      "version": "1.8.10",
       "kind": "apps",
       "bundle": "bundles/apps/term.hibr",
-      "sha256": "d2a9dcd5dc0a0f579159f19d5f48b776dd2f9e81d7d8ef33f25660b14529d8b5",
+      "sha256": "0b2ba89a92f9709662bd011073485ce1ba95195f9c0307383cdcc98599c5ccbf",
       "about": "A shell in a window, which is the last step of decision 0020.\n\nThe window manager hands this app a rectangle and some keys; the term module runs a program on a pseudo terminal, keeps a picture of its screen and paints that picture into the rectangle. What runs inside is a real program with a real terminal: it edits its own line, draws its own colours and does not know it is in a window.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "term",
-      "hibr": "0.99.558",
+      "hibr": "0.99.560",
       "modules": "pty term"
     },
     "vault": {
@@ -2201,39 +2212,39 @@
     },
     "about": {
       "title": "About This Computer",
-      "version": "1.5.2",
+      "version": "1.5.3",
       "kind": "system",
       "bundle": "bundles/system/about.hibr",
-      "sha256": "0ee879a7f52be1041471a26ad8aaf1b8d0a17bb58af5edf01f5b15a8de2bb9dd",
+      "sha256": "b194ff1934c195ee681b079d59d91c9fafbf96efc86929109eb2910dff8ee860",
       "about": "About this computer: the machine, and the desktop running on it\n\nwhat this is, and what it is running on.\n\nOn Linux the machine's own numbers come from /proc, read directly and costing no fork, the same way mods/sysinfo does in C. Nothing else keeps a /proc, so everywhere else forks a system command instead -- vm_stat and sysctl for memory, top for CPU, both throttled to AB_SLOWMS since forking a command every frame is not something to do at DT_TICK's pace. A window rather than the one-line note it used to be, because a bar that means something has to keep being redrawn, and a note fades on its own.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "about",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "catalogue": {
       "title": "Catalogue",
-      "version": "2.9.1",
+      "version": "2.9.2",
       "kind": "system",
       "bundle": "bundles/system/catalogue.hibr",
-      "sha256": "f571b0283afcc7fdf2a97cd25ad24b8528340307b632b99d6f5146af69edb1d6",
+      "sha256": "a359b8016dde7f71523fc90b13757e8efb1facd0d02ff214a6a68e641c2a8e54",
       "about": "The application catalogue: browse, install, update and remove\n\nthe Catalogue window: the catalogue in a window. The `catalogue` command is the whole implementation and this is a window around it, the way the Vault accessory is a window around `vw` -- anything one can do the other can, because there is only one of them (Gitea #219).\n\nIt reads `catalogue list -j`, never the columns `catalogue` prints for a person: the command answers JSON for exactly this, so the window and the command read one answer instead of one parsing the other's layout. Parsing a layout is how a window comes to disagree with its own command.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "catalogue",
-      "hibr": "0.99.534"
+      "hibr": "0.99.560"
     },
     "clipboard": {
       "title": "Clipboard",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "kind": "system",
       "bundle": "bundles/system/clipboard.hibr",
-      "sha256": "8175434ccdd3ee0ff99ea05f9b9adb10e56d688c7df90b9c40c861e5429c9b5a",
+      "sha256": "254fe4d83fc79cb2a3e72c0e76581585fffb080c96684d896db1d68a2e90ffb0",
       "about": "The clipboard's history: copy something back, pin it, keep it\n\nthe clipboard's history, newest first (wm/clip.hibr keeps it). Each line is when it was copied, a ★ if pinned, a • on what is on the clipboard now, and the start of the text. Enter makes the selected one the clipboard again; p pins it, so it is never dropped; delete takes it away. A paste into this window -- alt-v, or the machine's own -- keeps what was pasted, to come back to later; Copy takes the selected one.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "clipboard",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "modman": {
       "title": "Modules",
@@ -2249,15 +2260,15 @@
     },
     "notifications": {
       "title": "Notifications",
-      "version": "1.6.5",
+      "version": "1.6.6",
       "kind": "system",
       "bundle": "bundles/system/notifications.hibr",
-      "sha256": "c213069c7cb6025d6b20040a8298d0d9596b527941e0b5953022d99bc41bd176",
+      "sha256": "6c5c79395f874aa7a18defe4c3467acc09e2e21ec3dd8690d1766a8d7ce9da96",
       "about": "A read-only look back at recent notifications\n\na look back at what DT_NOTEHIST kept: newest first, each note's time, priority, sender and text. Up and down select one, delete clears it, and the History menu clears the low ones or all of them.\n\nOpened directly by the menu bar's icon (dt_bar in wm/bar.hibr, dt_mouse in wm/input.hibr) and by the Notifications pane's own \"View History\" row, never from a generic Applications pick -- hidden, the same reason About and Process Details are: nothing about \"show me what already happened\" makes sense launched with no history behind it, though here an empty one just shows an empty list rather than being refused.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "notifications",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "screenshot": {
       "title": "Screenshot…",
@@ -2272,15 +2283,15 @@
     },
     "tasks": {
       "title": "Task Manager",
-      "version": "1.7.2",
+      "version": "1.7.3",
       "kind": "system",
       "bundle": "bundles/system/tasks.hibr",
-      "sha256": "5d7a8e0f70df88330fc658c57a8ce4adc043bdad58ba121b2757f4a4edd853e1",
+      "sha256": "4ef9da62749a27b55c61c600209ee79f4efba592dd91b4c0448a5f7cf530ff6b",
       "about": "What is running, and a way to end one of them.\n\nOn Linux, reads /proc directly, the same technique mods/mon and the about window both use: no forking, and no dependency on anything but the kernel giving a truthful /proc. Elsewhere, one ps -axo per scan, since there is no /proc to read there at all -- ps already computes %CPU itself, so there is no delta of its own to keep between scans, unlike the Linux path. Sorted by CPU or memory, x or Task > End Task sends the selected one SIGTERM, shift-x sends SIGKILL.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "tasks",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "aboutme": {
       "title": "About Me",
@@ -2296,15 +2307,15 @@
     },
     "appearance": {
       "title": "Appearance",
-      "version": "2.17.4",
+      "version": "2.17.6",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/appearance.hibr",
-      "sha256": "3a7d738aec128e65b8f5e8d4bdf99d7f8917daa7850da91a692c24afaa2ebd6d",
+      "sha256": "918674a3cfa34eba23fa2d53d66b446b5808a5d02206986cbf26b05218f22b60",
       "about": "The Control Panel pane for how the desktop looks: the theme (the whole look at once), the colour scheme, the glyphs and trees, the shadows, and how dialog buttons look. The menu bar has a pane of its own since 0.99.356 (menubar.hibr, Gitea #396), its look and its items. The wallpaper has a pane of its own since 0.99.246 (wallset.hibr, Gitea #284), though a theme still carries one and applies it here. A theme or a colour scheme sets the variables the window manager already reads every frame, so a change shows on the next one, in every window at once.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "appearance",
-      "hibr": "0.99.556"
+      "hibr": "0.99.560"
     },
     "arabizi": {
       "title": "Arabizi",
@@ -2345,15 +2356,15 @@
     },
     "control-strip": {
       "title": "Control Strip",
-      "version": "1.4.3",
+      "version": "1.4.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/control-strip.hibr",
-      "sha256": "b2bea36060033adb643e50cc0da3143d3e3b3399490e27b9bbf95c1586c8890b",
+      "sha256": "f712686d311ae8bbfe9586353d3d25b9054f24b8759ee85277880b70ea57b5a1",
       "about": "The Control Panel pane for the strip itself: which side it docks to, and whether it casts its own shadow, the same reasoning as Behaviour's own Window Shadow and Menu Shadow rows. Position, collapse and length are dragged directly on the strip, the same as a window is moved and resized on itself rather than from a settings row -- this pane only carries the two things that are otherwise nowhere to see or change.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "control-strip",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "datetime": {
       "title": "Date & Time",
@@ -2369,15 +2380,15 @@
     },
     "desktop": {
       "title": "Desktop",
-      "version": "1.5.3",
+      "version": "1.5.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/desktop.hibr",
-      "sha256": "da8275e19d316411e98a43b110e2cab18e6c8cdadf31dfac06cb3b2e936e5733",
+      "sha256": "c943b512cf81a5c770adcce56111bcb259716f419715f1bce42d8377134f8997",
       "about": "The Control Panel pane for the bare desktop: which icons sit on it, how many workspaces it has, whether Cycle goes through this one's windows or every one's, how often a busy screen is redrawn, and how screenshots are taken and where they go.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "desktop",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "displays": {
       "title": "Displays",
@@ -2405,15 +2416,15 @@
     },
     "language": {
       "title": "Language & Region",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/language.hibr",
-      "sha256": "d424298d017cc819a98acb576b148d7b187366cda8d05dfcd53cb8ef2fadfe59",
+      "sha256": "2aab48fb0d7ba1c60cc8ee73a32c36d7eebb6a1d91fd5448d662173235ed290c",
       "about": "The system's language and region, and how the desktop shows them\n\nthe Control Panel pane for Language & Region (Gitea #526): the system's language, which programs speak and the desktop's own words follow wherever hibr has a catalogue (#68, ADR 0032), and its region, the formats programs write dates, numbers, money, measures and paper in, each of which may be set on its own. They are the system's, one source of truth: read from it and changed through localectl, which asks for an administrator (wm/locale.hibr). Below them, how the desktop itself shows right-to-left text and digits.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "language",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "loginmgr": {
       "title": "Login Manager",
@@ -2429,27 +2440,27 @@
     },
     "menubar": {
       "title": "Menu Bar",
-      "version": "1.3.3",
+      "version": "1.3.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/menubar.hibr",
-      "sha256": "20143f1c3b7f961692bd7d31d90a78fed2ae004a38adb46530fc0c61853443e7",
+      "sha256": "7dc85f49b7594dfeae8b5da610ae0cab78d8d3a360afb308ce0a9f3fbb0167c7",
       "about": "The Control Panel pane for the menu bar: how it looks -- the gap between its items, how much of a picture shows through it, the notification icon, its shadow, bold titles and how wide a menu may grow -- and what is on it, Menu Bar Items, every item on its right ticked on or off and dragged into the order it reads in (Gitea #396). These were Appearance's own Menu Bar rows until 0.99.356; the settings are the same ones, so nothing saved moves.\n\nThe pane is called barset, not menubar: dt_menubar is the window manager's own loader, and a pane's name is the prefix its callbacks are looked up by.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "menubar",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "menuedit": {
       "title": "Applications Menu",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/menuedit.hibr",
-      "sha256": "3b778b6bc580d88ecabaa2e4853ad625fbb875340cdfc2eb17d6100e3316c286",
+      "sha256": "8ba8bf6c8c8da0100640f8509a2c55af372158e156ab7a955c1b61fe7326c52d",
       "about": "The Control Panel pane for what the Applications menu holds\n\nControl Panel > Applications Menu (Gitea #502): what the Applications menu holds besides the desktop's own apps. The programs installed on the machine are listed by themselves (wm/programs.hibr), each a row here that opens to change it, or Hide to take it off the menu; Add Program makes one of the person's own -- a name, a command, the folder under Applications it goes in, and whether it runs in a window of its own or in a Terminal window. What is changed here is the person's, kept as data in $XDG_DATA_HOME/hibr/menu.json, and wins over the machine's. Replaces Screens and its pane (owner, 2026-11-10). The dialog is pmfield.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "menuedit",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "mouse": {
       "title": "Mouse",
@@ -2490,15 +2501,15 @@
     },
     "pnotes": {
       "title": "Program Notifications",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/pnotes.hibr",
-      "sha256": "b0fa951aec333491e538be31630f3d6fecfe2d99ced8013f0ba70595c0929c0c",
-      "about": "Programs' notifications as the desktop's own, switched in Notifications\n\nprograms' notifications as the desktop's own (Gitea #505): a catalogue entry, not part of the package (the owner, 2026-11-15). The listener alone: its switch is a row of Notifications, which shows it while this is installed, since a pane of its own beside Notifications was a second place for the same notes (the owner, 2026-11-15, 0.99.536). Installed and switched on, the desktop is the session's org.freedesktop.Notifications, through the dbus module and wm/bus.hibr: what a program says becomes one of the desktop's notes -- the same stack, history, per-app rules and Do Not Disturb -- under the program's own name, at a priority from its urgency. A click runs the program's default action (or its first); a note the program replaces is replaced; one it closes goes; and the program is told when each has gone, by a click or its time running out. Another program already the session's notification server keeps the name, and the log says so.\n\nRemoved while the desktop runs, it lets the name go (dt_onunload), so the notifications go back to whatever else the session has.",
+      "sha256": "0ca7f84d9a0cf1dff80f36424c043d6511bc2c3202738ceb4c9eab34b95d5e0d",
+      "about": "Programs' notifications as the desktop's own, switched in Notifications\n\nprograms' notifications as the desktop's own (Gitea #505): a catalogue entry, not part of the package (the owner, 2026-11-15). The listener alone: its switch is a row of Notifications, which shows it while this is installed, since a pane of its own beside Notifications was a second place for the same notes (the owner, 2026-11-15, 0.99.536). Installed and switched on, the desktop is the session's org.freedesktop.Notifications, through the desktop's one bus connection (wm/bus.hibr), whose events it is handed and which it asks (dt_busget, dt_bus) from its own process, which has none (ADR 0050): what a program says becomes one of the desktop's notes -- the same stack, history, per-app rules and Do Not Disturb -- under the program's own name, at a priority from its urgency. A click runs the program's default action (or its first); a note the program replaces is replaced; one it closes goes; and the program is told when each has gone, by a click or its time running out. Another program already the session's notification server keeps the name, and the log says so.\n\nRemoved while the desktop runs, it lets the name go (dt_onunload), so the notifications go back to whatever else the session has.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "pnotes",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560"
     },
     "screensaver": {
       "title": "Screen Saver",
@@ -2537,15 +2548,16 @@
     },
     "wallset": {
       "title": "Wallpaper",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/wallset.hibr",
-      "sha256": "8057ac53822d3980c07752bf9ce908b81b339447dfbddb7b7f775aa8b4f5e37e",
+      "sha256": "975e658a596ffd8b9ea5759e50fac19178347c616784c331ea9e1434d971ba0e",
       "about": "The Control Panel pane for the wallpaper of each display\n\nthe Control Panel pane for the wallpaper: the pattern, or an image chosen in a picker of its own (control-panel/wallpaper.hibr), how it fills the screen, and how it is drawn -- for every display at once, or for one display by its name (Gitea #284). It was a section of Appearance until then; it is a pane of its own because a Display row choosing what every row below it applies to reads plainly here, and would not among Appearance's rows, which all apply everywhere.\n\nA display is known by the name it attached under: --name if it was given one, otherwise the machine it connects from (dt_dispname), so a reattach finds it again. One with a wallpaper of its own keeps it in DT_WALLDIMG, DT_WALLDMODE and DT_WALLDPIC (wm/wallpaper.hibr); one with none follows All Displays, which is DT_WALLIMG, DT_WALLMODE and DT_WALLIMGMODE as before -- so a settings file written before this pane existed means exactly what it did. The pattern is one for the whole desktop, and is only offered under All Displays.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "wallset",
-      "hibr": "0.99.555"
+      "hibr": "0.99.560",
+      "needs": "control-panel/wallpaper"
     },
     "windows": {
       "title": "Windows",
@@ -2561,15 +2573,15 @@
     },
     "cursor": {
       "title": "Cursor",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "kind": "control-strip",
       "bundle": "bundles/control-strip/cursor.hibr",
-      "sha256": "9f7a5e38670c87fe1eac5148d3120b3b4c235e609e56215c57e54edbd442f000",
+      "sha256": "a36607aea7f8037d9517a5b4a6a3b4fc4a4128502f4dc0680c3b6e4a8cedba08",
       "about": "A Control Strip module for a new terminal's cursor style, the same DT_CURSOR setting Behaviour's own Cursor row changes. Its own name rather than a shape or a letter -- a click opens the three styles as a dropdown, the same as Behaviour's own Cursor row does from a click on its value, so the current style is seen and chosen in the same place.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "cursor",
-      "hibr": "0.99.554"
+      "hibr": "0.99.560"
     },
     "shadow": {
       "title": "Shadow",
@@ -2585,15 +2597,15 @@
     },
     "theme": {
       "title": "Theme",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "kind": "control-strip",
       "bundle": "bundles/control-strip/theme.hibr",
-      "sha256": "97177b5a75f2b06a2485225bcb18c78b8bb15ae8dc9feff33bfb45996b0ed3f0",
-      "about": "A Control Strip module cycling the desktop's colour theme\n\na Control Strip module cycling the desktop's own colour theme, by its own name rather than a first letter or a swatch -- a click opens every theme as a dropdown, reusing Appearance's own cp_theme() and CP_THEMES rather than a second copy of the list of themes. If Control Panel is not loaded there is nothing to offer, so a click does nothing, honestly, rather than switching only some of the colours.",
+      "sha256": "49b923fd6cbf2baaba95b3d12e02bf6ef6efd47650f9352fac5c0263d145132a",
+      "about": "A Control Strip module cycling the desktop's colour theme\n\na Control Strip module cycling the desktop's own colour theme, by its own name rather than a first letter or a swatch -- a click opens every theme as a dropdown, the Appearance pane's own list, opened and applied in that pane's process (cp_themedrop) rather than from a second copy of the list of themes. Where that pane is not installed there is nothing to offer, so a click does nothing, honestly, rather than switching only some of the colours.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "theme",
-      "hibr": "0.99.534"
+      "hibr": "0.99.560"
     },
     "wallpaper": {
       "title": "Wallpaper",

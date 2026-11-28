@@ -27,7 +27,7 @@
 
 strict
 
-app quran "The Quran in Arabic, with tashkeel, to read, search and hear" 1.0.1
+app quran "The Quran in Arabic, with tashkeel, to read, search and hear" 1.0.2
 # modules: media dav
 
 command -v dt_app > /dev/null && dt_app quran "Quran" 28 70 once "☪"
@@ -410,7 +410,7 @@ fn qr_open(int id, int n, int a = 1) {
 	QR[$id]["top"]=0
 	QR[$id]["follow"]=1
 	QR[$id]["err"]=
-	QR_LAST="$n:$a"
+	dt_set QR_LAST "$n:$a"
 	return 0
 }
 
@@ -423,7 +423,7 @@ fn qr_select(int id, int a, int wd = 0) {
 	QR[$id]["aya"]=$a
 	QR[$id]["wd"]=$wd
 	QR[$id]["follow"]=1
-	QR_LAST="${QR[$id]["sura"]}:$a"
+	dt_set QR_LAST "${QR[$id]["sura"]}:$a"
 }
 
 # How many words the ayah has.
@@ -1237,8 +1237,7 @@ fn quran_key(int id, key) {
 
 # Whether an ayah is repeated when it ends.
 qr_repeat() {
-	[ "$QR_REPEAT" = 1 ] && QR_REPEAT=0 || QR_REPEAT=1
-	command -v dt_save > /dev/null && dt_save
+	if [ "$QR_REPEAT" = 1 ]; then dt_set QR_REPEAT 0; else dt_set QR_REPEAT 1; fi
 }
 
 fn quran_click(int id, int r, int c, btn = "") {
@@ -1322,19 +1321,16 @@ fn quran_copy(int id) {
 
 # Choose a reciter, for the next thing played.
 fn qr_setreciter(r) {
-	QR_RECITER=$r
-	command -v dt_save > /dev/null && dt_save
+	dt_set QR_RECITER "$r"
 }
 
 # The spelling of the text: with the Quran's own signs, or as ordinarily written.
 fn qr_setscript(v) {
-	QR_SCRIPT=$v
-	command -v dt_save > /dev/null && dt_save
+	dt_set QR_SCRIPT "$v"
 }
 
 qr_saverhold() {
-	[ "$QR_SAVERHOLD" = 1 ] && QR_SAVERHOLD=0 || QR_SAVERHOLD=1
-	command -v dt_save > /dev/null && dt_save
+	if [ "$QR_SAVERHOLD" = 1 ]; then dt_set QR_SAVERHOLD 0; else dt_set QR_SAVERHOLD 1; fi
 }
 
 quran_menus() {
