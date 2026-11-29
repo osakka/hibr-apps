@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.59.1
+app browser "The web, in a window" 2.59.2
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -110,7 +110,7 @@ BW_PMIC="${BW_PMIC-ask}"
 BW_PNOTE="${BW_PNOTE-refuse}"
 BW_PPOP="${BW_PPOP-refuse}"
 BW_DL="${BW_DL-0}"
-BW_DLDIR="${BW_DLDIR-$HOME/Downloads}"
+BW_DLDIR="${BW_DLDIR-~/Downloads}"
 BW_AUTOPLAY="${BW_AUTOPLAY-0}"
 # Ads and trackers blocked (WebKit's, cap adblock): EasyList and EasyPrivacy,
 # from easylist.to, fetched again each week. On unless Control Panel > Browser
@@ -186,6 +186,13 @@ bw_watch() {
 	BW_FD=$fd
 	command -v console > /dev/null && console watch "$fd"
 	return 0
+}
+
+# The downloads folder: the setting's default is written out as ~/Downloads (a kept setting's default is read as data, so it holds no $HOME), and a tilde is this person's home.
+fn bw_dldir() {
+	local d=$BW_DLDIR
+
+	ret "${d/#\~/$HOME}"
 }
 
 # What the engine is started with, for whichever window starts it: lib/webcfg says it (the video apps ask it the same way), with this Browser's own page for a
@@ -321,7 +328,7 @@ fn bw_geo(t) {
 # What the whole browser is told, which the YouTube player's tabs share:
 # what a page may be given, and whether downloads land in a folder.
 bw_wide() {
-	local p v
+	local p v dl
 
 	for p in geolocation:BW_PGEO camera:BW_PCAM microphone:BW_PMIC \
 		 notifications:BW_PNOTE popups:BW_PPOP; do
@@ -331,8 +338,9 @@ bw_wide() {
 		web permit "${p%%:*}" "$v" 2> /dev/null
 	done
 	if [ "$BW_DL" = 1 ] && [ -n "$BW_DLDIR" ]; then
-		mkdir -p "$BW_DLDIR" 2> /dev/null
-		web downloads "$BW_DLDIR" 2> /dev/null
+		dl := bw_dldir
+		mkdir -p "$dl" 2> /dev/null
+		web downloads "$dl" 2> /dev/null
 	else
 		web downloads off 2> /dev/null
 	fi
@@ -468,7 +476,7 @@ bw_heard() {
 				bw_coverland "$k" "$dn" "$du"
 				continue
 			fi
-			dir=$BW_DLDIR
+			dir := bw_dldir
 			[ -d "$dir" ] || dir=$HOME
 			dt_filepick save "Save File" "All files:*" "$dir" "$dn" bw_dlpicked "$k" bw_dlnone
 		done <<< "$x"
@@ -3246,7 +3254,7 @@ fn bw_dlmenu(int id) {
 	fi
 	[ "$n" = 0 ] && dt_dim "No downloads yet"
 	dt_sep
-	l=$BW_DLDIR
+	l := bw_dldir
 	[ -d "$l" ] || l=$HOME
 	dt_item "Show Download Folder" f dt_launch files "$l"
 	if [ -r "$BW_DLS" ]; then
@@ -3974,7 +3982,9 @@ fn bw_reload(int id) { BW[$id]["aed"]=; [ -n "${BW[$id]["cur"]}" ] && web reload
 # it, to a file chosen in the desktop's own save dialog -- in the downloads
 # folder, named for the page's title.
 fn bw_pdfask(int id) {
-	local t=${BW[$id]["cur"]} nm d=$BW_DLDIR
+	local t=${BW[$id]["cur"]} nm d
+
+	d := bw_dldir
 
 	[ -n "$t" ] || return 0
 	nm := web title "$t" wait 2> /dev/null
@@ -4194,7 +4204,9 @@ fn bw_viewsource(int id) {
 
 # Save Page As: the same source, to where the save dialog says.
 fn bw_savepage(int id) {
-	local t=${BW[$id]["cur"]} nm d=$BW_DLDIR
+	local t=${BW[$id]["cur"]} nm d
+
+	d := bw_dldir
 
 	[ -n "$t" ] || return 0
 	nm := web title "$t" wait 2> /dev/null

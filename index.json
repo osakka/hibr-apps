@@ -234,10 +234,10 @@
     },
     "apps/browser": {
       "title": "Browser",
-      "version": "2.59.1",
+      "version": "2.59.2",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "fa9407732f1d82a1af7a17118623865bdc620ee65f1c5c522f5abefca54e1a64",
+      "sha256": "a8d633e19a3dc50068504b66377dd495c3061836d6046c1f2cf048e3b42bb149",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -251,7 +251,7 @@
           "kind": "control-panel",
           "as": "browserset.hibr",
           "path": "bundles/control-panel/browserset.hibr",
-          "sha256": "d12979caa9d3267952bccf49ddac7d0f346cd8adb1b4da9d7c6156913254f466"
+          "sha256": "108127f24d8da015933a47324171992c4c0d73ca49faf62a91174cff2b2258aa"
         },
         {
           "kind": "control-panel",
@@ -2009,10 +2009,10 @@
     },
     "browser": {
       "title": "Browser",
-      "version": "2.59.1",
+      "version": "2.59.2",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "fa9407732f1d82a1af7a17118623865bdc620ee65f1c5c522f5abefca54e1a64",
+      "sha256": "a8d633e19a3dc50068504b66377dd495c3061836d6046c1f2cf048e3b42bb149",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",

@@ -37,7 +37,7 @@ BW_HOME="${BW_HOME-https://lite.duckduckgo.com/lite/}"
 BW_MODE="${BW_MODE-follow}"
 # Whether pages are told the person prefers a dark look: with the desktop's own light or dark (Control Panel > Appearance > Programs), or
 # always, or never. The Browser's own word for it, BW_DARKMODE; BW_DARK is the yes or no an older desktop is asked by.
-declare -g BW_DARKMODE="${BW_DARKMODE-follow}"
+BW_DARKMODE="${BW_DARKMODE-follow}"
 BS_DARKS=(follow always never)
 BW_ENGINE="${BW_ENGINE-auto}"
 BW_JS="${BW_JS-1}"
@@ -58,7 +58,7 @@ BW_PMIC="${BW_PMIC-ask}"
 BW_PNOTE="${BW_PNOTE-refuse}"
 BW_PPOP="${BW_PPOP-refuse}"
 BW_DL="${BW_DL-0}"
-BW_DLDIR="${BW_DLDIR-$HOME/Downloads}"
+BW_DLDIR="${BW_DLDIR-~/Downloads}"
 BW_AUTOPLAY="${BW_AUTOPLAY-0}"
 BW_ADBLOCK="${BW_ADBLOCK-1}"
 command -v dt_keep > /dev/null && dt_keep BW_HOME BW_SEARCH BW_MODE BW_DARKMODE BW_ENGINE BW_JS \
