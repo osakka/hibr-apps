@@ -9,7 +9,7 @@
 
 strict
 
-app boxerset "The Control Panel pane for Boxer" 0.14
+app boxerset "The Control Panel pane for Boxer" 0.15
 command -v cp_pane > /dev/null && cp_pane boxerset "Boxer" "▣" app
 command -v dt_app > /dev/null &&
 	dt_app bxfield "Games Folder" 9 64 "" "" fixed hidden
@@ -28,9 +28,18 @@ fn bxs_defshelf() {
 		ret "$HOME/Dos Games"
 	fi
 }
-BXS_DEF=
-BXS_DEF := bxs_defshelf
-BX_SHELF="${BX_SHELF-$BXS_DEF}"
+BX_SHELF="${BX_SHELF-}"
+# The shelf in use: the one set, else the default above (the settings file cannot say it as a literal): an empty setting means it.
+fn bxs_shelf() {
+	local d
+
+	if [ -n "${BX_SHELF-}" ]; then
+		ret "$BX_SHELF"
+	else
+		d := bxs_defshelf
+		ret "$d"
+	fi
+}
 BX_PIC="${BX_PIC-follow}"
 BX_ASPECT="${BX_ASPECT-4:3}"
 BX_HOLD="${BX_HOLD-120}"
@@ -53,8 +62,8 @@ BX_ART="${BX_ART-off}"
 BX_BORDER="${BX_BORDER-#000000}"
 BXS_SEARCH_DEF="{name} box cover"
 BXS_ENGINE_DEF="https://duckduckgo.com/?q={q}&iax=images&ia=images"
-BX_SEARCH="${BX_SEARCH:-$BXS_SEARCH_DEF}"
-BX_ENGINE="${BX_ENGINE:-$BXS_ENGINE_DEF}"
+BX_SEARCH="${BX_SEARCH-}"
+BX_ENGINE="${BX_ENGINE-}"
 command -v dt_keep > /dev/null && dt_keep BX_BORDER BX_SEARCH BX_ENGINE BX_ART BX_SHELF BX_PIC BX_ASPECT BX_HOLD BX_SOUND BX_MOUSE BX_MOUSEV BX_CAPTURE BX_RELKEY BX_CONFIRM BX_AUTOCLOSE BX_LIMIT BX_CARD BX_MIDIDIR BX_MIDI
 
 # follow is Control Panel > Pictures, as the wallpaper's and YouTube's are.
@@ -98,11 +107,12 @@ fn bxs_midis() {
 }
 
 fn boxerset_rows(int w) {
-	local n=0
+	local n=0 cur
 
+	cur := bxs_shelf
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Games"; n=$((n + 1))
 	CP[$w][$n]["kind"]=action; CP[$w][$n]["text"]="Folder${GL[ellipsis]}"
-	CP[$w][$n]["val"]="$BX_SHELF"; CP[$w][$n]["key"]=shelf
+	CP[$w][$n]["val"]="$cur"; CP[$w][$n]["key"]=shelf
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Fetch Box Art"
 	CP[$w][$n]["wtype"]=bool
@@ -110,10 +120,10 @@ fn boxerset_rows(int w) {
 	CP[$w][$n]["key"]=art; n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Cover Search"; n=$((n + 1))
 	CP[$w][$n]["kind"]=action; CP[$w][$n]["text"]="Search Text${GL[ellipsis]}"
-	CP[$w][$n]["val"]="$BX_SEARCH"; CP[$w][$n]["key"]=search
+	CP[$w][$n]["val"]="${BX_SEARCH:-$BXS_SEARCH_DEF}"; CP[$w][$n]["key"]=search
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=action; CP[$w][$n]["text"]="Search Engine${GL[ellipsis]}"
-	CP[$w][$n]["val"]="$BX_ENGINE"; CP[$w][$n]["key"]=engine
+	CP[$w][$n]["val"]="${BX_ENGINE:-$BXS_ENGINE_DEF}"; CP[$w][$n]["key"]=engine
 	n=$((n + 1))
 	CP[$w][$n]["kind"]=head; CP[$w][$n]["text"]="Display"; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Rendering"
@@ -299,7 +309,7 @@ fn bxcolour_close(int id) {
 
 # One field: the folder, typed, a ~ meaning the home folder.
 fn bxs_dialog(what = shelf) {
-	local h=9 w=64 r c rid title="Games Folder"
+	local h=9 w=64 r c rid title="Games Folder" cur
 
 	dt_dlgat "$h" "$w"
 	r=$DT_DLGR c=$DT_DLGC h=$DT_DLGH w=$DT_DLGW
@@ -308,10 +318,11 @@ fn bxs_dialog(what = shelf) {
 	[ "$what" = engine ] && title="Cover Search Engine"
 	rid := dt_new "$title" "$h" "$w" "$r" "$c" bxfield
 	BXF[$rid]["what"]=$what
-	BXF[$rid]["path"]=$BX_SHELF
+	cur := bxs_shelf
+	BXF[$rid]["path"]=$cur
 	[ "$what" = midi ] && BXF[$rid]["path"]=$BX_MIDIDIR
-	[ "$what" = search ] && BXF[$rid]["path"]=$BX_SEARCH
-	[ "$what" = engine ] && BXF[$rid]["path"]=$BX_ENGINE
+	[ "$what" = search ] && BXF[$rid]["path"]=${BX_SEARCH:-$BXS_SEARCH_DEF}
+	[ "$what" = engine ] && BXF[$rid]["path"]=${BX_ENGINE:-$BXS_ENGINE_DEF}
 	BXF[$rid]["cur"]=${#BXF[$rid]["path"]}
 	BXF[$rid]["focus"]=path
 }

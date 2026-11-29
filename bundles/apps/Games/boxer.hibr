@@ -17,7 +17,7 @@
 strict
 
 
-app boxer "DOS games, one folder to a game" 1.40.3
+app boxer "DOS games, one folder to a game" 1.40.4
 # modules: img retro fetch archive
 # part: apps/boxerplay.hibr
 # part: control-panel/boxerset.hibr
@@ -47,9 +47,27 @@ fn bx_defshelf() {
 		ret "$HOME/Dos Games"
 	fi
 }
-BX_DEFSHELF=
-BX_DEFSHELF := bx_defshelf
-BX_SHELF="${BX_SHELF-$BX_DEFSHELF}"
+BX_SHELF="${BX_SHELF-}"
+# The shelf in use: the one set (Control Panel > Boxer > Folder), else the default above, which the settings file cannot
+# say as a literal (it is in the person's home), so an empty setting means it.
+fn bx_shelf() {
+	local d
+
+	if [ -n "${BX_SHELF-}" ]; then
+		ret "$BX_SHELF"
+	else
+		d := bx_defshelf
+		ret "$d"
+	fi
+}
+
+# The same printed, for a command substitution (the places that run once, not every frame).
+fn bx_shelfp() {
+	local d
+
+	d := bx_shelf
+	printf '%s\n' "$d"
+}
 command -v dt_keep > /dev/null && dt_keep BX_SHELF
 
 
@@ -65,7 +83,7 @@ fn bx_title(def) {
 fn bx_unique(name) {
 	local n=$name k=2
 
-	while [ -e "${BX_TO:-$BX_SHELF}/$n.boxer" ] || [ -e "${BX_TO:-$BX_SHELF}/$n.gamebox" ]; do
+	while [ -e "${BX_TO:-$(bx_shelfp)}/$n.boxer" ] || [ -e "${BX_TO:-$(bx_shelfp)}/$n.gamebox" ]; do
 		n="$name $k"
 		k=$((k + 1))
 	done
@@ -164,10 +182,8 @@ declare -gA BCJ
 # `fetch` sets this; a desktop file under strict vars declares what a module sets for it.
 FETCH_STATUS=0
 BX_ART="${BX_ART-off}"
-BXA_SEARCH_DEF="{name} box cover"
-BXA_ENGINE_DEF="https://duckduckgo.com/?q={q}&iax=images&ia=images"
-BX_SEARCH="${BX_SEARCH:-$BXA_SEARCH_DEF}"
-BX_ENGINE="${BX_ENGINE:-$BXA_ENGINE_DEF}"
+BX_SEARCH="${BX_SEARCH-}"
+BX_ENGINE="${BX_ENGINE-}"
 command -v dt_keep > /dev/null && dt_keep BX_ART BX_SEARCH BX_ENGINE
 
 # The cover a box has, or nothing.
@@ -746,7 +762,7 @@ fn bx_gamelist() {
 	local b IFS=$'\n'
 
 	BX_GAMELIST=()
-	for b in "$BX_SHELF"/*.boxer "$BX_SHELF"/*.gamebox; do
+	for b in "$(bx_shelfp)"/*.boxer "$(bx_shelfp)"/*.gamebox; do
 		[ -d "$b" ] && BX_GAMELIST+=("$b")
 	done
 	ret "${BX_GAMELIST[*]}"
@@ -847,7 +863,7 @@ fn bx_import_box(src, title = "", mode = auto) {
 	*) [ -d "$src" ] || { echo "boxer: not a folder, archive, disc image or program: $src" >&2; return 1; } ;;
 	esac
 	name := bx_unique "${title:-$base}"
-	box="${BX_TO:-$BX_SHELF}/$name.boxer"
+	box="${BX_TO:-$(bx_shelfp)}/$name.boxer"
 	mkdir -p "$box/engine" "$box/drives/c" "$box/drives/d" "$box/saves" "$box/extras" || return 1
 	if [ "$iso" = 1 ]; then
 		command cp -- "$src" "$box/drives/d/" || { command rm -rf -- "$box" "$tmp"; return 1; }
@@ -1172,7 +1188,7 @@ fn bxi_click(int id, int r, int c) {
 fn bx_import_all(int id, ...paths) {
 	local p b n=0 names=
 
-	BX_TO=$BX_SHELF
+	BX_TO=$(bx_shelfp)
 	mkdir -p "$BX_TO" 2> /dev/null
 
 	for p in "${paths[@]}"; do
@@ -1207,8 +1223,8 @@ fn bx_pick(int id) {
 }
 
 fn bx_folder(int id) {
-	mkdir -p "$BX_SHELF" 2> /dev/null
-	dt_launch files "$BX_SHELF" > /dev/null
+	mkdir -p "$(bx_shelfp)" 2> /dev/null
+	dt_launch files "$(bx_shelfp)" > /dev/null
 	return 0
 }
 
@@ -1258,7 +1274,7 @@ fn boxer_open(int id, arg = "") {
 }
 
 fn boxer_draw(int id, int h, int w, int row, int col) {
-	local f=${BX[$id]["focus"]:-import} l
+	local f=${BX[$id]["focus"]:-import} sh l
 
 	dt_wclear "$id"
 	console pen "$DT_INK" "$DT_FACE"
@@ -1274,7 +1290,8 @@ fn boxer_draw(int id, int h, int w, int row, int col) {
 	console pen "$DT_DIM" "$DT_FACE"
 	dt_tput "$id" 11 3 "Games are kept in"
 	console pen "$DT_INK" "$DT_FACE"
-	dt_tput "$id" 12 3 "${BX_SHELF:0:$((w - 6))}"
+	sh := bx_shelf
+	dt_tput "$id" 12 3 "${sh:0:$((w - 6))}"
 	console pen "$DT_DIM" "$DT_FACE"
 	dt_tput "$id" 14 3 "Double-click a game in Files to play it."
 	l=${BX[$id]["status"]-}
@@ -1890,7 +1907,7 @@ if [ -z "${DT_ROWS-}" ]; then
 	case ${1-} in
 	import)
 		shift
-		mkdir -p "$BX_SHELF"
+		mkdir -p "$(bx_shelfp)"
 		mode=auto
 		for p in "$@"; do
 			case $p in
@@ -1911,7 +1928,7 @@ if [ -z "${DT_ROWS-}" ]; then
 		esac
 		;;
 	covers)
-		for b in "$BX_SHELF"/*.boxer; do
+		for b in "$(bx_shelfp)"/*.boxer; do
 			[ -d "$b" ] || continue
 			have := bc_path "$b" || have=
 			if [ -z "$have" ]; then
@@ -1929,7 +1946,7 @@ if [ -z "${DT_ROWS-}" ]; then
 		done
 		;;
 	list)
-		for b in "$BX_SHELF"/*.boxer; do
+		for b in "$(bx_shelfp)"/*.boxer; do
 			[ -d "$b" ] && echo "$b"
 		done
 		;;
