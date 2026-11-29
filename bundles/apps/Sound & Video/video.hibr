@@ -22,7 +22,7 @@ strict
 
 # needs: lib/webcfg, lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube, lib/video-*
 # replaces: apps/youtube apps/tubi apps/bilibili apps/video-library
-app video "Video Player, every site in one player" 1.11.1
+app video "Video Player, every site in one player" 1.11.2
 # part: control-panel/videoset.hibr
 # part: lang/video.ar.json
 # modules: web
@@ -2409,6 +2409,8 @@ fn vp_hubpoll(int id) {
 		vp_hubdone "$id" "$s" "$e" "$j"
 	done
 	vp_hubfill "$id"
+	# the sites are polled from the draw, and a window in a process of its own is drawn when it asks (or something changes), not every frame: asked again while the search lasts
+	[ -n "${VP[$id]["searching"]}" ] && dt_want 300
 	return 0
 }
 
