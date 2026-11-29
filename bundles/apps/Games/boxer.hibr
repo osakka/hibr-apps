@@ -17,7 +17,7 @@
 strict
 
 
-app boxer "DOS games, one folder to a game" 1.40.4
+app boxer "DOS games, one folder to a game" 1.40.5
 # modules: img retro fetch archive
 # part: apps/boxerplay.hibr
 # part: control-panel/boxerset.hibr
@@ -1431,11 +1431,7 @@ fn bx_searchweb(int id) {
 
 	q := bx_urlenc "${BX[$id]["ptext"]}"
 	case $u in *"{q}"*) u=${u//"{q}"/$q} ;; *) u="$u$q" ;; esac
-	if dt_has browser_draw && dt_has dt_launch; then
-		dt_launch browser "$u"
-	else
-		dt_notep high "%s" "The Browser is not installed. Find it in the Catalogue. $u"
-	fi
+	dt_launch browser "$u"
 	return 0
 }
 
