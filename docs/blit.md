@@ -1,5 +1,47 @@
 # Blit Control Panel
 
+## Blit Glyphs: where each set came from (Blit Glyphs 0.1.2)
+
+Blit Glyphs shows Blit's installed glyph sets (Blit ADR 0245: the system's
+from 0.3.139, users' from 0.3.140), still read-only. Each set row ends with where the set came from,
+`shipped` or `installed`. Under an installed set are its **Scope** (`for
+everyone` for the system's, `for user <uid>` for a user's), **Origin**
+(`catalogue, signed and verified`, or `unverified, the administrator's` for
+the administrator's own), **State** (`loaded`, or `refused` with Blit's
+**Reason**), **Release**, **Licence** (the SPDX id; Enter shows its text)
+and **Size** (glyphs and bytes). The pane reads Blit's system view, which
+has no user's sets and no refused set (it draws nothing), so those are
+listed from `GET /v1/fonts/glyphs` after the sets Blit serves, said
+`loaded` or `refused`, and are not offered to browse. The summary
+counts the installed sets and the refused among them.
+
+**Glyph ledger** gives the store's state (and why, when Blit does not use
+it), the machine's block (U+102000-U+10FFFD), its codepoints used and
+left, the system scope's quota used and left (`Quota for everyone`) and,
+from 0.3.140, the users' share used and left and each user's quota, all as
+`GET /v1/fonts/glyphs` reports them. A Blit from 0.3.134 to 0.3.138
+has sets and no store: the ledger heading says what installed sets need.
+
+**Licence text** shows an installed set's licence, chosen from **Licence
+of** or by Enter on a set's Licence row, read once from
+`GET /v1/fonts/glyphs/<scope>/<set>/licence` and shown 64 lines at a time
+(**Next lines**, **Previous lines**; turning a page reads nothing). Control
+characters in it are drawn as spaces.
+
+A read is still one background job (`/v1/version`, `/v1/fonts`,
+`/v1/fonts/sets` and now `/v1/fonts/glyphs`); a licence is read only when
+one is asked for, and again on **Read again**. The licence is cut
+into lines in the background job, so even a 256 KiB licence costs the
+pane's own loop one split. An installed set is keyed by its scope and id
+(and `install.uid` for a user's), not by its id alone, since a
+user's set may have the id of a system set; its licence is read from where
+Blit serves it (`system/<id>`, `users/<uid>/<id>`). The Browse list names
+each id once, as Blit pages sets by id. `tests/blit_glyphs_gate.rb`
+gives its Blit a scratch glyph store and keys directory, as Blit's glyph
+gates do, with a signed set, the same set for uid 1000, the administrator's
+own and a set whose key was removed before Blit was started again, and checks each of them, the
+ledger's numbers against the API and the licence text through the window.
+
 ## In a process of its own (pane 0.1.41, Blit Glyphs 0.1.1)
 
 From Hibr 0.99.560 a pane is read by the desktop and runs in a process of

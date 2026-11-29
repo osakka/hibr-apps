@@ -8,6 +8,17 @@ against its own reading. Run by tests/blit_glyphs_gate.rb, which gives:
 
     BLIT_GATE_URL, BLIT_GATE_TOKEN   a blit-server with glyph sets, and its token
     BLIT_GATE_OLD_URL                Blit 0.3.133, which has none (same token)
+    BLIT_GATE_SIGNED, BLIT_GATE_OWN  sets installed in the new Blit's glyph store:
+    BLIT_GATE_REFUSED                signed, the administrator's own, and one
+                                     whose key was removed (refused); the signed
+    BLIT_GATE_USER_UID               set is installed for this uid too (Blit 0.3.140)
+    BLIT_GATE_LICENCE                the licence file the signed and the refused carry
+    BLIT_GATE_LONG_LICENCE           the administrator's own set's: long enough to
+                                     page, a line longer than a row, a tab and
+                                     a control character
+    BLIT_GLYPHS_SCREEN               optional: where to write the window as drawn
+                                     with a set's licence shown (for a person to
+                                     look at; not a check)
 """
 import json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +38,14 @@ cfg = os.path.join(work, "config")
 home = os.path.join(work, "home")
 os.makedirs(home)
 DONE = []
-TALL = 150
+TALL = 240
+SIGNED = os.environ["BLIT_GATE_SIGNED"]
+UID = int(os.environ["BLIT_GATE_USER_UID"])
+OWN = os.environ["BLIT_GATE_OWN"]
+REFUSED = os.environ["BLIT_GATE_REFUSED"]
+LICENCE = open(os.environ["BLIT_GATE_LICENCE"], encoding="utf-8").read()
+LONG = open(os.environ["BLIT_GATE_LONG_LICENCE"], encoding="utf-8").read()
+DETAIL = ("Scope", "Origin", "State", "Reason", "Release", "Licence", "Size")
 
 
 def ok(name, cond, show=None):
@@ -69,6 +87,94 @@ def names():
             continue
         out.append((l, v))
     return out
+
+
+def detail(prefix, nth=0):
+    """The rows under an installed set's own row (the nth whose label
+    starts with prefix): {Scope: (what follows the label, value), ...}, or
+    None."""
+    rs = gsrows()
+    at = [i for i, (l, v) in enumerate(rs) if l.startswith(prefix)]
+    if len(at) <= nth:
+        return None
+    out = {}
+    for l, v in rs[at[nth] + 1:]:
+        w = l.split(" ", 1)
+        if w[0] not in DETAIL or w[0] in out:
+            break
+        out[w[0]] = (w[1] if len(w) > 1 else "", v)
+    return out
+
+
+def size(n):
+    if n < 1024:
+        return "%d bytes" % n
+    if n < 1048576:
+        t = n * 10 // 1024
+        return "%d.%d KB" % (t // 10, t % 10)
+    t = n * 10 // 1048576
+    return "%d.%d MB" % (t // 10, t % 10)
+
+
+def origin(inst):
+    """What the pane says of an installed set's origin, from what Blit says."""
+    if inst["origin"] == "own":
+        return "unverified, the administrator's"
+    if inst["origin"] == "catalogue":
+        return "catalogue, signed and verified" if inst["verified"] is True else "catalogue, not verified"
+    return inst["origin"]
+
+
+def cut(text):
+    """A licence's lines as a row holds them: control characters as spaces
+    (a tab as four), a line over 100 characters packed a word at a time and
+    a word over 100 cut; the empty lines at its end dropped. What the
+    window must show, worked out here from the text Blit was given."""
+    out = []
+    for l in text.split("\n"):
+        l = l.rstrip("\r").replace("\t", "    ")
+        l = "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in l)
+        if len(l) <= 100:
+            out.append(l)
+            continue
+        row = ""
+        for w in l.split():
+            while len(w) > 100:
+                if row:
+                    out.append(row)
+                row = ""
+                out.append(w[:100])
+                w = w[100:]
+            if not row:
+                row = w
+            elif len(row) + 1 + len(w) <= 100:
+                row += " " + w
+            else:
+                out.append(row)
+                row = w
+        out.append(row)
+    while out and not out[-1]:
+        out.pop()
+    return out
+
+
+def words(text):
+    return " ".join(text.split())
+
+
+def licence_shown():
+    """The licence's lines the pane shows, whole: from the row after Lines
+    to the next action or heading."""
+    rs = gsrows()
+    at = [i for i, (l, v) in enumerate(rs) if l == "Lines"]
+    if not at:
+        return None
+    out = []
+    for l, v in rs[at[0] + 1:]:
+        if l in ("Next lines", "Previous lines") or l.startswith("Names in "):
+            break
+        out.append(("%s  %s" % (l, v)) if v else l)
+    return "\n".join(out)
 
 
 def blitpane_ask(row, value):
@@ -136,6 +242,94 @@ try:
        setrows)
     ok("the Browse list, nothing browsed", d.val("Browse") == "none" or (d.val("Browse") or "").startswith("none"), d.val("Browse"))
     ok("installing: the row that explains it", any(l.startswith("Installing and removing sets come later") for l, v in rows))
+
+    # Where each set came from, and the installed sets (Blit ADR 0245 phase 2a).
+    glyphs = api.get("/v1/fonts/glyphs")
+    byid = {s["id"]: s for s in sets}
+    gbyid = {s["id"]: s for s in glyphs["sets"]}
+    ok("the test Blit has the three installed sets: two loaded, one refused",
+       byid.get(SIGNED, {}).get("source") == "installed" and byid.get(OWN, {}).get("source") == "installed"
+       and REFUSED not in byid and gbyid.get(REFUSED, {}).get("install", {}).get("state") == "refused",
+       (sorted(byid), glyphs["sets"]))
+    ok("each set row says where it came from: shipped or installed, as Blit says",
+       [l.rsplit(", ", 1)[-1] for l, v in setrows] == ["%s)" % s.get("source", "shipped") for s in sets], setrows)
+    ok("summary: the installed sets in every scope, the refused counted",
+       val("Installed sets") == "%d (1 refused)" % len(glyphs["sets"]) and len(glyphs["sets"]) == 4,
+       val("Installed sets"))
+    si = byid[SIGNED]["install"]
+    got = detail(SIGNED + " (")
+    ok("a signed set: for everyone, from the catalogue, signed and verified, loaded",
+       got and got.get("Scope") == ("", "for everyone") and got.get("Origin") == ("", origin(si))
+       and origin(si) == "catalogue, signed and verified"
+       and got.get("State") == ("", "loaded") and si["verified"] is True and si["origin"] == "catalogue", (got, si))
+    ok("a signed set: its release, its licence (SPDX), its glyphs and size, as Blit says",
+       got and got.get("Release") == (si["release"], "") and got.get("Licence") == ("", si["licence"])
+       and got.get("Size") == ("", "%d glyphs, %s" % (si["glyphs"], size(si["bytes"]))) and "Reason" not in got, (got, si))
+    oi = byid[OWN]["install"]
+    got = detail(OWN + " (")
+    ok("the administrator's own set: unverified, the administrator's, loaded, for everyone",
+       got and got.get("Origin") == ("", origin(oi)) and origin(oi) == "unverified, the administrator's"
+       and got.get("State") == ("", "loaded")
+       and got.get("Scope") == ("", "for everyone") and oi["verified"] is False and oi["origin"] == "own"
+       and got.get("Release") == (oi["release"], ""), (got, oi))
+    ri = gbyid[REFUSED]["install"]
+    got = detail(REFUSED + " (")
+    rrow = [(l, v) for l, v in gsrows() if l.startswith(REFUSED + " ")]
+    ok("a refused set is listed, from the glyph store, said refused",
+       rrow == [("%s (installed)" % REFUSED, "refused")], rrow)
+    ok("a refused set: refused, with Blit's reason (its key removed: the signature)",
+       got and got.get("State") == ("", "refused") and got.get("Reason") == (ri["reason"], "")
+       and "glyph_signature_invalid" in ri["reason"] and got.get("Scope") == ("", "for everyone"), (got, ri))
+    ok("a refused set: its origin, as Blit says it", got and got.get("Origin") == ("", origin(ri)), (got, ri))
+    ui = [s["install"] for s in glyphs["sets"] if s["id"] == SIGNED and s["install"].get("scope") == "user"]
+    ok("the test Blit has the signed set for uid %d too, not in its system view" % UID,
+       len(ui) == 1 and ui[0].get("uid") == UID and ui[0]["state"] == "loaded"
+       and [s["id"] for s in sets].count(SIGNED) == 1, (ui, [s["id"] for s in sets]))
+    both = [(l, v) for l, v in gsrows() if l.startswith(SIGNED + " ")]
+    ok("a user's set with a system set's id: two rows, the user's listed from the glyph store",
+       len(both) == 2 and both[0][1] == "%d names" % byid[SIGNED]["count"]
+       and both[1] == ("%s (installed)" % SIGNED, "loaded"), both)
+    got = detail(SIGNED + " (", 1)
+    ok("the user's: for user %d, signed and verified, loaded, its release, licence and size, as Blit says" % UID,
+       got and ui and got.get("Scope") == ("", "for user %d" % UID) and got.get("Origin") == ("", origin(ui[0]))
+       and got.get("State") == ("", "loaded") and got.get("Release") == (ui[0]["release"], "")
+       and got.get("Licence") == ("", ui[0]["licence"])
+       and got.get("Size") == ("", "%d glyphs, %s" % (ui[0]["glyphs"], size(ui[0]["bytes"]))), (got, ui))
+    ok("and the system's still for everyone", (detail(SIGNED + " (") or {}).get("Scope") == ("", "for everyone"),
+       detail(SIGNED + " ("))
+    offered = d.offered("Browse")
+    ok("the Browse list offers the installed sets that load, not the refused one, the shared id once",
+       offered.count(SIGNED) == 1 and OWN in offered and REFUSED not in offered, offered)
+    offered = d.offered("Licence of")
+    ok("the licence list offers each installed set by where Blit serves it, the two copies apart",
+       all(k in offered for k in ("system/%s" % SIGNED, "users/%d/%s" % (UID, SIGNED), "system/%s" % OWN,
+                                  "system/%s" % REFUSED)), offered)
+    lg = glyphs["ledger"]
+    ok("ledger: the machine's block", val("Block") == "U+%s-U+%s" % (lg["first"].upper(), lg["last"].upper()), val("Block"))
+    ok("ledger: codepoints used, as Blit counts them", val("Codepoints used") == "%d of %d" % (lg["allocated"], lg["size"]),
+       (val("Codepoints used"), lg))
+    ok("ledger: codepoints left", val("Codepoints left") == str(lg["free"]), (val("Codepoints left"), lg))
+    ok("ledger: the system scope's quota used",
+       val("Quota for everyone, used") == "%d of %d" % (lg["system"]["allocated"], lg["system"]["quota"]),
+       (val("Quota for everyone, used"), lg))
+    ok("ledger: the system scope's quota left",
+       val("Quota for everyone, left") == str(lg["system"]["quota"] - lg["system"]["allocated"]),
+       (val("Quota for everyone, left"), lg))
+    ok("ledger: the users' share used and left, each user's quota",
+       val("Users' share, used") == "%d of %d" % (lg["users"]["allocated"], lg["users"]["share"])
+       and val("Users' share, left") == str(lg["users"]["share"] - lg["users"]["allocated"])
+       and val("Quota for each user") == str(lg["users"]["quota"]) and lg["users"]["allocated"] > 0,
+       (val("Users' share, used"), val("Users' share, left"), val("Quota for each user"), lg))
+    ok("ledger: the store, ready", val("Glyph store") == "ready" and glyphs["store"]["ready"] is True, val("Glyph store"))
+    # One read: the four GETs of one job, and no licence until one is asked for.
+    t = time.time()
+    d.act("Read again")
+    d.wait(lambda: any(x[2] == "/v1/fonts/glyphs" for x in px.since(t)), 10)
+    d.t.collect(1.5)
+    got = [x[2] for x in px.since(t)]
+    four = ["/v1/version", "/v1/fonts", "/v1/fonts/sets", "/v1/fonts/glyphs"]
+    ok("a read is one job: version, fonts, sets and the glyph store, as often each, nothing else",
+       got and sorted(set(got)) == sorted(four) and len({got.count(p) for p in four}) == 1, got)
 
     # A set chosen from the Browse list: its pages, as Blit pages them.
     def page_ok(tag, page):
@@ -208,6 +402,81 @@ try:
     look("Blit/Bluetooth")
     ok("an address Blit would refuse is not sent", found("")[1] == "not a set and name"
        and not [x for x in px.since(t) if "Bluetooth" in x[2]], (found(""), px.since(t)))
+
+    # A set's licence text, read when asked for, once.
+    lines = LICENCE.split("\n")
+    while lines and not lines[-1].strip():
+        lines.pop()
+    t = time.time()
+    first = [l for l, v in setrows if l.split(" ")[0] in (SIGNED, OWN)][0].split(" ")[0]
+    d.act("Licence")
+    ok("a set's Licence row shows its licence: the list follows it",
+       d.wait(lambda: (d.val("Licence of") or "").startswith("system/%s" % first), 8), d.val("Licence of"))
+    ok("its licence text, read from Blit, shown whole",
+       d.wait(lambda: words(licence_shown() or "") == words("\n".join(lines)), 10),
+       (licence_shown(), d.val("Lines")))
+    if os.environ.get("BLIT_GLYPHS_SCREEN"):
+        # The window as drawn, for a person to look at (not a check).
+        open(os.environ["BLIT_GLYPHS_SCREEN"], "w").write(d.text())
+    ok("its lines counted", d.val("Lines") == "1-%d of %d" % (len(lines), len(lines)), d.val("Lines"))
+    lic = [x for x in px.since(t) if x[2].endswith("/licence")]
+    ok("one request for it, the set's own", [x[2] for x in lic] == ["/v1/fonts/glyphs/system/%s/licence" % first], lic)
+    t = time.time()
+    d.choose("Licence of", "system/%s" % REFUSED)
+    ok("a refused set's licence too, from the list",
+       d.wait(lambda: (d.val("Licence of") or "").startswith("system/%s" % REFUSED)
+              and words(licence_shown() or "") == words("\n".join(lines)), 10), (d.val("Licence of"), licence_shown()))
+    ok("one request for it", [x[2] for x in px.since(t) if x[2].endswith("/licence")]
+       == ["/v1/fonts/glyphs/system/%s/licence" % REFUSED], px.since(t))
+    # A long licence (the administrator's own set's): a page of 64 lines at
+    # a time, its long line packed, its tab and control character spaces;
+    # the pages turned with no request.
+    # The names browsed are let go first, so the pane's rows fit its
+    # window: rows past it draw the window's scroll bar into each row,
+    # which screen.Panel.rows() reads as part of a row's value.
+    d.choose("Browse", "none")
+    d.wait(lambda: not any(l.startswith("Names in ") for l, v in gsrows()), 5)
+    want = cut(LONG)
+    t = time.time()
+    d.choose("Licence of", "system/%s" % OWN)
+    ok("a long licence: its first 64 lines",
+       d.wait(lambda: d.val("Lines") == "1-64 of %d" % len(want)
+              and words(licence_shown() or "") == words("\n".join(want[:64])), 10),
+       (d.val("Lines"), len(want), (licence_shown() or "")[:400]))
+    ok("a line longer than a row is broken a word at a time, at most 100 a row",
+       len(want) > 128 and any(len(l) > 100 for l in LONG.split("\n"))
+       and max(len(l) for l in want) <= 100, len(want))
+    d.act("Next lines")
+    ok("the next 64", d.wait(lambda: d.val("Lines") == "65-128 of %d" % len(want)
+                              and words(licence_shown() or "") == words("\n".join(want[64:128])), 8),
+       (d.val("Lines"), (licence_shown() or "")[:400]))
+    d.act("Next lines")
+    ok("the last, with no next", d.wait(lambda: d.val("Lines") == "129-%d of %d" % (len(want), len(want))
+                                         and words(licence_shown() or "") == words("\n".join(want[128:]))
+                                         and not d.row("Next lines"), 8), (d.val("Lines"), licence_shown()))
+    d.act("Previous lines")
+    ok("and back", d.wait(lambda: d.val("Lines") == "65-128 of %d" % len(want), 8), d.val("Lines"))
+    ok("one request for the long licence, none for its pages",
+       [x[2] for x in px.since(t) if x[2].endswith("/licence")] == ["/v1/fonts/glyphs/system/%s/licence" % OWN],
+       px.since(t))
+
+    # The user's copy of the signed set (the same id as the system's), read
+    # in the system view: listed from the glyph store, for that user, keyed
+    # by scope, and its licence read from the user's path.
+    t = time.time()
+    d.choose("Licence of", "users/%d/%s" % (UID, SIGNED))
+    ok("a user's set's licence, read where Blit serves it, shown whole",
+       d.wait(lambda: (d.val("Licence of") or "").startswith("users/%d/%s" % (UID, SIGNED))
+              and words(licence_shown() or "") == words("\n".join(lines)), 10), (d.val("Licence of"), licence_shown()))
+    ok("one request for it, the user's path",
+       [x[2] for x in px.since(t) if x[2].endswith("/licence")] == ["/v1/fonts/glyphs/users/%d/%s/licence" % (UID, SIGNED)],
+       px.since(t))
+    d.choose("Licence of", "system/%s" % SIGNED)
+    d.wait(lambda: d.row("Lines") and d.val("Lines") != "Reading", 8)
+    d.choose("Licence of", "none")
+    ok("none chosen: no licence shown", d.wait(lambda: not d.row("Lines"), 5), gsrows())
+    slow = [int(m.group(1)) for m in re.finditer(r"slow: pane:blit_glyphs took (\d+) ms", d.log())]
+    ok("with the installed sets and the ledger, each frame drawn within 100 ms", not slow or max(slow) < 100, slow)
 
     # Failures, as the Blit pane's connection changes.
     blitpane_ask("API Token", "wrong-token")

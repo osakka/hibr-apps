@@ -6,7 +6,14 @@
 # on Hibr's own tests/screen.py) -- against a real blit-server built from
 # BLIT_ROOT and against Blit 0.3.133, which has no glyph sets. What the rows
 # say is compared with what the gate reads from Blit itself, so the pane is
-# never checked against its own reading.
+# never checked against its own reading. The new Blit has a scratch glyph
+# store and keys directory (never /var/lib/blit or the release keys), made
+# as Blit's own glyph gates make theirs (tools/tests/glyph_store_fixture.rb):
+# a set signed with a throwaway key, the same set for one user (uid 1000:
+# Blit 0.3.140's user scope, the same id as the system's), the
+# administrator's own, and a set signed with a second throwaway key that
+# is then removed, Blit started again, so that set is stored and refused --
+# one Blit, every state.
 #
 #   BLIT_ROOT                 the Blit tree (default ../../hw-manager)
 #   BLIT_GATE_BINARY          its blit-server (default BLIT_ROOT/build/blit/blit-server)
@@ -29,10 +36,13 @@ require 'socket'
 ROOT=File.expand_path('..',__dir__)
 BLIT=ENV.fetch('BLIT_ROOT',File.expand_path('../../hw-manager',__dir__))
 require File.join(BLIT,'tools/tests/gate_server')
+require File.join(BLIT,'tools/tests/glyph_store_fixture')
+F=GlyphStoreFixture
 BINARY=ENV.fetch('BLIT_GATE_BINARY',File.join(BLIT,'build/blit/blit-server'))
 PORT=Integer(ENV.fetch('BLIT_GLYPHS_GATE_PORT','19640'))
 OLD_PORT=Integer(ENV.fetch('BLIT_GLYPHS_GATE_OLD_PORT','19641'))
 TOKEN='glyphs-test-token'
+USER_UID=1000
 [PORT,OLD_PORT].each do |p|
   abort("glyphs gate port #{p} occupied") unless begin s=TCPServer.new('127.0.0.1',p);s.close;true;rescue Errno::EADDRINUSE;false;end
 end
@@ -99,9 +109,9 @@ def old_server
   [bin,fonts]
 end
 
-def start_server(binary,port,fonts,dir)
+def start_server(binary,port,fonts,dir,extra={})
   FileUtils.mkdir_p(File.join(dir,'input'))
-  env={**gate_display_env,'BLIT_LOGIN_AUTOSTART'=>'0',
+  env={**gate_display_env,**extra,'BLIT_LOGIN_AUTOSTART'=>'0',
        'BLIT_PSF_FONT'=>File.join(fonts,'Blit-Terminus16.psf'),'BLIT_FONT_ROOT'=>fonts,
        'BLIT_SETTINGS_PATH'=>File.join(dir,'settings.json'),'BLIT_INPUT_ROOT'=>File.join(dir,'input'),
        'BLIT_AUTH_TOKEN'=>TOKEN}
@@ -122,16 +132,53 @@ old_bin,old_fonts=old_server
 pids=[]
 Dir.mktmpdir('blit-glyphs') do |root|
   begin
-    pids << start_server(BINARY,PORT,File.join(BLIT,'assets/fonts'),File.join(root,'new'))
+    # The glyph store: three sets imported, the second key removed, Blit
+    # started again on the same store.
+    work=File.join(root,'glyphs')
+    FileUtils.mkdir_p(work)
+    keys=F.keys(work)
+    # The administrator's own set carries a licence long enough to page,
+    # with a line longer than a row, a tab and a control character.
+    long_licence=File.join(work,'long-licence.txt')
+    File.write(long_licence,(1..150).map{|i| "Clause #{i}.\tThe licensee may use glyph #{i}; this line is short."}.join("\n")+
+               "\n\e[31m"+(1..40).map{|i| "word#{i}"}.join(' ')+"\n"+('y'*230)+" end\n\n")
+    FileUtils.cp(File.join(work,'other/other-1.pub'),File.join(keys[:keys],'other-1.pub'))
+    store=F.store(work)
+    glyph_env={'BLIT_GLYPH_STORE'=>store,'BLIT_GLYPH_KEYS_DIR'=>keys[:keys]}
+    sets={
+      'x-gatefa'=>F.make_set(File.join(work,'fa'),name:'x-gatefa',release:'6.7.2',glyphs:F.nerd_codes('fa',6),
+                             secret:keys[:secret],sign:keys[:sign]),
+      'x-gatemine'=>F.make_set(File.join(work,'mine'),name:'x-gatemine',release:'1.0',glyphs:F.nerd_codes('dev',4),
+                               licence:long_licence),
+      'x-gaterevoked'=>F.make_set(File.join(work,'revoked'),name:'x-gaterevoked',release:'2.1',glyphs:F.nerd_codes('cod',3),
+                                  secret:keys[:other_secret],sign:keys[:sign])
+    }
+    pid=start_server(BINARY,PORT,File.join(BLIT,'assets/fonts'),File.join(root,'new'),glyph_env)
+    begin
+      sets.each do |id,parts|
+        code,body=F.import(PORT,TOKEN,id,parts)
+        abort("importing #{id}: #{code} #{body.inspect[0,300]}") unless code==201
+      end
+      code,body=F.import(PORT,TOKEN,'x-gatefa',sets['x-gatefa'],scope:"users/#{USER_UID}")
+      abort("importing x-gatefa for uid #{USER_UID}: #{code} #{body.inspect[0,300]}") unless code==201
+    ensure
+      Process.kill('TERM',pid) rescue nil
+      Timeout.timeout(10){Process.wait(pid)} rescue nil
+    end
+    File.delete(File.join(keys[:keys],'other-1.pub'))
+    pids << start_server(BINARY,PORT,File.join(BLIT,'assets/fonts'),File.join(root,'new'),glyph_env)
     pids << start_server(old_bin,OLD_PORT,old_fonts,File.join(root,'old'))
     out,st=hosted({'BLIT_GATE_URL'=>"http://127.0.0.1:#{PORT}",'BLIT_GATE_TOKEN'=>TOKEN,
-                            'BLIT_GATE_OLD_URL'=>"http://127.0.0.1:#{OLD_PORT}"},File.join(__dir__,'blit_glyphs_hosted.py'))
+                   'BLIT_GATE_OLD_URL'=>"http://127.0.0.1:#{OLD_PORT}",
+                   'BLIT_GATE_SIGNED'=>'x-gatefa','BLIT_GATE_OWN'=>'x-gatemine','BLIT_GATE_REFUSED'=>'x-gaterevoked',
+                   'BLIT_GATE_LICENCE'=>F::LICENCE,'BLIT_GATE_LONG_LICENCE'=>long_licence,'BLIT_GATE_USER_UID'=>USER_UID.to_s},File.join(__dir__,'blit_glyphs_hosted.py'))
     done=out[/^BLIT_GLYPHS_HOSTED_CHECKS (\d+) version=(\S+) sets=(\d+)$/]
     abort("glyphs hosted checks failed #{st}:\n#{out[-60000..]||out}") unless st.success? && done
     checks,version,sets=$1,$2,$3
     puts "BLIT_GLYPHS_PASS hosted=dt_regload+needs_one_process driven=keys+clicks blit=#{version} checks=#{checks} " \
          "sets=#{sets}_rows_and_counts pages=blit_1+2+back,nerd-dev_1 " \
          "lookup=blit/bluetooth=U+101006,nerd-fa/bluetooth=U+F293,unknown,deprecated,alias,malformed " \
+         "installed=signed_loaded+user_#{USER_UID}_same_id+own_unverified+revoked_refused ledger=equal_to_api licence=text_shown_on_ask " \
          "older=0.3.133_needs_0.3.134 none=setup_row+no_io other_server=setup_row auth=401 offline=reported " \
          "hang=keys_answered+timeout draw=page_of_128_under_100ms search_hidden_blit=no_io shell_errors=none held_late=none"
   ensure

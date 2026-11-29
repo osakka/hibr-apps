@@ -8,11 +8,15 @@
 # and API token, ~/.config/hibr/blit/connection.json), so the token is
 # entered once, there; this pane never writes it. Every request is hibr's
 # own dav request in a bounded background job of the desktop's (dt_job),
-# never in the draw. Nothing here changes Blit: installing and removing
-# glyph sets come later, from the Catalogue (Blit ADR 0245). The source of
+# never in the draw. Each set says where it came from: shipped with Blit,
+# or installed into its glyph store -- for whom, from where, whether it
+# loaded or was refused and why, its release, licence and size -- with the
+# ledger's codepoints used and left, and an installed set's licence text
+# (Blit 0.3.139, ADR 0245 phase 2a). Nothing here changes Blit: installing
+# and removing glyph sets come later, from the Catalogue. The source of
 # this pane is this file, in the hibr catalogue (itdlabs/hibr-apps).
 strict
-app blitglyphs "Blit's fonts and glyph sets, read-only" 0.1.1
+app blitglyphs "Blit's fonts and glyph sets, read-only" 0.1.2
 # needs: control-panel/blit
 command -v cp_pane > /dev/null && cp_pane blit_glyphs "Blit Glyphs" "@blit:▦" hardware
 
@@ -52,19 +56,35 @@ BGS_FOUND=
 BGS_FOUNDV=
 BGS_FOUNDA=
 BGS_WANTFIND=
+# The installed sets and the ledger (GET /v1/fonts/glyphs, read with the
+# rest): "" not read, ok, or none (a Blit from 0.3.134 to 0.3.138, which
+# has sets and no glyph store).
+BGS_GSTATE=
+# The licence shown: its set as the path Blit serves it under (system/<id>,
+# users/<uid>/<id>), what the read said, its lines, the first line shown,
+# and whether it is waiting to be read.
+BGS_LIC=
+BGS_LICSTATUS=
+BGS_LICTOP=0
+BGS_WANTLIC=
+BGS_LICPAGE=64
 BGS_HTTP_CODE=000
 BGS_INVALID=0
+BGS_TEXT=
 DAV_CODE=
-declare -gA BGS_HTTP BGS_FONTS BGS_SETS BGS_PAGE BGS_REC
+declare -gA BGS_HTTP BGS_FONTS BGS_SETS BGS_PAGE BGS_REC BGS_GLYPHS
 json parse BGS_HTTP '{}'
 json parse BGS_FONTS '{}'
 json parse BGS_SETS '{}'
 json parse BGS_PAGE '{}'
 json parse BGS_REC '{}'
+json parse BGS_GLYPHS '{}'
 # The rows a read gives, made once when it arrives rather than every
 # frame: kind, label, value, key and what follows the label. The page's
-# names the same way, and the set ids for the Browse list.
-declare -ga BGS_RK BGS_RT BGS_RV BGS_RKEY BGS_RA BGS_PT BGS_PV BGS_PA BGS_SETIDS
+# names the same way, and the set ids for the Browse list. The installed
+# sets whose licence can be shown, by the path Blit serves it under; the
+# licence's lines, cut once when it arrives.
+declare -ga BGS_RK BGS_RT BGS_RV BGS_RKEY BGS_RA BGS_PT BGS_PV BGS_PA BGS_SETIDS BGS_LICKEYS BGS_LICL
 BGS_PMORE=
 BGS_PLAST=
 BGS_PCOUNT=0
@@ -163,7 +183,13 @@ fn blit_gs_forget() {
     BGS_HAVE=0
     BGS_VERSION=
     BGS_DATAURL=
-    BGS_RK=() BGS_RT=() BGS_RV=() BGS_RKEY=() BGS_RA=() BGS_SETIDS=()
+    BGS_GSTATE=
+    BGS_RK=() BGS_RT=() BGS_RV=() BGS_RKEY=() BGS_RA=() BGS_SETIDS=() BGS_LICKEYS=()
+    BGS_LIC=
+    BGS_LICSTATUS=
+    BGS_LICL=()
+    BGS_LICTOP=0
+    BGS_WANTLIC=
     BGS_SET=
     BGS_AFTER=
     BGS_TRAIL=()
@@ -179,6 +205,7 @@ fn blit_gs_forget() {
     json parse BGS_FONTS '{}'
     json parse BGS_SETS '{}'
     json parse BGS_PAGE '{}'
+    json parse BGS_GLYPHS '{}'
     return 0
 }
 
@@ -201,11 +228,36 @@ fn blit_gs_http(path) {
     case $BGS_HTTP_CODE in 2??) return 0 ;; *) return 1 ;; esac
 }
 
+# One GET of a text answer (a licence) the same way: its body in BGS_TEXT
+# when it succeeded, and a JSON problem, when the answer is one, in
+# BGS_HTTP.
+fn blit_gs_httptext(path) {
+    local -a o
+    local reply
+    o=(-H "Accept: text/plain, application/json")
+    [ -z "$BGS_TOKEN" ] || o+=(-H "Authorization: Bearer $BGS_TOKEN")
+    DAV_CODE=
+    reply=
+    BGS_TEXT=
+    BGS_INVALID=0
+    json parse BGS_HTTP '{}'
+    reply := dav request "${o[@]}" GET "$BGS_URL$path" 2> /dev/null || :
+    case ${DAV_CODE:-0} in 0 | 000) BGS_HTTP_CODE=000; return 1 ;; esac
+    BGS_HTTP_CODE=$DAV_CODE
+    case $BGS_HTTP_CODE in
+    2??) BGS_TEXT=$reply; return 0 ;;
+    esac
+    json parse BGS_HTTP "${reply:-"{}"}" 2> /dev/null || { BGS_INVALID=1; json parse BGS_HTTP '{}'; }
+    return 1
+}
+
 # The job's work, in the background: the requests one read makes, and one
 # JSON document on standard output for blit_gs_done -- {"what":..,"ok":..,
-# "code":..,"invalid":..,"old":..,"set":..,"after":..,"reply":{..}}.
+# "code":..,"invalid":..,"old":..,"set":..,"after":..,"reply":{..}}, and
+# "text" for a licence. A refresh is the one job: the version, the fonts,
+# the sets, and the installed sets with the ledger.
 fn blit_gs_work(what, a = "", b = "") {
-    local ok=0 old=0 raw
+    local ok=0 old=0 raw text=
     local -A envelope reply
     local HIBR_DAV_TIMEOUT=6   # this job's, never the desktop's (hibr ADR 0050)
     json parse reply '{}'
@@ -220,7 +272,15 @@ fn blit_gs_work(what, a = "", b = "") {
                 if blit_gs_http /v1/fonts/sets; then
                     raw := json emit BGS_HTTP
                     json parse 'reply[sets]' "$raw"
-                    ok=1
+                    if blit_gs_http /v1/fonts/glyphs; then
+                        raw := json emit BGS_HTTP
+                        json parse 'reply[glyphs]' "$raw"
+                        ok=1
+                    elif [ "$BGS_HTTP_CODE" = 404 ] && [ "${BGS_HTTP[code]}" = route_not_found ]; then
+                        # A Blit from 0.3.134 to 0.3.138: sets, and no
+                        # glyph store.
+                        ok=1
+                    fi
                 elif [ "$BGS_HTTP_CODE" = 404 ] && [ "${BGS_HTTP[code]}" = route_not_found ]; then
                     # A Blit before 0.3.134: fonts, and no glyph sets.
                     old=1
@@ -233,8 +293,14 @@ fn blit_gs_work(what, a = "", b = "") {
         blit_gs_http "/v1/fonts/sets/$a?limit=128${b:+&after=$b}" && ok=1 ;;
     lookup)
         blit_gs_http "/v1/fonts/sets/$a/$b" && ok=1 ;;
+    licence)
+        if blit_gs_httptext "/v1/fonts/glyphs/$a/licence"; then
+            blit_gs_liccut "$BGS_TEXT"
+            text=$BGS_TEXT
+            ok=1
+        fi ;;
     esac
-    if [ "$ok" = 1 ] && [ "$what" != refresh ]; then
+    if [ "$ok" = 1 ] && [ "$what" != refresh ] && [ "$what" != licence ]; then
         raw := json emit BGS_HTTP
         json parse reply "$raw"
     fi
@@ -250,6 +316,7 @@ fn blit_gs_work(what, a = "", b = "") {
     json set envelope .invalid "${BGS_INVALID:-0}"
     json set envelope .set "$a" -s
     json set envelope .after "$b" -s
+    [ "$what" != licence ] || json set envelope .text "$text" -s
     raw := json emit reply
     json parse 'envelope[reply]' "$raw"
     json emit envelope
@@ -287,6 +354,7 @@ fn blit_gs_start(what, a = "", b = "") {
     case $what in
     page) BGS_WANTPAGE= ;;
     lookup) BGS_WANTFIND= ;;
+    licence) BGS_WANTLIC= ;;
     esac
     if ! n := dt_job blitglyphs "$what" blit_gs_done blit_gs_work "$what" "$a" "$b"; then
         BGS_STATUS="Cannot create private job directory"; blit_gs_schedule 1; return 1
@@ -298,7 +366,7 @@ fn blit_gs_start(what, a = "", b = "") {
 }
 
 # Start what is waiting, when nothing is in flight: a read that is due,
-# then the page asked for, then the name.
+# then the page asked for, then the name, then the licence.
 fn blit_gs_kick() {
     [ "$BGS_BUSY" = 0 ] || return 0
     if [ "$EPOCHSECONDS" -ge "$BGS_NEXT" ]; then
@@ -310,6 +378,8 @@ fn blit_gs_kick() {
         blit_gs_start page "$BGS_SET" "$BGS_AFTER"
     elif [ -n "$BGS_WANTFIND" ] && [ -n "$BGS_QUERY" ]; then
         blit_gs_start lookup "${BGS_QUERY%%/*}" "${BGS_QUERY#*/}"
+    elif [ -n "$BGS_WANTLIC" ] && [ -n "$BGS_LIC" ]; then
+        blit_gs_start licence "$BGS_LIC"
     fi
     return 0
 }
@@ -342,6 +412,7 @@ fn blit_gs_done(int n, int st) {
         refresh) blit_gs_schedule 1; BGS_STATUS="The request ended without an answer" ;;
         page) BGS_PAGESTATUS="The request ended without an answer" ;;
         lookup) BGS_FOUND="no answer" ;;
+        licence) BGS_LICSTATUS="The request ended without an answer" ;;
         esac
         return 0
     fi
@@ -363,6 +434,14 @@ fn blit_gs_done(int n, int st) {
             raw := json get reply .sets 2> /dev/null || raw=
             [ -n "$raw" ] && [ "$raw" != null ] || raw='{"sets":[]}'
             json parse BGS_SETS "$raw"
+            raw := json get reply .glyphs 2> /dev/null || raw=
+            if [ -n "$raw" ] && [ "$raw" != null ]; then
+                json parse BGS_GLYPHS "$raw"
+                BGS_GSTATE=ok
+            else
+                json parse BGS_GLYPHS '{}'
+                BGS_GSTATE=none
+            fi
             BGS_VERSION=${reply[version][server_version]}
             BGS_DATAURL=$BGS_URL
             BGS_HAVE=1
@@ -411,6 +490,20 @@ fn blit_gs_done(int n, int st) {
             400:*) BGS_FOUND="not a set and name" ;;
             *) BGS_FOUND := blit_gs_failure "$code" "${envelope[invalid]}" "$ecode" ;;
             esac
+        fi
+        ;;
+    licence)
+        # The licence of a set no longer asked for is let go.
+        [ "${envelope[set]}" = "$BGS_LIC" ] || { blit_gs_kick; return 0; }
+        if [ "${envelope[ok]}" = 1 ]; then
+            BGS_LICSTATUS=
+            blit_gs_licbuild "${envelope[text]}"
+        else
+            BGS_LICL=()
+            BGS_LICTOP=0
+            BGS_LICSTATUS := blit_gs_failure "$code" "${envelope[invalid]}" "$ecode"
+            [ "$ecode" != glyph_set_not_installed ] || BGS_LICSTATUS="Blit no longer has this set"
+            [ "$ecode" != glyph_licence_missing ] || BGS_LICSTATUS="Blit cannot read this set's licence"
         fi
         ;;
     esac
@@ -496,20 +589,131 @@ fn blit_gs_short(v) {
     ret "$v"
 }
 
+# Text of Blit's to be drawn in a row (a licence's line, a refusal's
+# reason): a tab as spaces, and any other control character a space, so
+# nothing it holds reaches the screen as anything but text.
+fn blit_gs_clean(t) {
+    t=${t//$'\t'/    }
+    t=${t//[[:cntrl:]]/ }
+    ret "$t"
+}
+
+# A size as people read one: 980 bytes, 4.8 KB, 2.4 MB.
+fn blit_gs_size(n) {
+    local -i v t
+    [[ $n =~ ^[0-9]+$ ]] || { ret ""; return 0; }
+    v=$n
+    if [ "$v" -lt 1024 ]; then ret "$v bytes"
+    elif [ "$v" -lt 1048576 ]; then t=$((v * 10 / 1024)); ret "$((t / 10)).$((t % 10)) KB"
+    else t=$((v * 10 / 1048576)); ret "$((t / 10)).$((t % 10)) MB"; fi
+}
+
+# Whom an installed set is for, in words: the system's is everyone's.
+fn blit_gs_scope(scope, uid = "") {
+    case $scope in
+    system) ret "for everyone" ;;
+    user) [[ $uid =~ ^[0-9]+$ ]] && ret "for user $uid" || ret "for one user" ;;
+    *) ret "$scope" ;;
+    esac
+}
+
+# An installed set's key among the rows: its scope and id, and its uid
+# for a user's, since a user's set can have the id a system set has (and
+# two users' sets each other's); a scope said without its uid, or one this
+# pane does not know, is told apart by where it is listed (n). Only a row
+# key: never part of a request.
+fn blit_gs_setkey(scope, uid, id, n) {
+    case $scope in
+    system) ret "system/$id" ;;
+    user) [[ $uid =~ ^[0-9]+$ ]] && ret "users/$uid/$id" || ret "user-$n/$id" ;;
+    *) ret "scope-$n/$id" ;;
+    esac
+}
+
+# Where Blit serves an installed set's licence under /v1/fonts/glyphs:
+# system/<id>, or users/<uid>/<id>. Nothing for what is not an installed
+# set's id or a uid, so nothing Blit said is ever part of a request
+# unchecked; such a set's licence is named and not offered to read.
+fn blit_gs_pathkey(scope, uid, id) {
+    [ "${#id}" -le 32 ] && [[ $id =~ ^x-[a-z0-9]+(-[a-z0-9]+)*$ ]] || { ret ""; return 0; }
+    case $scope in
+    system) ret "system/$id" ;;
+    user) [[ $uid =~ ^[0-9]+$ ]] && ret "users/$uid/$id" || ret "" ;;
+    *) ret "" ;;
+    esac
+}
+
+# An installed set's rows, below its own: for whom, from where, loaded or
+# refused and why, its release, licence and size. A value of Blit's that
+# names something (the reason, the release) follows the label, never is
+# it, as for every name in this pane.
+fn blit_gs_install(key, scope, uid, id, origin, verified, state, reason, release, licence, glyphs, bytes) {
+    local v path
+    path := blit_gs_pathkey "$scope" "$uid" "$id"
+    v := blit_gs_scope "$scope" "$uid"
+    blit_gs_add info Scope "$v" "$key:scope"
+    case $origin:$verified in
+    catalogue:true) v="catalogue, signed and verified" ;;
+    catalogue:*) v="catalogue, not verified" ;;
+    own:*) v="unverified, the administrator's" ;;
+    *) v=$origin ;;
+    esac
+    blit_gs_add info Origin "$v" "$key:origin"
+    blit_gs_add info State "$state" "$key:state"
+    if [ "$state" != loaded ]; then
+        v := blit_gs_clean "$reason"
+        [ -n "$reason" ] && [ "$reason" != null ] || v="not given"
+        blit_gs_add info Reason "" "$key:reason" "$v"
+    fi
+    if [ -n "$release" ] && [ "$release" != null ]; then
+        blit_gs_add info Release "" "$key:release" "$release"
+    fi
+    v=
+    if [ "$state" = loaded ]; then
+        v=$licence
+        [ -n "$v" ] && [ "$v" != null ] || v="none stated"
+    fi
+    if [ -n "$path" ]; then
+        blit_gs_add action Licence "$v" "lic:$path"
+        BGS_LICKEYS+=("$path")
+    else
+        blit_gs_add info Licence "$v" "$key:licence"
+    fi
+    if [ -n "$glyphs" ] && [ "$glyphs" != null ]; then
+        v="$glyphs glyphs"
+        [ "$glyphs" != 1 ] || v="1 glyph"
+        bytes := blit_gs_size "$bytes"
+        blit_gs_add info Size "$v${bytes:+, $bytes}" "$key:size"
+    fi
+}
+
 # The rows of a read: the summary, the text font in use, the text fonts,
-# the faces by role, and the glyph sets, made once when the read arrives.
+# the faces by role, the glyph sets and the ledger, made once when the
+# read arrives.
 fn blit_gs_build() {
-    local i=0 np=0 nr=0 ns=0 id title t v a active size fam
-    BGS_RK=() BGS_RT=() BGS_RV=() BGS_RKEY=() BGS_RA=() BGS_SETIDS=()
+    local i=0 np=0 nr=0 ns=0 ng=0 nref=0 id title t v a active size fam key src j seen
+    local -A served=()
+    BGS_RK=() BGS_RT=() BGS_RV=() BGS_RKEY=() BGS_RA=() BGS_SETIDS=() BGS_LICKEYS=()
     while [ -n "${BGS_FONTS[profiles][$np][id]}" ]; do np=$((np + 1)); done
     while [ -n "${BGS_FONTS[registry][$nr][id]}" ]; do nr=$((nr + 1)); done
     while [ -n "${BGS_SETS[sets][$ns][id]}" ]; do ns=$((ns + 1)); done
+    if [ "$BGS_GSTATE" = ok ]; then
+        while [ -n "${BGS_GLYPHS[sets][$ng][id]}" ]; do
+            [ "${BGS_GLYPHS[sets][$ng][install][state]}" = loaded ] || nref=$((nref + 1))
+            ng=$((ng + 1))
+        done
+    fi
     blit_gs_add head Summary
     blit_gs_add info Blit "$BGS_VERSION"
     blit_gs_add info "Text fonts" "$np"
     blit_gs_add info Faces "$nr"
     if [ "$BGS_STATE" = old ]; then blit_gs_add info "Glyph sets" none
     else blit_gs_add info "Glyph sets" "$ns"; fi
+    if [ "$BGS_GSTATE" = ok ]; then
+        v=$ng
+        [ "$nref" = 0 ] || v="$ng ($nref refused)"
+        blit_gs_add info "Installed sets" "$v"
+    fi
     active=${BGS_FONTS[active][id]}
     title=$active
     i=0
@@ -558,15 +762,190 @@ fn blit_gs_build() {
     i=0
     while [ "$i" -lt "$ns" ]; do
         id=${BGS_SETS[sets][$i][id]}
-        BGS_SETIDS+=("$id")
+        # The Browse list names a set as Blit pages it, by id: once, though
+        # a user's set and the system's may share one.
+        seen=0
+        for j in "${BGS_SETIDS[@]}"; do [ "$j" != "$id" ] || { seen=1; break; }; done
+        [ "$seen" = 1 ] || BGS_SETIDS+=("$id")
         v="${BGS_SETS[sets][$i][count]} names"
         [ "${BGS_SETS[sets][$i][count]}" != 1 ] || v="1 name"
         a := blit_gs_short "${BGS_SETS[sets][$i][version]}"
-        blit_gs_add action "" "$v" "set:$id" \
-            "$id (${BGS_SETS[sets][$i][owner]}, ${BGS_SETS[sets][$i][scope]}, $a)"
+        src=${BGS_SETS[sets][$i][source]}
+        [ -n "$src" ] && [ "$src" != null ] || src=shipped
+        key=shipped/$id
+        if [ "$src" = installed ]; then
+            key := blit_gs_setkey "${BGS_SETS[sets][$i][install][scope]}" \
+                "${BGS_SETS[sets][$i][install][uid]}" "$id" "$i"
+        fi
+        served[$key]=1
+        blit_gs_add action "" "$v" "set:$key" \
+            "$id (${BGS_SETS[sets][$i][owner]}, ${BGS_SETS[sets][$i][scope]}, $a, $src)"
+        if [ "$src" = installed ]; then
+            blit_gs_install "$key" "${BGS_SETS[sets][$i][install][scope]}" "${BGS_SETS[sets][$i][install][uid]}" "$id" \
+                "${BGS_SETS[sets][$i][install][origin]}" "${BGS_SETS[sets][$i][install][verified]}" \
+                "${BGS_SETS[sets][$i][install][state]}" "${BGS_SETS[sets][$i][install][reason]}" \
+                "${BGS_SETS[sets][$i][install][release]}" "${BGS_SETS[sets][$i][install][licence]}" \
+                "${BGS_SETS[sets][$i][install][glyphs]}" "${BGS_SETS[sets][$i][install][bytes]}"
+        fi
+        i=$((i + 1))
+    done
+    # The installed sets the sets above are not: a refused set, which draws
+    # nothing, and a user's set, which only that user's sessions see (this
+    # pane reads Blit's system view, Blit 0.3.140). Listed from the glyph
+    # store, with whom each is for and, refused, why; not offered to browse.
+    i=0
+    while [ "$i" -lt "$ng" ]; do
+        id=${BGS_GLYPHS[sets][$i][id]}
+        key := blit_gs_setkey "${BGS_GLYPHS[sets][$i][install][scope]}" \
+            "${BGS_GLYPHS[sets][$i][install][uid]}" "$id" "g$i"
+        if [ -z "${served[$key]-}" ]; then
+            v=${BGS_GLYPHS[sets][$i][install][state]}
+            [ "$v" = loaded ] || v=refused
+            blit_gs_add info "" "$v" "inst:$key" "$id (installed)"
+            blit_gs_install "$key" "${BGS_GLYPHS[sets][$i][install][scope]}" "${BGS_GLYPHS[sets][$i][install][uid]}" "$id" \
+                "${BGS_GLYPHS[sets][$i][install][origin]}" "${BGS_GLYPHS[sets][$i][install][verified]}" \
+                "${BGS_GLYPHS[sets][$i][install][state]}" "${BGS_GLYPHS[sets][$i][install][reason]}" \
+                "${BGS_GLYPHS[sets][$i][install][release]}" "${BGS_GLYPHS[sets][$i][install][licence]}" \
+                "${BGS_GLYPHS[sets][$i][install][glyphs]}" "${BGS_GLYPHS[sets][$i][install][bytes]}"
+        fi
         i=$((i + 1))
     done
     blit_gs_add info "Installing and removing sets come later, from the Catalogue"
+    blit_gs_ledger
+    # A licence shown of a set Blit no longer has is let go.
+    if [ -n "$BGS_LIC" ]; then
+        seen=0
+        for j in "${BGS_LICKEYS[@]}"; do [ "$j" != "$BGS_LIC" ] || { seen=1; break; }; done
+        [ "$seen" = 1 ] || blit_gs_licshow none
+    fi
+    return 0
+}
+
+# The ledger's rows: the codepoints of the machine's block used and left,
+# and the system scope's quota used and left; the store, when Blit does
+# not use it, and why.
+fn blit_gs_ledger() {
+    local used free size squota sused v
+    blit_gs_add head "Glyph ledger"
+    if [ "$BGS_GSTATE" != ok ]; then
+        blit_gs_add info "Installed glyph sets need Blit 0.3.139 or newer" "" ledger "(this is $BGS_VERSION)"
+        return 0
+    fi
+    if [ "${BGS_GLYPHS[store][ready]}" = true ]; then
+        blit_gs_add info "Glyph store" ready store
+    else
+        v := blit_gs_clean "${BGS_GLYPHS[store][reason]}"
+        [ -n "$v" ] && [ "$v" != null ] || v="no reason given"
+        blit_gs_add info "Glyph store" "not in use" store
+        blit_gs_add info Reason "" store:reason "$v"
+    fi
+    used=${BGS_GLYPHS[ledger][allocated]}
+    free=${BGS_GLYPHS[ledger][free]}
+    size=${BGS_GLYPHS[ledger][size]}
+    sused=${BGS_GLYPHS[ledger][system][allocated]}
+    squota=${BGS_GLYPHS[ledger][system][quota]}
+    blit_gs_add info Block "U+${BGS_GLYPHS[ledger][first]^^}-U+${BGS_GLYPHS[ledger][last]^^}" block
+    blit_gs_add info "Codepoints used" "$used of $size" used
+    blit_gs_add info "Codepoints left" "$free" free
+    blit_gs_add info "Quota for everyone, used" "$sused of $squota" squota
+    if [[ $sused =~ ^[0-9]+$ ]] && [[ $squota =~ ^[0-9]+$ ]]; then
+        blit_gs_add info "Quota for everyone, left" "$((squota - sused))" sleft
+    fi
+    # Blit 0.3.140 on: the users' scopes' share of the block, and each
+    # user's own quota.
+    used=${BGS_GLYPHS[ledger][users][allocated]}
+    size=${BGS_GLYPHS[ledger][users][share]}
+    if [[ $used =~ ^[0-9]+$ ]] && [[ $size =~ ^[0-9]+$ ]]; then
+        blit_gs_add info "Users' share, used" "$used of $size" ushare
+        blit_gs_add info "Users' share, left" "$((size - used))" uleft
+        v=${BGS_GLYPHS[ledger][users][quota]}
+        [[ ! $v =~ ^[0-9]+$ ]] || blit_gs_add info "Quota for each user" "$v" uquota
+    fi
+    return 0
+}
+
+# A licence's text cut into the lines a row holds, in the job, never on
+# the pane's own loop (a licence may be 256 KiB): each line cleaned as
+# blit_gs_clean cleans, and one longer than a row holds broken at a space.
+# The lines, joined by US (0x1f), which cleaning leaves in none of them,
+# into BGS_TEXT.
+fn blit_gs_liccut(text) {
+    local l w row out= sep=$'\x1f'
+    local -a words
+    while IFS= read -r l || [ -n "$l" ]; do
+        l=${l%$'\r'}
+        l=${l//$'\t'/    }
+        l=${l//[[:cntrl:]]/ }
+        if [ "${#l}" -le 100 ]; then
+            out+=$l$sep
+            continue
+        fi
+        # A long line taken a word at a time, once through (slicing it
+        # again and again would be quadratic in a 256 KiB line); a word
+        # longer than a row is cut at 100.
+        IFS=' ' read -r -a words <<< "$l"
+        row=
+        for w in "${words[@]}"; do
+            while [ "${#w}" -gt 100 ]; do
+                [ -z "$row" ] || out+=$row$sep
+                row=
+                out+=${w:0:100}$sep
+                w=${w:100}
+            done
+            if [ -z "$row" ]; then row=$w
+            elif [ $((${#row} + 1 + ${#w})) -le 100 ]; then row+=" $w"
+            else out+=$row$sep; row=$w; fi
+        done
+        out+=$row$sep
+    done <<< "$text"
+    BGS_TEXT=$out
+}
+
+# The lines the job cut, into the rows' lines when the licence arrives:
+# one split, no line looked at again here. The empty line the text's own
+# last newline leaves is not one.
+fn blit_gs_licbuild(joined) {
+    local n
+    BGS_LICL=()
+    BGS_LICTOP=0
+    [ -z "$joined" ] || IFS=$'\x1f' read -r -a BGS_LICL <<< "$joined"
+    n=$((${#BGS_LICL[@]} - 1))
+    while [ "$n" -ge 0 ] && [ -z "${BGS_LICL[$n]}" ]; do unset "BGS_LICL[$n]"; n=$((n - 1)); done
+    return 0
+}
+
+# A licence chosen to read, from its set's Licence row or the list: read
+# once, in the background, and shown a page of lines at a time.
+fn blit_gs_licshow(key) {
+    if [ -z "$key" ] || [ "$key" = none ]; then
+        BGS_LIC=
+        BGS_WANTLIC=
+        BGS_LICSTATUS=
+        BGS_LICL=()
+        BGS_LICTOP=0
+        return 0
+    fi
+    BGS_LIC=$key
+    BGS_LICL=()
+    BGS_LICTOP=0
+    BGS_LICSTATUS="Reading"
+    BGS_WANTLIC=1
+    blit_gs_kick
+}
+
+fn blit_gs_licchoose(int w, value) {
+    blit_gs_licshow "$value"
+}
+
+# The licence's next page of lines, or the one before: no request.
+fn blit_gs_licturn(int dir) {
+    local n=${#BGS_LICL[@]}
+    if [ "$dir" -gt 0 ]; then
+        [ $((BGS_LICTOP + BGS_LICPAGE)) -lt "$n" ] && BGS_LICTOP=$((BGS_LICTOP + BGS_LICPAGE))
+    else
+        BGS_LICTOP=$((BGS_LICTOP - BGS_LICPAGE))
+        [ "$BGS_LICTOP" -ge 0 ] || BGS_LICTOP=0
+    fi
     return 0
 }
 
@@ -748,6 +1127,36 @@ fn blit_glyphs_rows(int w) {
     asking) blit_gs_row "$w" "$n" info "" "looking up" found "$BGS_QUERY"; n=$((n + 1)) ;;
     *) blit_gs_row "$w" "$n" info "" "$BGS_FOUND" found "$BGS_QUERY${BGS_FOUNDA:+ $BGS_FOUNDA}"; n=$((n + 1)) ;;
     esac
+    if [ "$BGS_GSTATE" = ok ] && [ "${#BGS_LICKEYS[@]}" -gt 0 ]; then
+        blit_gs_row "$w" "$n" head "Licence text"; n=$((n + 1))
+        blit_gs_row "$w" "$n" set "Licence of" "" licence
+        cp_choice "$w" "$n" "${BGS_LIC:-none}" blit_gs_licchoose none "${BGS_LICKEYS[@]}"
+        n=$((n + 1))
+        if [ -n "$BGS_LIC" ]; then
+            if [ -n "$BGS_LICSTATUS" ]; then
+                blit_gs_row "$w" "$n" info Lines "$BGS_LICSTATUS" liclines; n=$((n + 1))
+            else
+                i=${#BGS_LICL[@]}
+                last=$((BGS_LICTOP + BGS_LICPAGE))
+                [ "$last" -le "$i" ] || last=$i
+                v="$((BGS_LICTOP + 1))-$last of $i"
+                [ "$i" -gt 0 ] || v=none
+                blit_gs_row "$w" "$n" info Lines "$v" liclines; n=$((n + 1))
+                p=$BGS_LICTOP
+                while [ "$p" -lt "$last" ]; do
+                    blit_gs_row "$w" "$n" info "" "" "licline:$p" "${BGS_LICL[$p]}"
+                    n=$((n + 1)); p=$((p + 1))
+                done
+                if [ "$last" -lt "$i" ]; then
+                    blit_gs_row "$w" "$n" action "Next lines" "" licnext; n=$((n + 1))
+                fi
+                if [ "$BGS_LICTOP" -gt 0 ]; then
+                    blit_gs_row "$w" "$n" action "Previous lines" "" licprev; n=$((n + 1))
+                fi
+            fi
+        fi
+        i=0
+    fi
     [ -n "$BGS_SET" ] || { ret "$n"; return 0; }
     blit_gs_row "$w" "$n" head "Names in $BGS_SET"; n=$((n + 1))
     p=$((${#BGS_TRAIL[@]} + 1))
@@ -780,10 +1189,14 @@ fn blit_glyphs_do(int w, key, int dir) {
         BGS_FAILURES=0
         BGS_NEXT=0
         [ -z "$BGS_SET" ] || BGS_WANTPAGE=1
+        [ -z "$BGS_LIC" ] || BGS_WANTLIC=1
         blit_gs_kick ;;
-    set:*) blit_gs_browse "${key#set:}" ;;
+    set:*) blit_gs_browse "${key##*/}" ;;
+    lic:*) blit_gs_licshow "${key#lic:}" ;;
     next) blit_gs_turn 1 ;;
     prev) blit_gs_turn -1 ;;
+    licnext) blit_gs_licturn 1 ;;
+    licprev) blit_gs_licturn -1 ;;
     find) blit_gs_ask ;;
     esac
     return 0
