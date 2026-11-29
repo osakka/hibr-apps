@@ -22,7 +22,7 @@ strict
 
 # needs: lib/webcfg, lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube, lib/video-*
 # replaces: apps/youtube apps/tubi apps/bilibili apps/video-library
-app video "Video Player, every site in one player" 1.11.2
+app video "Video Player, every site in one player" 1.11.3
 # part: control-panel/videoset.hibr
 # part: lang/video.ar.json
 # modules: web
@@ -1477,6 +1477,8 @@ fn vp_page(int id, now = "") {
 		rc=0
 		js := web evget "${VP[$id]["pt"]}" "${VP[$id]["pq"]}" 2> /dev/null || rc=$?
 		if [ "$rc" = 1 ] && [ $((now - ${VP[$id]["pqat"]:-0})) -lt 3000 ]; then
+			# the page has not answered yet: this is read again on the next pass, which a process of its own gets only if it asks for one
+			dt_want 100
 			vp_fresh "$id"
 			return
 		fi
@@ -1493,6 +1495,7 @@ fn vp_page(int id, now = "") {
 		VP[$id]["pq"] := web evask "${VP[$id]["pt"]}" "$q" 2> /dev/null || return 1
 		VP[$id]["pqat"]=$now
 		VP[$id]["pqv"]="${VP[$id]["pt"]} ${VP[$id]["vid"]} ${VP[$id]["gen"]:-0}"
+		dt_want 100
 	fi
 	vp_fresh "$id"
 }
@@ -2047,9 +2050,15 @@ fn video_awake(int id) {
 	[ -n "${VP[$id]["p"]}" ] || return 1
 	vp_info "$id"
 	[ "${VPI["paused"]}" = 1 ] && return 1
+	# Awake while the picture is moving: a frame shown since the desktop last asked, or within the last three seconds. The desktop asks as often as it likes (a window in a process of
+	# its own is asked on every pass, and the page's frame count moves less often than that), so what is kept is when the picture last moved, not whether it moved between two asks.
 	was=${VP[$id]["awshown"]}
 	VP[$id]["awshown"]=${VPI["shown"]}
-	[ "${VPI["shown"]}" != "$was" ]
+	if [ "${VPI["shown"]}" != "$was" ]; then
+		VP[$id]["awat"]=$EPOCHSECONDS
+		return 0
+	fi
+	[ $((EPOCHSECONDS - ${VP[$id]["awat"]:-0})) -lt 3 ]
 }
 
 # Full screen is the picture alone: the picture is laid out again.
