@@ -8,13 +8,17 @@
 
 strict
 
-app wiretap "The Control Panel pane for wiretap: see every byte" 0.8.8
+app wiretap "The Control Panel pane for wiretap: see every byte" 0.8.9
 # modules: wiretap
 # needs: cli/wiretap
 
 # Whether the menu bar item (menubar/wiretap.hibr, in the same bundle) is shown.
-DT_WTBAR="${DT_WTBAR-1}"; DT_WTGAUGE="${DT_WTGAUGE-0}"; DT_WTRATE="${DT_WTRATE-0}"
-command -v dt_keep > /dev/null && { dt_keep DT_WTBAR; dt_keep DT_WTGAUGE; dt_keep DT_WTRATE; }
+DT_WTBAR="${DT_WTBAR-1}"
+DT_WTGAUGE="${DT_WTGAUGE-0}"
+DT_WTRATE="${DT_WTRATE-0}"
+# Whether the window writes its minute lines (ADR 0042) to desktop.log. Off: only the failure lines are written.
+DT_WTDEBUG="${DT_WTDEBUG-0}"
+command -v dt_keep > /dev/null && { dt_keep DT_WTBAR; dt_keep DT_WTGAUGE; dt_keep DT_WTRATE; dt_keep DT_WTDEBUG; }
 
 # --- one colour per program (ADR 0019) ----------------------------------------------------------------------------------------------------
 # A categorical palette in a fixed order: the first program seen gets the first hue, the next the next, after eight they repeat. A colour follows
@@ -560,7 +564,7 @@ fn wtp_evidence(int n, int st) {
 		if [ -r "$f" ]; then while IFS= read -r l; do nl=$((nl + 1)); done < "$f"; fi
 		dt_log "wiretap: the node answered but the series did not arrive: job $n status $st printed $nl lines, series keys ${#WTP_SER[@]}, apps keys ${#WTP_A[@]}, why: ${WTP_WHY:-none}"
 	fi
-	if [ $((SECONDS - WTP_BEATAT)) -ge 60 ]; then
+	if [ "$DT_WTDEBUG" = 1 ] && [ $((SECONDS - WTP_BEATAT)) -ge 60 ]; then
 		WTP_BEATAT=$SECONDS
 		for v in "${WTP_RI[@]}"; do sum=$((sum + v)); done
 		lastin=${WTP_RI[-1]:-}; lastout=${WTP_RO[-1]:-}
