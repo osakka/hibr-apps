@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.59
+app browser "The web, in a window" 2.59.1
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -2497,6 +2497,8 @@ declare -gA BWVL		# tab -> the vault's matching lines, "name TAB id TAB user", f
 BWVJ_HOST=
 BWVJ_OUT=
 BWVJ_ST=1
+BW_VWST=
+BW_VWSTAT=0
 fn bw_vaultstate(int id, t) {
 	local u h m
 
@@ -2505,11 +2507,13 @@ fn bw_vaultstate(int id, t) {
 	h := web loginform "$t" 2> /dev/null || return 0
 	# no vault set up on this desktop: no mark, nothing asked (the vault's
 	# match says 2 for that as for locked; only locked is worth a mark)
-	if dt_has dt_vwstate; then
-		local vs
-		vs := dt_vwstate
-		case $vs in absent | none) return 0 ;; esac
+	# the vault's state is a round trip to the desktop: asked at most every three seconds, not on every pass of a draw (it changes when the person unlocks or locks it)
+	if [ $((EPOCHSECONDS - BW_VWSTAT)) -ge 3 ]; then
+		BW_VWST=
+		dt_has dt_vwstate && BW_VWST := dt_vwstate
+		BW_VWSTAT=$EPOCHSECONDS
 	fi
+	case $BW_VWST in absent | none) return 0 ;; esac
 	bw_vaultsafe "$t" || return 0
 	u := web url "$t" 2> /dev/null || u=
 	if [ "${BWVM["$t"]%%$'\t'*}" != "$u" ]; then
