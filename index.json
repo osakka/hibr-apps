@@ -1231,10 +1231,10 @@
     },
     "menubar/tray": {
       "title": "Tray Icons",
-      "version": "1.0.7",
+      "version": "1.0.8",
       "kind": "menubar",
       "bundle": "bundles/menubar/tray.hibr",
-      "sha256": "29fbb7bd2ceba45405836731e58f8c01e59939b30496659ec99062f0aba2eada",
+      "sha256": "5d5f9d388011d2d6857ea5af5d48a390a58a538b96f0e435465ed3d34669379f",
       "about": "Programs' tray icons on the menu bar (Gitea #505): Steam, a chat program, anything that puts up a StatusNotifierItem. A catalogue entry, not part of the package (the owner, 2026-11-15): installed, the desktop asks to be the session's tray -- its watcher, or a host where another program already is -- and each item a program registers is drawn on the bar as its own picture, or its letter where the terminal shows no pixels. A left click activates the program (or opens its menu, as chosen, or for one that is only a menu), a right click opens its menu in its own words, the wheel scrolls it. Switched off or removed, the desktop lets the names go, so no program hides itself in a tray nobody draws.\n\nThe bus is never waited on, and this does not read it: wm/bus.hibr does, once for everybody, and hands this the events it asks for; and what this does on the bus it asks of the desktop (dt_busget, dt_bus), whose one connection it is -- this runs in a process of its own, which has none (ADR 0050).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
