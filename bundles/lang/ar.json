@@ -1,6 +1,6 @@
 {
  "dir": "rtl",
- "version": "3.99.23",
+ "version": "3.99.24",
  "language": "ar",
  "name": "العربية",
  "plural": "ar",
@@ -209,6 +209,7 @@
   "Append": "إلحاق",
   "Apply": "تطبيق",
   "Apps": "التطبيقات",
+  "Apps cannot start: another desktop named %s is using its place": "لا تبدأ التطبيقات: سطح مكتب آخر باسم %s يشغل مكانه",
   "Apps: %s available": "التطبيقات: %s متاحة",
   "Apr": "أبريل",
   "April": "أبريل",
@@ -1540,6 +1541,7 @@
   "Keyboard Settings…": "إعدادات لوحة المفاتيح…",
   "Show Keyboard Name": "إظهار اسم لوحة المفاتيح",
   "a library": "مكتبة",
+  "a glyph set": "مجموعة رموز",
   "%s is %s from now on": "‏%s هي %s من الآن",
   "%s reads as": "‏%s تُقرأ",
   "A word is taught as one word, with no spaces": "تُعلَّم الكلمة كلمةً واحدة، بلا مسافات",
