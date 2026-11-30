@@ -8,7 +8,7 @@
 
 strict
 
-app wiretap "The Control Panel pane for wiretap: see every byte" 0.8.9
+app wiretap "The Control Panel pane for wiretap: see every byte" 0.8.10
 # modules: wiretap
 # needs: cli/wiretap
 
@@ -412,8 +412,6 @@ command -v dt_keep > /dev/null && { dt_keep DT_WTNEW; dt_keep DT_WTBIG; dt_keep 
 declare -gA WTA_KNOWN WTA_BIGAT
 declare -g WTA_READ=0 WTA_SCANT=-1 WTA_FILE=""
 
-declare -g WTP_OPENVIEW=""
-
 # Say a note. With a view (usage, hosts) clicking the note opens the window on that tab, where b blocks or allows what the note is about
 # (ADR 0030); with none, or without the window, it opens the pane.
 fn wta_say(text, view = "") {
@@ -423,8 +421,7 @@ fn wta_say(text, view = "") {
 }
 
 fn wta_open(view) {
-	WTP_OPENVIEW=$view
-	dt_launch wtview
+	dt_launch wtview "$view"
 }
 
 fn wta_file() {

@@ -13,7 +13,7 @@
 
 strict
 
-app wtview "Wiretap: a live graph and every app's traffic" 0.8.9
+app wtview "Wiretap: a live graph and every app's traffic" 0.8.10
 # needs: control-panel/wiretap
 # The one-cell tap (Blit 0.3.53: wiretap-1-off), a "T" elsewhere, written out so the desktop reads it (hibr's decision record 0050, Decision 3).
 command -v dt_app > /dev/null && dt_app wtview "Wiretap" 26 90 once "@wiretap-1-off:T"
@@ -27,10 +27,9 @@ WV_AGESEC=(60 3600 86400 604800)
 WV_AGEFMT=("" "%H:%M" "%a %H:%M" "%a %d %b")
 declare -ag WV_BLK=(" " "▁" "▂" "▃" "▄" "▅" "▆" "▇" "█")
 
-fn wtview_open(int id, ...rest) {
+fn wtview_open(int id, arg = "") {
 	WV[$id]["view"]=graph
-	case $WTP_OPENVIEW in usage | hosts) WV[$id]["view"]=$WTP_OPENVIEW ;; esac
-	WTP_OPENVIEW=""
+	case $arg in usage | hosts) WV[$id]["view"]=$arg ;; esac
 	WV[$id]["scale"]=0
 	WV[$id]["sel"]=0
 	WV[$id]["top"]=0
