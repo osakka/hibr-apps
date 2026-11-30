@@ -66,7 +66,7 @@
 # the fetch module, so nothing can be read.)
 
 # What the catalogue reads before it fetches this.
-app forgesync "Makes a Gitea forge match a forge.json, through its API" 2.0.2
+app forgesync "Makes a Gitea forge match a forge.json, through its API" 2.0.3
 
 strict
 need fetch
@@ -330,15 +330,19 @@ fn fs_protect(full) {
 			continue
 		fi
 		json parse have "$FS_BODY"
-		have_users=""
+		local -a hu=() su=("${ul[@]}")
 		for v in "${!have["push_whitelist_usernames"][@]}"; do
-			have_users+="${have["push_whitelist_usernames"][$v]} "
+			hu+=("${have["push_whitelist_usernames"][$v]}")
 		done
+		# Compared as sets: the forge answers the names sorted.
+		[ "${#hu[@]}" = 0 ] || arr sort hu
+		[ "${#su[@]}" = 0 ] || arr sort su
+		have_users="${hu[*]}"
 		v := fs_bool "${have["block_admin_merge_override"]}"
 		[ "$want_ab" = true ] && want_ab=false || want_ab=true
 		hw := fs_bool "${have["enable_push_whitelist"]}"
 		[ "$hw" = true ] &&
-			[ "$have_users" = "${ul[*]}${ul[*]:+ }" ] &&
+			[ "$have_users" = "${su[*]}" ] &&
 			[ "${have["required_approvals"]:-0}" = "$ap" ] && [ "$v" = "$want_ab" ] && continue
 		json parse body '{"push_whitelist_usernames":[]}'
 		for v in "${!ul[@]}"; do json set body ".push_whitelist_usernames[$v]" "${ul[$v]}" -s; done
@@ -356,16 +360,21 @@ fn fs_protect(full) {
 # what was sent: Gitea drops from a push allowlist, without a word, a name
 # that cannot write to the repository.
 fn fs_protkept(full, br, ...want) {
-	local v kept=""
+	local v kept
+	local -a k=()
 	local -A have
 
 	[ "$FS_DRY" = 1 ] && return 0
 	fs_api GET "/repos/$full/branch_protections/$br" || return 0
 	json parse have "$FS_BODY" || return 0
 	for v in "${!have["push_whitelist_usernames"][@]}"; do
-		kept+="${have["push_whitelist_usernames"][$v]} "
+		k+=("${have["push_whitelist_usernames"][$v]}")
 	done
-	[ "$kept" = "${want[*]}${want[*]:+ }" ] && return 0
+	# A set: the forge answers the names sorted, whatever order was sent.
+	arr sort k
+	[ "${#want[@]}" = 0 ] || arr sort want
+	kept="${k[*]}${k[*]:+ }"
+	[ "${k[*]}" = "${want[*]}" ] && return 0
 	fs_problem "$full $br: the forge keeps pushes by ${kept:-nobody }of ${want[*]:-nobody} (a name that cannot write to the repository is dropped)"
 }
 

@@ -43,7 +43,7 @@ class Forge:
         its owner, nor a collaborator with write or admin -- is dropped
         from a push allowlist, silently."""
         cs = self.collab.get(repo, {})
-        return [n for n in names if n == "osakka" or cs.get(n) in ("write", "admin")]
+        return sorted(n for n in names if n == "osakka" or cs.get(n) in ("write", "admin"))
 
 
 F = Forge()
@@ -221,7 +221,7 @@ st, err = run("--once")
 pm = F.prot.get("myorg/tools", {}).get("main", {})
 check("main is protected: pushes by osakka and the worker added on the same pass, "
       "one approval, admins not exempt",
-      pm.get("push_whitelist_usernames") == ["osakka", "worker"] and pm.get("enable_push_whitelist") is True
+      sorted(pm.get("push_whitelist_usernames") or []) == ["osakka", "worker"] and pm.get("enable_push_whitelist") is True
       and pm.get("required_approvals") == 1 and pm.get("block_admin_merge_override") is True, (pm, err))
 check("the worker is a collaborator with write", F.collab.get("myorg/tools") == {"worker": "write"}, err)
 names = {l["name"]: l for l in F.labels["myorg/tools"].values()}
@@ -244,7 +244,7 @@ F.collab["myorg/tools"]["gone"] = "write"
 st, err = run("--once")
 pm = F.prot["myorg/tools"]["main"]
 check("a changed protection is updated in place: two pushers, two approvals, admins may bypass",
-      pm["push_whitelist_usernames"] == ["osakka", "release"] and pm["required_approvals"] == 2
+      sorted(pm["push_whitelist_usernames"]) == ["osakka", "release"] and pm["required_approvals"] == 2
       and pm["block_admin_merge_override"] is False, pm)
 check("a collaborator's permission changes, and one marked absent is removed",
       F.collab["myorg/tools"] == {"worker": "read", "release": "write"}, F.collab)
@@ -263,7 +263,16 @@ check("no line ever shows the token", TOKEN not in err, err)
 decl(dict(BASE, protect={"main": {"push": ["osakka", "nobody-here"]}}))
 st, err = run("--once")
 check("a pusher the forge drops is reported, from what the forge kept",
-      "the forge keeps pushes by osakka of osakka nobody-here" in err, err)
+      "the forge keeps pushes by osakka of nobody-here osakka" in err, err)
+# Declared in another order than the forge answers -- the forge sorts --
+# it is the same set: no change, no problem, pass after pass.
+F.collab["myorg/tools"]["zed"] = "write"
+decl(dict(BASE, protect={"main": {"push": ["zed", "osakka"]}}))
+run("--once")
+F.writes.clear()
+st, err = run("--once")
+check("a protection the forge holds in its own order is the same set: no change, no problem",
+      F.writes == [] and "pass done: 0 change(s), 0 problem(s)" in err, (F.writes, err))
 
 srv.shutdown()
 print("\n%d passed, %d failed" % (N[0] - len(FAILS), len(FAILS)))
