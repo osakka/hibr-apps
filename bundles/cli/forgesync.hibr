@@ -66,7 +66,7 @@
 # the fetch module, so nothing can be read.)
 
 # What the catalogue reads before it fetches this.
-app forgesync "Makes a Gitea forge match a forge.json, through its API" 2.0.1
+app forgesync "Makes a Gitea forge match a forge.json, through its API" 2.0.2
 
 strict
 need fetch
@@ -322,7 +322,7 @@ fn fs_protect(full) {
 				json set body .block_admin_merge_override true
 			b := json emit body
 			fs_change "protected $full $br: pushes by ${ul[*]:-nobody}, $ap approval(s)" \
-				POST "/repos/$full/branch_protections" "$b"
+				POST "/repos/$full/branch_protections" "$b" && fs_protkept "$full" "$br" "${ul[@]}"
 			continue
 		fi
 		if [ "$ab" = true ]; then
@@ -348,8 +348,25 @@ fn fs_protect(full) {
 		json set body .block_admin_merge_override "$want_ab"
 		b := json emit body
 		fs_change "updated protection of $full $br: pushes by ${ul[*]:-nobody}, $ap approval(s)" \
-			PATCH "/repos/$full/branch_protections/$br" "$b"
+			PATCH "/repos/$full/branch_protections/$br" "$b" && fs_protkept "$full" "$br" "${ul[@]}"
 	done
+}
+
+# What the forge kept of a protection just written, said when it is not
+# what was sent: Gitea drops from a push allowlist, without a word, a name
+# that cannot write to the repository.
+fn fs_protkept(full, br, ...want) {
+	local v kept=""
+	local -A have
+
+	[ "$FS_DRY" = 1 ] && return 0
+	fs_api GET "/repos/$full/branch_protections/$br" || return 0
+	json parse have "$FS_BODY" || return 0
+	for v in "${!have["push_whitelist_usernames"][@]}"; do
+		kept+="${have["push_whitelist_usernames"][$v]} "
+	done
+	[ "$kept" = "${want[*]}${want[*]:+ }" ] && return 0
+	fs_problem "$full $br: the forge keeps pushes by ${kept:-nobody }of ${want[*]:-nobody} (a name that cannot write to the repository is dropped)"
 }
 
 # Collaborators, by name: "read", "write" or "admin", or "absent" to remove
@@ -491,8 +508,11 @@ fn fs_repo(full) {
 		fs_change "updated repository $full: $b" PATCH "/repos/$full" "$b"
 	fi
 	fs_mirrors "$full"
-	fs_protect "$full"
+	# Collaborators before protection: Gitea drops from a push allowlist
+	# any name that cannot write to the repository yet, so a worker named
+	# in both was left out on the pass that added it.
 	fs_collabs "$full"
+	fs_protect "$full"
 	fs_labels "$full"
 }
 

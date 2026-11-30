@@ -38,6 +38,13 @@ class Forge:
         self.writes = []
         self.unknown = []
 
+    def canpush(self, repo, names):
+        """As Gitea does: a name that cannot write to the repository -- not
+        its owner, nor a collaborator with write or admin -- is dropped
+        from a push allowlist, silently."""
+        cs = self.collab.get(repo, {})
+        return [n for n in names if n == "osakka" or cs.get(n) in ("write", "admin")]
+
 
 F = Forge()
 
@@ -99,11 +106,15 @@ class H(BaseHTTPRequestHandler):
                 F.writes.append((method, p))
                 if "rule_name" not in b or not isinstance(b.get("push_whitelist_usernames"), list):
                     return self.send(422, {"message": "bad body"})
+                b["push_whitelist_usernames"] = F.canpush(repo, b["push_whitelist_usernames"])
                 pr[b["rule_name"]] = b
                 return self.send(201, b)
             if method == "PATCH" and br in pr:
                 F.writes.append((method, p))
-                pr[br].update(self.body())
+                b = self.body()
+                if "push_whitelist_usernames" in b:
+                    b["push_whitelist_usernames"] = F.canpush(repo, b["push_whitelist_usernames"])
+                pr[br].update(b)
                 return self.send(200, pr[br])
             if method == "DELETE" and br in pr:
                 F.writes.append((method, p))
@@ -195,7 +206,7 @@ def decl(repo):
 BASE = {"description": "", "website": "", "private": False, "default_branch": "main"}
 LABELS = {"agent:ready": {"color": "#0E8A16", "description": "Ready for an agent"},
           "agent:blocked": {"color": "#b60205", "description": "Waiting on something"}}
-decl(dict(BASE, protect={"main": {"push": ["osakka"], "approvals": 1}},
+decl(dict(BASE, protect={"main": {"push": ["osakka", "worker"], "approvals": 1}},
           collaborators={"worker": "write"}, labels=LABELS))
 F.labels["myorg/tools"] = {99: {"id": 99, "name": "bug", "color": "#d73a4a", "description": ""}}
 F.nextid = 100
@@ -208,8 +219,9 @@ check("a dry run says each change it would make and makes none",
 
 st, err = run("--once")
 pm = F.prot.get("myorg/tools", {}).get("main", {})
-check("main is protected: pushes by osakka alone, one approval, admins not exempt",
-      pm.get("push_whitelist_usernames") == ["osakka"] and pm.get("enable_push_whitelist") is True
+check("main is protected: pushes by osakka and the worker added on the same pass, "
+      "one approval, admins not exempt",
+      pm.get("push_whitelist_usernames") == ["osakka", "worker"] and pm.get("enable_push_whitelist") is True
       and pm.get("required_approvals") == 1 and pm.get("block_admin_merge_override") is True, (pm, err))
 check("the worker is a collaborator with write", F.collab.get("myorg/tools") == {"worker": "write"}, err)
 names = {l["name"]: l for l in F.labels["myorg/tools"].values()}
@@ -225,7 +237,7 @@ st, err = run("--once")
 check("a second pass changes nothing", F.writes == [] and "pass done: 0 change(s)" in err, (F.writes, err))
 
 decl(dict(BASE, protect={"main": {"push": ["osakka", "release"], "approvals": 2, "admins_bypass": True}},
-          collaborators={"worker": "read", "gone": "absent"},
+          collaborators={"worker": "read", "gone": "absent", "release": "write"},
           labels={"agent:ready": {"color": "#00ff00", "description": "Ready"},
                   "agent:blocked": {"absent": True}}))
 F.collab["myorg/tools"]["gone"] = "write"
@@ -235,7 +247,7 @@ check("a changed protection is updated in place: two pushers, two approvals, adm
       pm["push_whitelist_usernames"] == ["osakka", "release"] and pm["required_approvals"] == 2
       and pm["block_admin_merge_override"] is False, pm)
 check("a collaborator's permission changes, and one marked absent is removed",
-      F.collab["myorg/tools"] == {"worker": "read"}, F.collab)
+      F.collab["myorg/tools"] == {"worker": "read", "release": "write"}, F.collab)
 names = {l["name"]: l for l in F.labels["myorg/tools"].values()}
 check("a label changes in place, and one marked absent is removed",
       names["agent:ready"]["color"] == "#00ff00" and "agent:blocked" not in names, names)
@@ -243,8 +255,15 @@ check("a label changes in place, and one marked absent is removed",
 decl(dict(BASE, protect={"main": {"absent": True}}))
 st, err = run("--once")
 check("a protection marked absent is removed; collaborators and labels not named are left",
-      "main" not in F.prot["myorg/tools"] and F.collab["myorg/tools"] == {"worker": "read"}, (F.prot, err))
+      "main" not in F.prot["myorg/tools"] and F.collab["myorg/tools"] == {"worker": "read", "release": "write"}, (F.prot, err))
 check("no line ever shows the token", TOKEN not in err, err)
+
+# A name the forge drops from the allowlist -- one with no write access, as
+# the forge does -- is said as a problem, from what the forge kept.
+decl(dict(BASE, protect={"main": {"push": ["osakka", "nobody-here"]}}))
+st, err = run("--once")
+check("a pusher the forge drops is reported, from what the forge kept",
+      "the forge keeps pushes by osakka of osakka nobody-here" in err, err)
 
 srv.shutdown()
 print("\n%d passed, %d failed" % (N[0] - len(FAILS), len(FAILS)))
