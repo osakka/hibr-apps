@@ -33,6 +33,13 @@
 #     default git). Added when missing. Gitea cannot change a push mirror, so one
 #     that differs is removed and added again. Removed only when marked
 #     "absent": true.
+#   - branch protection (2.0.1), by branch: "push" (the names allowed to push;
+#     everyone else opens a pull request), "approvals", "admins_bypass" (false
+#     by default: no administrator merges past it). Created, changed, or removed
+#     when marked "absent": true.
+#   - collaborators (2.0.1), by name: "read", "write", "admin", or "absent".
+#   - labels (2.0.1), by name: "color" and "description"; removed only when
+#     marked "absent": true.
 # Anything the forge has that the file does not mention is reported as
 # "undeclared ... (left alone)" and never touched. Teams are not managed yet.
 #
@@ -43,7 +50,10 @@
 #       "myorg/tools": {
 #         "description": "", "website": "", "private": false, "default_branch": "main",
 #         "mirrors": [ { "remote": "https://github.com/someone/tools",
-#                        "interval": "2h0m0s", "sync_on_commit": true, "credential": "github" } ]
+#                        "interval": "2h0m0s", "sync_on_commit": true, "credential": "github" } ],
+#         "protect": { "main": { "push": ["someone"], "approvals": 1 } },
+#         "collaborators": { "a-worker": "write" },
+#         "labels": { "agent:ready": { "color": "#0e8a16", "description": "Ready for an agent" } }
 #       }
 #     }
 #   }
@@ -56,7 +66,7 @@
 # the fetch module, so nothing can be read.)
 
 # What the catalogue reads before it fetches this.
-app forgesync "Makes a Gitea forge match a forge.json, through its API" 2.0.0
+app forgesync "Makes a Gitea forge match a forge.json, through its API" 2.0.1
 
 strict
 need fetch
@@ -277,6 +287,156 @@ fn fs_mirrors(full) {
 	done
 }
 
+# Branch protection, by the branch it protects: pushes allowed to the names
+# in "push" alone (the rest open a pull request), "approvals" required, and
+# whether an administrator may merge past them ("admins_bypass", false by
+# default: nobody is exempt). Created when missing, changed when different,
+# removed only when marked "absent": true.
+fn fs_protect(full) {
+	local br v ab want_ab ap have_users b hw
+	local -A have body
+	local -a ul
+
+	for br in "${!FS_DECL["repos"]["$full"]["protect"][@]}"; do
+		ab := fs_bool "${FS_DECL["repos"]["$full"]["protect"]["$br"]["absent"]}"
+		ul=()
+		for v in "${!FS_DECL["repos"]["$full"]["protect"]["$br"]["push"][@]}"; do
+			ul+=("${FS_DECL["repos"]["$full"]["protect"]["$br"]["push"][$v]}")
+		done
+		ap=${FS_DECL["repos"]["$full"]["protect"]["$br"]["approvals"]:-0}
+		want_ab := fs_bool "${FS_DECL["repos"]["$full"]["protect"]["$br"]["admins_bypass"]}"
+		if ! fs_api GET "/repos/$full/branch_protections/$br"; then
+			if [ "$FS_CODE" != 404 ]; then
+				fs_problem "$full protection of $br: HTTP $FS_CODE"
+				continue
+			fi
+			[ "$ab" = true ] && continue
+			json parse body '{"push_whitelist_usernames":[]}'
+			for v in "${!ul[@]}"; do json set body ".push_whitelist_usernames[$v]" "${ul[$v]}" -s; done
+			json set body .rule_name "$br" -s
+			json set body .branch_name "$br" -s
+			json set body .enable_push true
+			json set body .enable_push_whitelist true
+			json set body .required_approvals "$ap"
+			[ "$want_ab" = true ] && json set body .block_admin_merge_override false ||
+				json set body .block_admin_merge_override true
+			b := json emit body
+			fs_change "protected $full $br: pushes by ${ul[*]:-nobody}, $ap approval(s)" \
+				POST "/repos/$full/branch_protections" "$b"
+			continue
+		fi
+		if [ "$ab" = true ]; then
+			fs_change "removed protection of $full $br" DELETE "/repos/$full/branch_protections/$br"
+			continue
+		fi
+		json parse have "$FS_BODY"
+		have_users=""
+		for v in "${!have["push_whitelist_usernames"][@]}"; do
+			have_users+="${have["push_whitelist_usernames"][$v]} "
+		done
+		v := fs_bool "${have["block_admin_merge_override"]}"
+		[ "$want_ab" = true ] && want_ab=false || want_ab=true
+		hw := fs_bool "${have["enable_push_whitelist"]}"
+		[ "$hw" = true ] &&
+			[ "$have_users" = "${ul[*]}${ul[*]:+ }" ] &&
+			[ "${have["required_approvals"]:-0}" = "$ap" ] && [ "$v" = "$want_ab" ] && continue
+		json parse body '{"push_whitelist_usernames":[]}'
+		for v in "${!ul[@]}"; do json set body ".push_whitelist_usernames[$v]" "${ul[$v]}" -s; done
+		json set body .enable_push true
+		json set body .enable_push_whitelist true
+		json set body .required_approvals "$ap"
+		json set body .block_admin_merge_override "$want_ab"
+		b := json emit body
+		fs_change "updated protection of $full $br: pushes by ${ul[*]:-nobody}, $ap approval(s)" \
+			PATCH "/repos/$full/branch_protections/$br" "$b"
+	done
+}
+
+# Collaborators, by name: "read", "write" or "admin", or "absent" to remove
+# one. Added or changed when different; one the file does not name is left
+# alone.
+fn fs_collabs(full) {
+	local u want have
+	local -A pm
+
+	for u in "${!FS_DECL["repos"]["$full"]["collaborators"][@]}"; do
+		want=${FS_DECL["repos"]["$full"]["collaborators"]["$u"]}
+		have=
+		if fs_api GET "/repos/$full/collaborators/$u"; then
+			pm=()
+			fs_api GET "/repos/$full/collaborators/$u/permission" &&
+				json parse pm "$FS_BODY" && have=${pm["permission"]}
+		elif [ "$FS_CODE" != 404 ]; then
+			fs_problem "$full collaborator $u: HTTP $FS_CODE"
+			continue
+		fi
+		if [ "$want" = absent ]; then
+			[ -z "$have" ] || fs_change "removed collaborator $u from $full" DELETE "/repos/$full/collaborators/$u"
+			continue
+		fi
+		case $want in read | write | admin) ;; *) fs_problem "$full collaborator $u: \"$want\" is not read, write, admin or absent"; continue ;; esac
+		[ "$have" = "$want" ] && continue
+		fs_change "collaborator $u on $full: ${have:-none} -> $want" PUT "/repos/$full/collaborators/$u" "{\"permission\":\"$want\"}"
+	done
+}
+
+# Labels, by name: colour and description. Created when missing, changed
+# when different, removed only when marked "absent": true; one the file does
+# not name is reported and left alone.
+fn fs_labels(full) {
+	local n i id c d hc hd ab found b
+	local -A have body
+	local -A named
+
+	local -a lk=("${!FS_DECL["repos"]["$full"]["labels"][@]}")
+
+	# A key holding only a map reads as unset to ${..+x}: its keys are asked.
+	[ "${#lk[@]}" -gt 0 ] || return 0
+	fs_all "/repos/$full/labels" || { fs_problem "$full labels: HTTP $FS_CODE"; return 0; }
+	json parse have "{\"l\":$FS_BODY}"
+	for n in "${!FS_DECL["repos"]["$full"]["labels"][@]}"; do
+		named["$n"]=1
+		c=${FS_DECL["repos"]["$full"]["labels"]["$n"]["color"]}
+		c=${c#\#}
+		c := str lower "$c"
+		d=${FS_DECL["repos"]["$full"]["labels"]["$n"]["description"]}
+		ab := fs_bool "${FS_DECL["repos"]["$full"]["labels"]["$n"]["absent"]}"
+		found=
+		for i in "${!have["l"][@]}"; do
+			[ "${have["l"][$i]["name"]}" = "$n" ] && { found=$i; break; }
+		done
+		if [ -z "$found" ]; then
+			[ "$ab" = true ] && continue
+			json parse body '{}'
+			json set body .name "$n" -s
+			json set body .color "#$c" -s
+			json set body .description "$d" -s
+			b := json emit body
+			fs_change "added label $n to $full" POST "/repos/$full/labels" "$b"
+			continue
+		fi
+		id=${have["l"][$found]["id"]}
+		if [ "$ab" = true ]; then
+			fs_change "removed label $n from $full" DELETE "/repos/$full/labels/$id"
+			continue
+		fi
+		hc=${have["l"][$found]["color"]}
+		hc=${hc#\#}
+		hc := str lower "$hc"
+		hd=${have["l"][$found]["description"]}
+		[ "$hc" = "$c" ] && [ "$hd" = "$d" ] && continue
+		json parse body '{}'
+		json set body .color "#$c" -s
+		json set body .description "$d" -s
+		b := json emit body
+		fs_change "updated label $n on $full" PATCH "/repos/$full/labels/$id" "$b"
+	done
+	for i in "${!have["l"][@]}"; do
+		n=${have["l"][$i]["name"]}
+		[ -n "${named["$n"]+x}" ] || fs_log "undeclared label $n on $full (left alone)"
+	done
+}
+
 fn fs_repo(full) {
 	local -A have
 	local -A body
@@ -331,6 +491,9 @@ fn fs_repo(full) {
 		fs_change "updated repository $full: $b" PATCH "/repos/$full" "$b"
 	fi
 	fs_mirrors "$full"
+	fs_protect "$full"
+	fs_collabs "$full"
+	fs_labels "$full"
 }
 
 # Everything the forge has that the file does not mention.
