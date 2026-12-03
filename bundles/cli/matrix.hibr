@@ -1,0 +1,588 @@
+#!/usr/bin/hibr
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# matrix -- a Matrix client for scripts and agents: send, watch, history
+# (the Client-Server API, spec v1.19; no end-to-end encryption).
+#
+#   matrix login                          log in and keep the session
+#   matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]
+#                                         send a message, print its event id;
+#                                         TEXT "-" reads standard input
+#   matrix watch ROOM... [--since-file PATH] [--include-own]
+#                                         one JSON line per new event, for ever
+#   matrix history ROOM [-n N]            the last N events (20), oldest first
+#   matrix resolve ROOM                   print the room's id
+#   matrix join ROOM                      join, and print the room's id
+#
+# ROOM is a room id (!abc:server) or an alias (#name:server).
+#
+# Settings, all from the environment; none names a site:
+#   MATRIX_HOMESERVER     required. https://matrix.example
+#   MATRIX_TOKEN_FILE     a file holding an access token, one line; or
+#   MATRIX_USER and MATRIX_PASSWORD_FILE
+#                         a user (@name:server or name) and a file holding
+#                         the password, one line: logged in once, and the
+#                         session kept in MATRIX_STATE/session.json (0600)
+#                         and used again, so no device is made per command
+#   MATRIX_STATE          where the session and watch positions are kept;
+#                         default $XDG_STATE_HOME/matrix, else ~/.local/state/matrix
+#   HIBR_TLS_CAFILE       a CA file for a private CA; verification is never skipped
+#
+# watch prints each event as the server gave it, with "room_id" added, compact,
+# one per line, flushed per line. Every timeline event is printed (messages,
+# membership, redactions, edits); the account's own are left out unless
+# --include-own. The first run starts from now. Where it got to is written
+# (temp file and rename) after each batch is printed, so delivery is at least
+# once: a consumer dedupes on event_id. A gap the server reports (a limited
+# timeline) is filled from the room's history before that room's new events.
+# Failures are said on standard error and retried, waiting 1 s doubling to
+# 60 s; a token that cannot be renewed ends it with status 1.
+#
+# Exit status: 0 done, 1 failed (the reason on standard error), 2 usage.
+# A message sent is retried with the same transaction id, so a retry never
+# sends it twice; a 429 waits as long as the server says, up to five times.
+
+# What the catalogue reads before it fetches this.
+app matrix "A Matrix client for scripts and agents: send, watch, history" 1.0.0
+
+strict
+need fetch
+
+FETCH_STATUS=
+MX_HS=
+MX_TOKEN=
+MX_USER=
+MX_DEVICE=
+MX_STATE=
+MX_MODE=
+MX_CODE=
+MX_BODY=
+MX_WAIT=
+MX_TXN=0
+MX_OWN=0
+MX_ROOM=
+MX_OUT=
+declare -gA MX_ROOMS
+
+fn mx_log(text) {
+	printf '%s\n' "matrix: $text" >&2
+}
+
+fn mx_die(text, int code = 1) {
+	mx_log "$text"
+	exit "$code"
+}
+
+# Percent-encode one path or query component (RFC 3986's unreserved set kept).
+fn mx_enc(s) {
+	local out="" c i hex cp
+
+	for ((i = 0; i < ${#s}; i++)); do
+		c=${s:i:1}
+		case $c in
+		[A-Za-z0-9._~-]) out+=$c; continue ;;
+		esac
+		printf -v cp '%d' "'$c"
+		if [ "$cp" -lt 128 ]; then
+			printf -v hex '%%%02X' "$cp"
+		elif [ "$cp" -lt 2048 ]; then
+			printf -v hex '%%%02X%%%02X' $((192 | cp >> 6)) $((128 | cp & 63))
+		elif [ "$cp" -lt 65536 ]; then
+			printf -v hex '%%%02X%%%02X%%%02X' $((224 | cp >> 12)) $((128 | cp >> 6 & 63)) $((128 | cp & 63))
+		else
+			printf -v hex '%%%02X%%%02X%%%02X%%%02X' $((240 | cp >> 18)) $((128 | cp >> 12 & 63)) \
+				$((128 | cp >> 6 & 63)) $((128 | cp & 63))
+		fi
+		out+=$hex
+	done
+	ret "$out"
+}
+
+# A name safe as one file name, for watch positions.
+fn mx_safe(s) {
+	local out="" c i
+
+	for ((i = 0; i < ${#s}; i++)); do
+		c=${s:i:1}
+		case $c in
+		[A-Za-z0-9.@_-]) out+=$c ;;
+		*) out+=_ ;;
+		esac
+	done
+	ret "$out"
+}
+
+# What the server said went wrong, for a message.
+fn mx_why() {
+	local -A e
+	local w="HTTP $MX_CODE"
+
+	[ "$MX_CODE" = 0 ] && w="no answer"
+	if json parse e "$MX_BODY" 2> /dev/null; then
+		[ -n "${e["errcode"]-}" ] && w="$w ${e["errcode"]}"
+		[ -n "${e["error"]-}" ] && w="$w: ${e["error"]}"
+	fi
+	ret "$w"
+}
+
+# One request. Status in MX_CODE, body in MX_BODY, a 429's wait in MX_WAIT
+# (seconds); status 0 when the server answered below 400.
+fn mx_req(method, path, body = "", int tmo = 60) {
+	local -A r e
+	local -a o=(-H "Accept: application/json" -t "$tmo")
+
+	[ -n "$MX_TOKEN" ] && o+=(-H "Authorization: Bearer $MX_TOKEN")
+	[ -n "$body" ] && o+=(-H "Content-Type: application/json" -d "$body")
+	MX_BODY=
+	MX_CODE=
+	MX_WAIT=
+	r := fetch "$method" "$MX_HS$path" "${o[@]}"
+	MX_CODE=${r["status"]:-0}
+	MX_BODY=${r["body"]-}
+	if [ "$MX_CODE" = 429 ]; then
+		MX_WAIT=${r["headers"]["retry-after"]-}
+		if [[ ! $MX_WAIT =~ ^[0-9]+$ ]]; then
+			MX_WAIT=1
+			if json parse e "$MX_BODY" 2> /dev/null && [[ ${e["retry_after_ms"]-} =~ ^[0-9]+$ ]]; then
+				MX_WAIT=$(((e["retry_after_ms"] + 999) / 1000))
+			fi
+		fi
+	fi
+	[ "$MX_CODE" -gt 0 ] && [ "$MX_CODE" -lt 400 ]
+}
+
+# A request with the session's rules: a 429 waited out (five tries), a token
+# the server no longer knows renewed once where a password allows it.
+fn mx_call(method, path, body = "", int tmo = 60) {
+	local n=0 renewed=0 w
+
+	while :; do
+		mx_req "$method" "$path" "$body" "$tmo" && return 0
+		if [ "$MX_CODE" = 429 ] && [ "$n" -lt 5 ]; then
+			n=$((n + 1))
+			mx_log "rate limited, waiting ${MX_WAIT}s"
+			sleepms $((MX_WAIT * 1000))
+			continue
+		fi
+		if [ "$MX_CODE" = 401 ] && [ "$renewed" = 0 ] && [[ $MX_BODY == *M_UNKNOWN_TOKEN* ]]; then
+			if [ "$MX_MODE" = password ]; then
+				renewed=1
+				mx_log "the server no longer knows this session; logging in again"
+				mx_login && continue
+			fi
+			w := mx_why
+			mx_die "$w (the token is no longer valid)"
+		fi
+		return 1
+	done
+}
+
+fn mx_readfile(var, path) {
+	local v
+
+	[ -r "$path" ] || mx_die "cannot read $path ($var)"
+	v=$(< "$path")
+	str trim "$v" v
+	[ -n "$v" ] || mx_die "$path is empty ($var)"
+	ret "$v"
+}
+
+fn mx_savesession() {
+	local -A s
+	local j f=$MX_STATE/session.json
+
+	json set s .homeserver "$MX_HS" -s
+	json set s .login_user "${MATRIX_USER-}" -s
+	json set s .user_id "$MX_USER" -s
+	json set s .device_id "$MX_DEVICE" -s
+	json set s .access_token "$MX_TOKEN" -s
+	j := json emit s
+	mkdir -p "$MX_STATE"
+	( umask 077; printf '%s\n' "$j" > "$f.tmp" ) || mx_die "cannot write $f"
+	mv -f "$f.tmp" "$f"
+}
+
+# Password login, keeping the device a kept session already has.
+fn mx_login() {
+	local -A b r
+	local pw j w
+
+	[ -n "${MATRIX_USER-}" ] || mx_die "MATRIX_USER is required with MATRIX_PASSWORD_FILE" 2
+	pw := mx_readfile MATRIX_PASSWORD_FILE "$MATRIX_PASSWORD_FILE"
+	json set b .type m.login.password -s
+	json set b .identifier.type m.id.user -s
+	json set b .identifier.user "$MATRIX_USER" -s
+	json set b .password "$pw" -s
+	if [ -n "$MX_DEVICE" ]; then
+		json set b .device_id "$MX_DEVICE" -s
+	else
+		json set b .initial_device_display_name "hibr matrix" -s
+	fi
+	j := json emit b
+	MX_TOKEN=
+	if ! mx_req POST /_matrix/client/v3/login "$j"; then
+		w := mx_why
+		mx_die "login failed: $w"
+	fi
+	json parse r "$MX_BODY" || mx_die "login: an answer that is not JSON"
+	MX_TOKEN=${r["access_token"]-}
+	MX_USER=${r["user_id"]-}
+	MX_DEVICE=${r["device_id"]-}
+	[ -n "$MX_TOKEN" ] && [ -n "$MX_USER" ] || mx_die "login: no access_token or user_id in the answer"
+	mx_savesession
+}
+
+# The session for every verb: a token file as it stands now, or the kept
+# password session, or a new login.
+fn mx_session(int fresh = 0) {
+	local -A s r
+	local f w
+
+	[ -n "${MATRIX_HOMESERVER-}" ] || mx_die "MATRIX_HOMESERVER is required (matrix --help)" 2
+	MX_HS=${MATRIX_HOMESERVER%/}
+	MX_STATE=${MATRIX_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/matrix}
+	if [ -n "${MATRIX_TOKEN_FILE-}" ]; then
+		MX_MODE=token
+		MX_TOKEN := mx_readfile MATRIX_TOKEN_FILE "$MATRIX_TOKEN_FILE"
+		if ! mx_req GET /_matrix/client/v3/account/whoami; then
+			w := mx_why
+			mx_die "the token in $MATRIX_TOKEN_FILE was refused: $w"
+		fi
+		json parse r "$MX_BODY" || mx_die "whoami: an answer that is not JSON"
+		MX_USER=${r["user_id"]-}
+		MX_DEVICE=${r["device_id"]-}
+		return 0
+	fi
+	[ -n "${MATRIX_PASSWORD_FILE-}" ] || mx_die "MATRIX_TOKEN_FILE, or MATRIX_USER with MATRIX_PASSWORD_FILE, is required" 2
+	MX_MODE=password
+	f=$MX_STATE/session.json
+	if [ "$fresh" = 0 ] && [ -r "$f" ] && json parse s < "$f" 2> /dev/null &&
+		[ "${s["homeserver"]-}" = "$MX_HS" ] && [ "${s["login_user"]-}" = "${MATRIX_USER-}" ] &&
+		[ -n "${s["access_token"]-}" ]; then
+		MX_TOKEN=${s["access_token"]}
+		MX_USER=${s["user_id"]-}
+		MX_DEVICE=${s["device_id"]-}
+		return 0
+	fi
+	[ -r "$f" ] && json parse s < "$f" 2> /dev/null && [ "${s["homeserver"]-}" = "$MX_HS" ] &&
+		[ "${s["login_user"]-}" = "${MATRIX_USER-}" ] && MX_DEVICE=${s["device_id"]-}
+	mx_login
+}
+
+# A room id from an id or an alias, asked once per run.
+fn mx_room(room) {
+	local -A r
+	local e w
+
+	case $room in
+	'!'*) ret "$room"; return 0 ;;
+	'#'*) ;;
+	*) mx_die "$room is neither a room id (!…) nor an alias (#…)" 2 ;;
+	esac
+	if [ -n "${MX_ROOMS["$room"]-}" ]; then
+		ret "${MX_ROOMS["$room"]}"
+		return 0
+	fi
+	e := mx_enc "$room"
+	if ! mx_call GET "/_matrix/client/v3/directory/room/$e"; then
+		w := mx_why
+		mx_die "cannot resolve $room: $w"
+	fi
+	json parse r "$MX_BODY" || mx_die "resolve: an answer that is not JSON"
+	[ -n "${r["room_id"]-}" ] || mx_die "resolve $room: no room_id in the answer"
+	MX_ROOMS["$room"]=${r["room_id"]}
+	ret "${r["room_id"]}"
+}
+
+# Print one event, compact, with its room, and flush it now.
+fn mx_print(rid, ev) {
+	local -A e
+	local j
+
+	json parse e "$ev" || return 0
+	[ "$MX_OWN" = 0 ] && [ "${e["sender"]-}" = "$MX_USER" ] && return 0
+	json set e .room_id "$rid" -s
+	j := json emit e
+	printf '%s\n' "$j" >&1
+}
+
+fn mx_send(...argv) {
+	local -A c r
+	local room="" text="" have=0 notice=0 reply="" thread="" a i rid er j w
+
+	for ((i = 0; i < ${#argv[@]}; i++)); do
+		a=${argv[i]}
+		case $a in
+		--notice) notice=1 ;;
+		--reply) i=$((i + 1)); reply=${argv[i]-} ;;
+		--reply=*) reply=${a#--reply=} ;;
+		--thread) i=$((i + 1)); thread=${argv[i]-} ;;
+		--thread=*) thread=${a#--thread=} ;;
+		-) [ -n "$room" ] && [ "$have" = 0 ] || mx_die "usage: matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]" 2
+			text=$(< /dev/stdin); have=1 ;;
+		-*) mx_die "send: unknown option $a" 2 ;;
+		*)
+			if [ -z "$room" ]; then room=$a
+			elif [ "$have" = 0 ]; then text=$a; have=1
+			else mx_die "send: one TEXT only (quote it)" 2
+			fi
+			;;
+		esac
+	done
+	[ -n "$room" ] && [ "$have" = 1 ] || mx_die "usage: matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]" 2
+	[ -n "$text" ] || mx_die "send: the text is empty" 2
+	mx_session
+	rid := mx_room "$room"
+	if [ "$notice" = 1 ]; then json set c .msgtype m.notice -s; else json set c .msgtype m.text -s; fi
+	json set c .body "$text" -s
+	if [ -n "$thread" ]; then
+		json set c ".[m.relates_to].rel_type" m.thread -s
+		json set c ".[m.relates_to].event_id" "$thread" -s
+		if [ -n "$reply" ]; then
+			json set c ".[m.relates_to].[m.in_reply_to].event_id" "$reply" -s
+		else
+			json set c ".[m.relates_to].is_falling_back" true
+			json set c ".[m.relates_to].[m.in_reply_to].event_id" "$thread" -s
+		fi
+	elif [ -n "$reply" ]; then
+		json set c ".[m.relates_to].[m.in_reply_to].event_id" "$reply" -s
+	fi
+	j := json emit c
+	er := mx_enc "$rid"
+	MX_TXN=$((MX_TXN + 1))
+	local txn="hibr.${EPOCHREALTIME/./}.$$.$MX_TXN" tries=0
+	while ! mx_call PUT "/_matrix/client/v3/rooms/$er/send/m.room.message/$txn" "$j"; do
+		w := mx_why
+		if [ "$MX_CODE" = 0 ] && [ "$tries" -lt 3 ]; then
+			tries=$((tries + 1))
+			mx_log "send: $w; trying again"
+			sleepms $((tries * 1000))
+			continue
+		fi
+		mx_die "send to $room: $w"
+	done
+	json parse r "$MX_BODY" || mx_die "send: an answer that is not JSON"
+	printf '%s\n' "${r["event_id"]-}"
+}
+
+fn mx_history(...argv) {
+	local -A r
+	local room="" n=20 a i k have=0 from="" er lim q w x
+	local -a evs
+
+	for ((i = 0; i < ${#argv[@]}; i++)); do
+		a=${argv[i]}
+		case $a in
+		-n) i=$((i + 1)); n=${argv[i]-} ;;
+		-n*) n=${a#-n} ;;
+		-*) mx_die "history: unknown option $a" 2 ;;
+		*) [ -z "$room" ] || mx_die "usage: matrix history ROOM [-n N]" 2; room=$a ;;
+		esac
+	done
+	[ -n "$room" ] || mx_die "usage: matrix history ROOM [-n N]" 2
+	[[ $n =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || mx_die "history: -n wants a number above 0" 2
+	mx_session
+	MX_OWN=1
+	MX_ROOM := mx_room "$room"
+	er := mx_enc "$MX_ROOM"
+	while [ "$have" -lt "$n" ]; do
+		lim=$((n - have))
+		[ "$lim" -gt 100 ] && lim=100
+		q="dir=b&limit=$lim"
+		if [ -n "$from" ]; then
+			x := mx_enc "$from"
+			q="$q&from=$x"
+		fi
+		if ! mx_call GET "/_matrix/client/v3/rooms/$er/messages?$q"; then
+			w := mx_why
+			mx_die "history of $room: $w"
+		fi
+		r=()
+		json parse r "$MX_BODY" || mx_die "history: an answer that is not JSON"
+		k := json len r .chunk
+		for ((i = 0; i < k && have < n; i++)); do
+			x := json get r ".chunk[$i]"
+			evs+=("$x")
+			have=$((have + 1))
+		done
+		[ -n "${r["end"]-}" ] || break
+		[ "${r["end"]}" != "$from" ] || break
+		from=${r["end"]}
+	done
+	for ((i = ${#evs[@]} - 1; i >= 0; i--)); do
+		mx_print "$MX_ROOM" "${evs[i]}"
+	done
+}
+
+# Events a limited timeline left out: the room's history from where the last
+# sync ended up to where this timeline starts, oldest first.
+fn mx_gap(rid, since, upto) {
+	local -A r
+	local er from=$since q x k i pages=0 w
+
+	er := mx_enc "$rid"
+	while [ "$pages" -lt 50 ]; do
+		pages=$((pages + 1))
+		x := mx_enc "$from"
+		q="dir=f&limit=100&from=$x"
+		x := mx_enc "$upto"
+		q="$q&to=$x"
+		if ! mx_call GET "/_matrix/client/v3/rooms/$er/messages?$q"; then
+			w := mx_why
+			mx_log "a gap in $rid could not be filled: $w"
+			return 1
+		fi
+		r=()
+		json parse r "$MX_BODY" || return 1
+		k := json len r .chunk
+		for ((i = 0; i < k; i++)); do
+			x := json get r ".chunk[$i]"
+			mx_print "$rid" "$x"
+		done
+		[ -n "${r["end"]-}" ] || return 0
+		[ "${r["end"]}" != "$from" ] || return 0
+		from=${r["end"]}
+	done
+	mx_log "a gap in $rid was longer than 5000 events; the rest is left out"
+}
+
+fn mx_watch(...argv) {
+	local -A f r
+	local a i k sfile="" since="" rid fj fe q back=1 lim prev n x w id key=""
+	local -a rooms ids
+
+	for ((i = 0; i < ${#argv[@]}; i++)); do
+		a=${argv[i]}
+		case $a in
+		--since-file) i=$((i + 1)); sfile=${argv[i]-} ;;
+		--since-file=*) sfile=${a#--since-file=} ;;
+		--include-own) MX_OWN=1 ;;
+		-*) mx_die "watch: unknown option $a" 2 ;;
+		*) rooms+=("$a") ;;
+		esac
+	done
+	[ "${#rooms[@]}" -gt 0 ] || mx_die "usage: matrix watch ROOM... [--since-file PATH] [--include-own]" 2
+	mx_session
+	for a in "${rooms[@]}"; do
+		rid := mx_room "$a"
+		ids+=("$rid")
+	done
+	for ((i = 0; i < ${#ids[@]}; i++)); do
+		json set f ".room.rooms[$i]" "${ids[i]}" -s
+	done
+	json set f .room.timeline.limit 50
+	fj := json emit f
+	fe := mx_enc "$fj"
+	if [ -z "$sfile" ]; then
+		local -a sorted=("${ids[@]}")
+		arr sort sorted
+		local IFS=,
+		key="${sorted[*]}"
+		unset IFS
+		a := mx_safe "$MX_USER"
+		key := mx_safe "$key"
+		[ "${#key}" -le 200 ] || mx_die "watch: too many rooms for a default position file; give --since-file" 2
+		sfile=$MX_STATE/since/$a/$key
+	fi
+	mkdir -p "${sfile%/*}" || mx_die "cannot make ${sfile%/*}"
+	[ -r "$sfile" ] && since=$(< "$sfile")
+	str trim "$since" since
+	if [ -z "$since" ]; then
+		json set f .room.timeline.limit 1
+		fj := json emit f
+		x := mx_enc "$fj"
+		until mx_call GET "/_matrix/client/v3/sync?timeout=0&filter=$x" "" 60; do
+			w := mx_why
+			mx_log "sync: $w; trying again in ${back}s"
+			sleepms $((back * 1000))
+			back=$((back * 2)); [ "$back" -gt 60 ] && back=60
+		done
+		r=()
+		json parse r "$MX_BODY" || mx_die "sync: an answer that is not JSON"
+		since=${r["next_batch"]-}
+		[ -n "$since" ] || mx_die "sync: no next_batch in the answer"
+		printf '%s\n' "$since" > "$sfile.tmp" && mv -f "$sfile.tmp" "$sfile"
+		back=1
+	fi
+	while :; do
+		x := mx_enc "$since"
+		if ! mx_call GET "/_matrix/client/v3/sync?since=$x&timeout=30000&filter=$fe" "" 90; then
+			w := mx_why
+			mx_log "sync: $w; trying again in ${back}s"
+			sleepms $((back * 1000))
+			back=$((back * 2)); [ "$back" -gt 60 ] && back=60
+			continue
+		fi
+		r=()
+		if ! json parse r "$MX_BODY" 2> /dev/null || [ -z "${r["next_batch"]-}" ]; then
+			mx_log "sync: an answer with no next_batch; trying again in ${back}s"
+			sleepms $((back * 1000))
+			back=$((back * 2)); [ "$back" -gt 60 ] && back=60
+			continue
+		fi
+		back=1
+		for id in "${ids[@]}"; do
+			n := json len r ".rooms.join[$id].timeline.events" 2> /dev/null || n=0
+			[[ $n =~ ^[0-9]+$ ]] || n=0
+			lim := json get r ".rooms.join[$id].timeline.limited" 2> /dev/null || lim=false
+			prev := json get r ".rooms.join[$id].timeline.prev_batch" 2> /dev/null || prev=""
+			if [ "$lim" = true ] && [ -n "$prev" ]; then
+				mx_gap "$id" "$since" "$prev"
+			fi
+			for ((i = 0; i < n; i++)); do
+				x := json get r ".rooms.join[$id].timeline.events[$i]"
+				mx_print "$id" "$x"
+			done
+		done
+		since=${r["next_batch"]}
+		printf '%s\n' "$since" > "$sfile.tmp" && mv -f "$sfile.tmp" "$sfile" ||
+			mx_log "cannot write the position to $sfile"
+	done
+}
+
+fn mx_usage() {
+	printf '%s\n' "usage: matrix login" \
+		"       matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]" \
+		"       matrix watch ROOM... [--since-file PATH] [--include-own]" \
+		"       matrix history ROOM [-n N]" \
+		"       matrix resolve ROOM | join ROOM" \
+		"needs MATRIX_HOMESERVER, and MATRIX_TOKEN_FILE or MATRIX_USER with MATRIX_PASSWORD_FILE;" \
+		"optional MATRIX_STATE, HIBR_TLS_CAFILE (see the header of this file)"
+}
+
+fn mx_main(...argv) {
+	local verb=${argv[0]-} rid e w
+	local -A r
+
+	case $verb in
+	"" | -h | --help | help) mx_usage; exit 0 ;;
+	login)
+		[ "${#argv[@]}" = 1 ] || mx_die "usage: matrix login" 2
+		mx_session 1
+		printf '%s\n' "$MX_USER"
+		;;
+	send) mx_send "${argv[@]:1}" ;;
+	watch) mx_watch "${argv[@]:1}" ;;
+	history) mx_history "${argv[@]:1}" ;;
+	resolve)
+		[ "${#argv[@]}" = 2 ] || mx_die "usage: matrix resolve ROOM" 2
+		mx_session
+		rid := mx_room "${argv[1]}"
+		printf '%s\n' "$rid"
+		;;
+	join)
+		[ "${#argv[@]}" = 2 ] || mx_die "usage: matrix join ROOM" 2
+		mx_session
+		e := mx_enc "${argv[1]}"
+		if ! mx_call POST "/_matrix/client/v3/join/$e" "{}"; then
+			w := mx_why
+			mx_die "join ${argv[1]}: $w"
+		fi
+		json parse r "$MX_BODY" || mx_die "join: an answer that is not JSON"
+		printf '%s\n' "${r["room_id"]-}"
+		;;
+	*) mx_usage >&2; exit 2 ;;
+	esac
+}
+
+mx_main "$@"
