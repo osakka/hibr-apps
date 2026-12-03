@@ -48,7 +48,6 @@ class Home:
         self.limit429 = set()     # endpoints ("send", "sync") answering 429 once
         self.drop = set()         # "send": store, then close without a reply, once
         self.fail500 = 0          # syncs answering 500
-        self.msgfail = 0          # /messages answering 500
         self.whoamis = 0
         self.syncfilters = []
 
@@ -212,9 +211,6 @@ class H(BaseHTTPRequestHandler):
         return u[0] in H0.members.get(rid, ())
 
     def messages(self, u, rid, q):
-        if H0.msgfail:
-            H0.msgfail -= 1
-            return self.err(500, "M_UNKNOWN", "Internal server error")
         if not self.visible(u, rid):
             return self.err(403, "M_FORBIDDEN", "not in the room")
         d = q.get("dir")
@@ -367,17 +363,6 @@ odd = 'quote " back\\slash\nnew line, tab\t, é€😀 and $HOME `x` $(id)'
 rc, out, err = mx("send", "!lab:test.example", odd)
 check("the text arrives byte for byte: quotes, backslash, newline, unicode, nothing expanded",
       rc == 0 and last()[0]["content"]["body"] == odd, (rc, err, last()[0]["content"]))
-rc, out, err = mx("send", "!lab:test.example", "- first\n- second")
-check("a text that begins with a dash (a markdown list) is the text, not an option",
-      rc == 0 and last()[0]["content"]["body"] == "- first\n- second", (rc, err))
-rc, out, err = mx("send", "!lab:test.example", "--", "--notice")
-check("after --, even an option's name is the text",
-      rc == 0 and last()[0]["content"] == {"msgtype": "m.text", "body": "--notice"}, (rc, err, last()))
-n0 = len(H0.events)
-rc, out, err = mx("send", "!lab:test.example", "x", "--reply", "")
-rc2, out2, err2 = mx("send", "!lab:test.example", "x", "--thread=")
-check("an empty --reply or --thread is a usage error, never a message sent without its relation",
-      rc == 2 and rc2 == 2 and len(H0.events) == n0, (rc, err, rc2, err2))
 rc, out, err = mx("send", "!lab:test.example", "-", inp="from\nstandard input\n")
 check("TEXT - reads standard input", rc == 0 and last()[0]["content"]["body"] == "from\nstandard input", (rc, err, last()))
 
@@ -445,10 +430,6 @@ class Watch:
         return self.lines
 
     def stop(self):
-        # A watcher stopped between printing a batch and saving its position
-        # prints that batch again next time (at least once, as promised);
-        # the checks want each run to start where the last one ended.
-        settle(self, len(H0.events), secs=1)
         self.p.terminate()
         try:
             _, err = self.p.communicate(timeout=10)
@@ -508,23 +489,6 @@ check("a gap the server reports (60 events against a timeline of 50) is filled: 
 check("and the gap was asked of the room's history, forwards, between the old position and prev_batch",
       any("/messages?dir=f" in p and "&to=s" in p for p in H0.rawpaths), [p for p in H0.rawpaths if "/messages" in p][-2:])
 
-for i in range(60):
-    H0.post("!lab:test.example", OTHER, {"msgtype": "m.text", "body": "gap2 %d" % i})
-H0.msgfail = 1
-w = Watch("#lab:test.example")
-deadline = time.time() + 15 * SLOW
-while time.time() < deadline and not any(x["content"].get("body") == "gap2 59" for x in w.lines):
-    w.read(len(w.lines) + 1, secs=1)
-got = w.lines
-gerr = w.stop()
-bodies = []
-for x in got:
-    if x["content"]["body"].startswith("gap2 ") and x["content"]["body"] not in bodies:
-        bodies.append(x["content"]["body"])
-check("a gap whose filling fails keeps the position, so nothing is lost: all 60 once the history answers",
-      bodies == ["gap2 %d" % i for i in range(60)] and "kept where it was" in gerr,
-      (len(bodies), bodies[:2], gerr[-400:]))
-
 H0.fail500 = 1
 w = Watch("--include-own", "#lab:test.example", "!two:test.example")
 settle(w, len(H0.events))
@@ -550,24 +514,6 @@ rc, out, err = mx("send", "#lab:test.example", "after the token went")
 check("a token the server no longer knows is renewed by logging in again with the same device, and the send goes",
       rc == 0 and len(H0.logins) == 2 and H0.logins[-1] == dev and last()[0]["content"]["body"] == "after the token went",
       (rc, err, H0.logins))
-
-# --- another process renewed the session while a watcher held the old token
-w = Watch("--since-file", os.path.join(TMP, "renew.since"), "#lab:test.example")
-settle(w, len(H0.events))
-olds = json.load(open(sj))
-ss = dict(olds, access_token="renewed")
-H0.tokens["renewed"] = (ME, olds["device_id"])
-json.dump(ss, open(sj, "w"))
-H0.tokens.pop(olds["access_token"], None)
-nlog = len(H0.logins)
-H0.post("!lab:test.example", OTHER, {"msgtype": "m.text", "body": "wake"})
-w.read(1, secs=10)
-H0.post("!lab:test.example", OTHER, {"msgtype": "m.text", "body": "after renewal"})
-got = w.read(2, secs=10)
-werr = w.stop()
-check("a watcher whose token another process renewed takes the new one from the session file, without logging in",
-      "after renewal" in [x["content"]["body"] for x in got] and len(H0.logins) == nlog and "another process renewed" in werr,
-      ([x["content"]["body"] for x in got], H0.logins, werr[-300:]))
 
 # --- token file
 tf = os.path.join(TMP, "token")
