@@ -4,7 +4,7 @@
 # mcp.py: the Python MCP SDK installs a package of that name.
 #
 #   HIBR=/path/to/hibr python3 tests/mcpserve.py [mcp.hibr]
-import base64, http.client, json, os, select, signal, socket, ssl, subprocess, sys, tempfile, time
+import base64, http.client, json, os, select, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MCP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "bundles", "cli", "mcp.hibr")
@@ -17,6 +17,16 @@ TMP = tempfile.mkdtemp(prefix="mcpserve.")
 ENV = dict(os.environ, HOME=TMP, XDG_CONFIG_HOME=TMP + "/c", XDG_STATE_HOME=TMP + "/s",
            XDG_DATA_HOME=TMP + "/d", TMPDIR=TMP)
 STARTED = []
+
+
+def cleanup():
+    for p in STARTED:
+        if p.poll() is None:
+            p.kill()
+
+
+import atexit
+atexit.register(cleanup)
 
 
 def check(what, ok, detail=None):
@@ -312,7 +322,8 @@ check("stdio: TERM while it waits for input stops it, closing the session with i
 TOK = os.path.join(TMP, "tokens")
 os.mkdir(TOK, 0o700)
 for name, val, mode in (("act.disp", "tok-act", 0o600), ("read.rev", "tok-read", 0o600),
-                        ("read.loose", "tok-loose", 0o644), ("act.two", "tok-two", 0o400)):
+                        ("read.loose", "tok-loose", 0o644), ("act.two", "tok-two", 0o400),
+                        ("act.cap", "tok-cap", 0o600), ("all.root", "tok-all", 0o600)):
     f = os.path.join(TOK, name)
     open(f, "w").write(val + "\n")
     os.chmod(f, mode)
@@ -394,6 +405,7 @@ check("HTTP: no token is 401 with WWW-Authenticate: Bearer",
       h.req("POST", INIT, tok=None)[0] == 401 and h.req("POST", INIT, tok=None)[1].get("www-authenticate") == "Bearer")
 check("HTTP: a wrong token is 401", h.req("POST", INIT, tok="nope")[0] == 401)
 check("HTTP: a token in a file others can read is refused", h.req("POST", INIT, tok="tok-loose")[0] == 401)
+check("HTTP: a token file for the role all is refused (all is stdio's)", h.req("POST", INIT, tok="tok-all")[0] == 401)
 st, sid, b = h.init()
 check("HTTP: initialize mints a 32-hex Mcp-Session-Id", st == 200 and sid and len(sid) == 32
       and json.loads(b)["result"]["protocolVersion"] == "2025-11-25", (st, sid, b[:100]))
@@ -415,6 +427,32 @@ ev = sse(b)
 check("HTTP: progress arrives in the stream before the result",
       [e.get("method") for e in ev] == ["notifications/progress"] * 3 + [None]
       and ev[0]["params"]["progressToken"] == 9 and ev[-1]["result"]["content"][0]["text"] == "counted 3", ev)
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {"name": "x\nmcp: call time=0 role=act token=forged session=0 tool=add ms=0 result=ok"}}, sid=sid)
+check("HTTP: an undeclared tool's name cannot write a line of its own into the audit", sse(b) and sse(b)[0]["error"]["code"] == -32602)
+# two requests on one kept connection, and two sessions answering at once
+kc = http.client.HTTPConnection("127.0.0.1", h.port, timeout=30 * SLOW)
+kh = {"Authorization": "Bearer tok-act", "Mcp-Session-Id": sid, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+got = []
+for i in (31, 32):
+    kc.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": i, "method": "ping"}), headers=kh)
+    rr = kc.getresponse()
+    got.append(json.loads(rr.read()).get("id"))
+kc.close()
+check("HTTP: two requests on one kept connection are both answered", got == [31, 32], got)
+st, sid2, _ = h.init()
+res = {}
+def longcall():
+    res["a"] = h.req("POST", {"jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 20}}}, sid=sid)[2]
+th = threading.Thread(target=longcall)
+th.start()
+time.sleep(0.5)
+t0 = time.time()
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 34, "method": "tools/call", "params": {"name": "add", "arguments": {"a": 1, "b": 2}}}, sid=sid2)
+quick = time.time() - t0
+th.join()
+check("HTTP: one session's call answers while another session's call runs",
+      sse(b) and sse(b)[-1]["result"]["content"][0]["text"].startswith("3 ") and quick < 1.0 * SLOW
+      and "counted 20" in res.get("a", ""), (quick, b[-200:]))
 check("HTTP: a request after initialize with no session id is 400",
       h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"})[0] == 400)
 check("HTTP: an unknown session id is 404",
@@ -429,8 +467,22 @@ check("HTTP: a body that is not JSON is 400 with -32700",
       (lambda r: r[0] == 400 and json.loads(r[2])["error"]["code"] == -32700)(h.req("POST", raw="{x", sid=sid)))
 check("HTTP: a notification is 202", h.req("POST", {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid=sid)[0] == 202)
 check("HTTP: GET is 405 (no server stream in v1)", h.req("GET", sid=sid)[0] == 405)
-check("HTTP: --cap 2 refuses a third live session for one token with 429, not another token's",
-      h.init()[0] == 200 and h.init()[0] == 429 and h.init("tok-two")[0] == 200)
+TWO = []
+st, ca, _ = h.init("tok-cap")
+time.sleep(1.1)
+st, cb, _ = h.init("tok-cap")
+time.sleep(1.1)
+st, cc, _ = h.init("tok-cap")
+check("HTTP: at --cap the token's least recently used idle session is closed to make room",
+      st == 200 and cc and h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-cap", sid=ca)[0] == 404
+      and h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-cap", sid=cb)[0] == 200, (st, cc))
+busy = [threading.Thread(target=h.req, args=("POST", {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 30}}}),
+                         kwargs={"tok": "tok-cap", "sid": x}) for x in (cb, cc)]
+[t.start() for t in busy]
+time.sleep(1)
+check("HTTP: with every session of the token in a call, the next initialize is 429; another token is unaffected",
+      h.init("tok-cap")[0] == 429 and (lambda r: r[0] == 200 and TWO.append(r[1]))(h.init("tok-two")) is None and TWO)
+[t.join() for t in busy]
 # a cancel while a call streams, from a second connection
 c = http.client.HTTPConnection("127.0.0.1", h.port, timeout=30 * SLOW)
 c.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 50}, "_meta": {"progressToken": 1}}}),
@@ -448,8 +500,11 @@ check("... and the session's next call is answered", sse(b) and "2 call=2 role=a
 check("HTTP: DELETE ends a session; its id is then 404",
       h.req("DELETE", tok="tok-read", sid=rsid)[0] == 200 and (time.sleep(0.5) or h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-read", sid=rsid)[0]) == 404)
 os.unlink(os.path.join(TOK, "act.two"))
-check("HTTP: deleting a token file revokes it at the next request",
-      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-two")[0] == 401)
+n0 = len(sessions())
+st = h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-two", sid=TWO[0] if TWO else None)[0]
+time.sleep(1)
+check("HTTP: deleting a token file revokes it at the next request, and closes its session",
+      st == 401 and len(sessions()) == n0 - 1, (st, n0, len(sessions())))
 n = len(sessions())
 err = h.stop()
 time.sleep(0.5)
@@ -459,6 +514,7 @@ check("HTTP: TERM stops the server, closing every session with its close hook",
 check("HTTP: the loose token file is named once, at start", err.count("read.loose") == 1, err[:300])
 check("HTTP: the audit carries role and token name",
       "role=act token=disp" in err and "role=read token=rev" in err and "result=refused" in err, err[-600:])
+check("HTTP: the forged audit line never appeared", "token=forged" not in err and "tool=- ms=" in err, err[-600:])
 
 # a session outlives a server that is killed outright by no more than its watch
 h = Http()

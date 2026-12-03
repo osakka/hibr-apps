@@ -83,6 +83,8 @@ MCP_STRUCT=
 MCP_SDIR=
 MCP_REPLY=
 MCP_WHO=
+MCP_OLDEST=
+MCP_IDLESET=0
 MCP_SRV=$$
 MCP_WHY=
 MCP_HTTPST=
@@ -90,8 +92,12 @@ MCP_HTTPSID=
 declare -ga MCP_TOOLS MCP_OUT MCP_ORIGINS
 declare -gA MCP_ARGS MCPT MCPTD MCPTT MCPTR MCPTH MCPA MCPAT MCPAR MCPAD MCPAE MCPAMIN MCPAMAX MCPAP MCPADF MCP_HOOK
 
-fn mcp_log(text) {
-	printf '%s\n' "mcp: $text" >&2
+fn mcp_log(a, b = "") {
+	if [ -n "$b" ]; then
+		printf '%s\n' "mcp: $a: $b" >&2
+	else
+		printf '%s\n' "mcp: $a" >&2
+	fi
 }
 
 fn mcp_die(text, int code = 1) {
@@ -181,6 +187,11 @@ fn mcp_arg(tool, name, type, ...rest) {
 		*) mcp_die "mcp_arg $tool $name: unknown option $a" 2 ;;
 		esac
 	done
+}
+
+fn mcp_idle(minutes) {
+	[[ $minutes =~ ^[0-9]{1,6}$ ]] || mcp_die "mcp_idle: minutes, a whole number, not $minutes" 2
+	[ "$MCP_IDLESET" = 1 ] || MCP_IDLE=$minutes
 }
 
 fn mcp_on(what, f) {
@@ -474,7 +485,8 @@ fn mcp_call(var) {
 	if [ -z "$tool" ] || [ -z "${MCPT["$tool"]-}" ] || ! mcp_may "$tool" "$MCP_ROLE"; then
 		out := mcp_err -32602 "Unknown tool: ${tool:-(none)}"
 		send "$MCP_CFD" "$out" 2> /dev/null
-		mcp_audit "${tool:--}" $(((${EPOCHREALTIME/./} - t0) / 1000)) refused
+		[[ $tool =~ ^[A-Za-z0-9_.-]{1,128}$ ]] || tool=-
+		mcp_audit "$tool" $(((${EPOCHREALTIME/./} - t0) / 1000)) refused
 		return 0
 	fi
 	MCP_OUT=()
@@ -537,12 +549,17 @@ fn mcp_session(dir) {
 	rm -f "$dir/sock"
 	listen -b "$dir/sock" L || exit 1
 	printf '%s\n' "$$" > "$dir/pid"
+	trap mcp_sessend TERM INT HUP
 	mcp_hook open
 	last=${EPOCHREALTIME%.*}
 	while :; do
 		if ! accept -t 30 "$L" C; then
 			if ! kill -0 "$MCP_SRV" 2> /dev/null; then
 				mcp_log "session $MCP_SESSION: its server has gone, closed"
+				break
+			fi
+			if [ -s "$dir/tokfile" ] && [ ! -e "$(< "$dir/tokfile")" ]; then
+				mcp_log "session $MCP_SESSION: its token was revoked, closed"
 				break
 			fi
 			if [ "$MCP_IDLE" -gt 0 ] && ((${EPOCHREALTIME%.*} - last >= MCP_IDLE * 60)); then
@@ -566,12 +583,21 @@ fn mcp_session(dir) {
 		fi
 		mcp_idof REQ
 		MCP_CFD=$C
+		: > "$dir/busy"
 		mcp_call REQ
+		rm -f "$dir/busy"
 		MCP_CFD=
 		exec {C}>&-
 	done
 	mcp_hook close
 	rm -rf "$dir"
+	exit 0
+}
+
+# A session told to stop by a signal: its close hook runs, its folder goes.
+fn mcp_sessend() {
+	mcp_hook close
+	rm -rf "$MCP_SDIR"
 	exit 0
 }
 
@@ -597,6 +623,8 @@ fn mcp_newsession(role, tokname, client) {
 	mkdir -p "$dir" || return 1
 	printf '%s %s %s %s %s %s\n' "$id" "$role" "${tokname:--}" "$MCP_IDLE" "$MCP_SRV" "$MCP_TOOLSF" > "$dir/conf"
 	printf '%s' "$client" > "$dir/client"
+	[ -n "$tokname" ] && printf '%s' "$MCP_TOKENS/$role.$tokname" > "$dir/tokfile"
+	: > "$dir/last"
 	mcp_spawn "$dir" || { rm -rf "$dir"; return 1; }
 	ret "$id"
 }
@@ -721,6 +749,7 @@ fn mcp_token(tok) {
 	for f in "$MCP_TOKENS"/*.*; do
 		[ -f "$f" ] || continue
 		b=${f##*/}
+		[ "${b%%.*}" != all ] || continue
 		mode=$(stat -c %a "$f" 2> /dev/null)
 		[ "$mode" = 600 ] || [ "$mode" = 400 ] || continue
 		c=$(< "$f")
@@ -733,16 +762,25 @@ fn mcp_token(tok) {
 	return 1
 }
 
+# How many live sessions a token has; MCP_OLDEST names the one used longest
+# ago that is not in a call, the one to close for room at the cap.
 fn mcp_live(tokname) {
-	local d n=0 p c r t
+	local d n=0 p c r t old=""
 
+	MCP_OLDEST=
 	for d in "$MCP_STATE"/s/*/; do
 		[ -s "$d/conf" ] && [ -s "$d/pid" ] || continue
 		read -r c r t c < "$d/conf"
 		[ "$t" = "$tokname" ] || continue
 		p=$(< "$d/pid")
-		kill -0 "$p" 2> /dev/null && n=$((n + 1))
+		kill -0 "$p" 2> /dev/null || continue
+		n=$((n + 1))
+		[ -e "$d/busy" ] && continue
+		if [ -z "$old" ] || [ "$d/last" -ot "$old/last" ]; then
+			old=${d%/}
+		fi
 	done
+	MCP_OLDEST=$old
 	ret "$n"
 }
 
@@ -795,6 +833,12 @@ fn mcp_conn(peer) {
 		tok=
 		[[ $val == [Bb]earer\ * ]] && tok=${val#* }
 		if ! t := mcp_token "$tok"; then
+			sid=${h["mcp-session-id"]-}
+			if [[ $sid =~ ^[0-9a-f]{32}$ ]] && [ -s "$MCP_STATE/s/$sid/tokfile" ] &&
+				[ ! -e "$(< "$MCP_STATE/s/$sid/tokfile")" ]; then
+				mcp_log "session $sid: its token was revoked; closed"
+				mcp_endsession "$MCP_STATE/s/$sid"
+			fi
 			mcp_hreply 401 Unauthorized "" "" "WWW-Authenticate: Bearer"$'\r\n'
 			continue
 		fi
@@ -825,6 +869,7 @@ fn mcp_conn(peer) {
 			fi
 			dir=$MCP_STATE/s/$sid
 			MCP_SESSION=$sid
+			: > "$dir/last"
 		fi
 		case $m in
 		GET) mcp_hreply 405 "Method Not Allowed" "" "" "Allow: POST, DELETE"$'\r\n'; continue ;;
@@ -850,9 +895,6 @@ fn mcp_conn(peer) {
 			if [ "$meth" = notifications/cancelled ] && [ -n "$dir" ]; then
 				local rk
 				MCP_REPLY=
-				local -A C2
-				json parse C2 "{\"id\":$(json get REQ .params.requestId 2> /dev/null | head -c 200)}" 2> /dev/null ||
-					json parse C2 "{\"id\":\"$(json get REQ .params.requestId 2> /dev/null | head -c 200)\"}" 2> /dev/null
 				t := json type REQ .params.requestId 2> /dev/null || t=
 				if [ "$t" = string ] || [ "$t" = number ]; then
 					local -A C3
@@ -880,6 +922,12 @@ fn mcp_conn(peer) {
 			;;
 		initialize)
 			n := mcp_live "$tokname"
+			if [ "$n" -ge "$MCP_CAP" ] && [ -n "$MCP_OLDEST" ]; then
+				mcp_log "token $tokname is at its cap of $MCP_CAP; session ${MCP_OLDEST##*/}, the least recently used, is closed for the new one"
+				mcp_endsession "$MCP_OLDEST"
+				for ((t = 0; t < 40; t++)); do [ -d "$MCP_OLDEST" ] || break; sleepms 50; done
+				n=$((n - 1))
+			fi
 			if [ "$n" -ge "$MCP_CAP" ]; then
 				out := mcp_err -32000 "this token already has $MCP_CAP sessions"
 				mcp_hreply 429 "Too Many Requests" application/json "$out"
@@ -926,7 +974,9 @@ fn mcp_http() {
 	for f in "$MCP_TOKENS"/*.*; do
 		[ -f "$f" ] || continue
 		m=$(stat -c %a "$f" 2> /dev/null)
-		if [ "$m" = 600 ] || [ "$m" = 400 ]; then
+		if [ "${f##*/}" != "${f##*/all.}" ]; then
+			mcp_log "token file ${f##*/}: the role all is stdio's, never a token's; refused"
+		elif [ "$m" = 600 ] || [ "$m" = 400 ]; then
 			n=$((n + 1))
 		else
 			mcp_log "token file ${f##*/} is mode $m, not 0600: it is refused until that changes"
@@ -1096,7 +1146,7 @@ fn mcp_main(...argv) {
 		--origin) i=$((i + 1)); MCP_ORIGINS+=("${argv[i]-}") ;;
 		--max-body) i=$((i + 1)); MCP_MAXBODY=${argv[i]-} ;;
 		--call-timeout) i=$((i + 1)); MCP_CTO=${argv[i]-} ;;
-		--idle) i=$((i + 1)); MCP_IDLE=${argv[i]-} ;;
+		--idle) i=$((i + 1)); MCP_IDLE=${argv[i]-}; MCP_IDLESET=1 ;;
 		--state) i=$((i + 1)); MCP_STATE=${argv[i]-} ;;
 		*) mcp_die "unknown argument $a (mcp --help)" 2 ;;
 		esac
@@ -1104,6 +1154,12 @@ fn mcp_main(...argv) {
 	for a in MCP_CAP MCP_MAXBODY MCP_CTO MCP_IDLE; do
 		[[ ${!a} =~ ^[0-9]{1,12}$ ]] || mcp_die "${a#MCP_}: a whole number, not ${!a}" 2
 	done
+	local hv=${HIBR_VERSION:-0}
+	local -a hp
+	IFS=. read -ra hp <<< "$hv"
+	if ((${hp[0]:-0} * 1000000 + ${hp[1]:-0} * 1000 + ${hp[2]:-0} < 99568)); then
+		mcp_die "this hibr is $hv; mcp needs 0.99.568 or later (listen -s, ADDR:PORT, traps in read)" 2
+	fi
 	[ -n "$MCP_TOOLSF" ] || mcp_die "--tools FILE is required" 2
 	[ -r "$MCP_TOOLSF" ] || mcp_die "cannot read $MCP_TOOLSF" 2
 	case $MCP_TOOLSF in /*) ;; *) MCP_TOOLSF=$PWD/$MCP_TOOLSF ;; esac
@@ -1118,6 +1174,8 @@ fn mcp_main(...argv) {
 		MCP_STATE=$(mktemp -d "${TMPDIR:-/tmp}/mcp.XXXXXX") || mcp_die "cannot make a state folder"
 	fi
 	mkdir -p "$MCP_STATE/s" && chmod 700 "$MCP_STATE" || mcp_die "cannot use $MCP_STATE"
+	case $MCP_STATE in /*) ;; *) MCP_STATE=$PWD/$MCP_STATE ;; esac
+	[ "${#MCP_STATE}" -le 60 ] || mcp_die "--state $MCP_STATE is too long for a session's socket path (60 characters at most)" 2
 	trap mcp_stop TERM INT HUP
 	case $mode in
 	stdio) mcp_stdio ;;
