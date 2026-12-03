@@ -6,13 +6,21 @@ such as Claude Code can call, over **stdio** (the client starts the server)
 or over **Streamable HTTP** (one server, many clients, each with a bearer
 token and a role), with TLS when the server is not on loopback.
 
-It is a catalogue command. It needs hibr 0.99.568 or later, and refuses an
-older one at start with that sentence:
+It comes from the catalogue. It needs hibr 0.99.568 or later, and refuses an
+older one at start, saying so:
 
-    catalogue install mcp
+    catalogue install mcp             # yours: ~/.local/share/hibr/cli/mcp.hibr
+    catalogue install --system mcp    # the machine's: /var/lib/hibr/cli/mcp.hibr
 
-Every example on this page was run against mcp 1.0.1, and the output shown
-is what it printed. Times and session ids are cut to `…`.
+The catalogue places the script and makes no command of it: run it with
+`hibr`, by its path. The examples on this page write `mcp` for that, as a
+function of your own would:
+
+    mcp() { hibr ~/.local/share/hibr/cli/mcp.hibr "$@"; }
+
+Every example on this page was run against mcp 1.0.1, installed that way,
+and the output shown is what it printed. Times and session ids are cut to
+`…`.
 
 ## Contents
 
@@ -61,7 +69,8 @@ fn nt_clear() { NOTES=(); mcp_text "cleared"; }
 ```
 
 `mcp tools` prints what a client would be offered, so a tools file can be
-checked without a client. Here is the first tool of it:
+checked without a client. Here is its first tool, laid out more compactly
+than it prints:
 
 ```sh
 mcp tools --tools tools.hibr
@@ -186,7 +195,7 @@ It answers only through these:
 
 | call | gives the client |
 |---|---|
-| `mcp_text TEXT` | a text item. `mcp_text -` reads the text from standard input |
+| `mcp_text TEXT` | a text item. `mcp_text -` reads the text from standard input: give it a redirection, `mcp_text - < file` or `mcp_text - < <(cmd)`, never a pipe. In `cmd \| mcp_text -` the item is made in the pipeline's child and lost with it, and the call answers with nothing |
 | `mcp_image FILE [MIME]` | an image item, from a file; the MIME type is guessed from `.png`, `.jpg`, `.gif` or `.webp` |
 | `mcp_image --data BASE64 MIME` | an image item from data already in base64 |
 | `mcp_json OBJECT` | structured content: OBJECT must be a JSON object. It also goes out as a text item, for clients that read only text |
@@ -322,8 +331,8 @@ The files are read at every request:
 The server names those at start:
 
 ```text
-mcp: token file read.loose is mode 644, not 0600: it is refused until that changes
 mcp: token file all.root: the role all is stdio's, never a token's; refused
+mcp: token file read.loose is mode 644, not 0600: it is refused until that changes
 mcp: serving 3 tool(s) of notes 1.0.0 on port 18321
 ```
 
@@ -399,7 +408,7 @@ After=network-online.target
 
 [Service]
 User=mcp
-ExecStart=/usr/local/bin/mcp serve http --tools /etc/mcp/site-tools.hibr \
+ExecStart=/usr/bin/hibr /var/lib/hibr/cli/mcp.hibr serve http --tools /etc/mcp/site-tools.hibr \
     --listen 8443 --tokens /etc/mcp/tokens --tls /etc/mcp/cert.pem /etc/mcp/key.pem \
     --state /run/mcp --call-timeout 300 --idle 60
 RuntimeDirectory=mcp
@@ -475,12 +484,13 @@ write into the log).
 Give `claude` a configuration with `--mcp-config FILE`, or put the same
 `mcpServers` in a project's `.mcp.json`.
 
-Over stdio, Claude Code starts the server itself:
+Over stdio, Claude Code starts the server itself. It runs a program, not
+a shell function, so name `hibr` and the script's path:
 
 ```json
 {"mcpServers": {"notes": {
-    "command": "mcp",
-    "args": ["serve", "stdio", "--tools", "/srv/mcp/tools.hibr"]
+    "command": "hibr",
+    "args": ["/home/you/.local/share/hibr/cli/mcp.hibr", "serve", "stdio", "--tools", "/srv/mcp/tools.hibr"]
 }}}
 ```
 
@@ -494,8 +504,9 @@ Over HTTP, with the token in a header:
 }}}
 ```
 
-Both were run with Claude Code 2.1.335, `claude -p "..." --mcp-config
-cfg.json --strict-mcp-config`. Put the prompt first: anything after
+Configurations of both shapes were run with Claude Code 2.1.335, with
+`claude -p "..." --mcp-config cfg.json --strict-mcp-config`, against the
+suite's own tools file. Put the prompt first: anything after
 `--mcp-config` is read as more configuration files.
 
 For HTTPS the URL is `https://host:PORT/mcp`. Claude Code runs on Node, which

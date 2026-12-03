@@ -20,6 +20,10 @@ It configures Blit's API-owned display policy, fonts (including live8–64px
 font size with one-pixel keyboard steps) and login defaults, with
 live state and diagnostics. See [Blit setup and behavior](docs/blit.md).
 
+`catalogue install mcp` adds **mcp**, which serves a hibr script's functions
+as tools to MCP clients such as Claude Code, over stdio or HTTPS with roles.
+See [the mcp guide](docs/mcp.md).
+
 Installing places the app where the desktop already looks
 (`$XDG_DATA_HOME/hibr/apps`), so it is on the Applications menu the next
 time the desktop starts; `catalogue remove` takes it away again, and
