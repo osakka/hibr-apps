@@ -1671,6 +1671,18 @@
       "name": "longwire",
       "modules": "longwire"
     },
+    "cli/mcp": {
+      "title": "mcp",
+      "version": "1.0.0",
+      "kind": "cli",
+      "bundle": "bundles/cli/mcp.hibr",
+      "sha256": "495bff37c83b4a2fa881432ebf2f6d479469a278af8899e33b03a312dfeecd3e",
+      "about": "Serve a script's tools to MCP clients, over stdio or HTTP, with roles\n\nserve a script's tools to Model Context Protocol clients (MCP revision 2025-11-25), over stdio or Streamable HTTP, with roles.\n\n  mcp serve stdio --tools FILE [--role ROLE] [common options]   mcp serve http  --tools FILE --listen [ADDR:]PORT --tokens DIR                   [--tls CERT KEY] [--path /mcp] [--cap N] [--origin URL]...                   [--max-body BYTES] [common options]   mcp tools --tools FILE [--role ROLE]     print tools/list as JSON",
+      "licence": "GPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "mcp",
+      "hibr": "0.99.568"
+    },
     "cli/pbr": {
       "title": "pbr",
       "version": "0.1.0",
@@ -2723,6 +2735,18 @@
       "author": "Omar Sakka",
       "name": "longwire-switchboard",
       "modules": "longwire"
+    },
+    "mcp": {
+      "title": "mcp",
+      "version": "1.0.0",
+      "kind": "cli",
+      "bundle": "bundles/cli/mcp.hibr",
+      "sha256": "495bff37c83b4a2fa881432ebf2f6d479469a278af8899e33b03a312dfeecd3e",
+      "about": "Serve a script's tools to MCP clients, over stdio or HTTP, with roles\n\nserve a script's tools to Model Context Protocol clients (MCP revision 2025-11-25), over stdio or Streamable HTTP, with roles.\n\n  mcp serve stdio --tools FILE [--role ROLE] [common options]   mcp serve http  --tools FILE --listen [ADDR:]PORT --tokens DIR                   [--tls CERT KEY] [--path /mcp] [--cap N] [--origin URL]...                   [--max-body BYTES] [common options]   mcp tools --tools FILE [--role ROLE]     print tools/list as JSON",
+      "licence": "GPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "mcp",
+      "hibr": "0.99.568"
     },
     "pbr": {
       "title": "pbr",
