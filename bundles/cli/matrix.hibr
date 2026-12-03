@@ -167,6 +167,7 @@ fn mx_call(method, path, body = "", int tmo = 60) {
 		if [ "$MX_CODE" = 401 ] && [ "$renewed" = 0 ] && [[ $MX_BODY == *M_UNKNOWN_TOKEN* ]]; then
 			if [ "$MX_MODE" = password ]; then
 				renewed=1
+				mx_adopt && continue
 				mx_log "the server no longer knows this session; logging in again"
 				mx_login && continue
 			fi
@@ -200,6 +201,21 @@ fn mx_savesession() {
 	mkdir -p "$MX_STATE"
 	( umask 077; printf '%s\n' "$j" > "$f.tmp" ) || mx_die "cannot write $f"
 	mv -f "$f.tmp" "$f"
+}
+
+# Another process sharing the session file may already have logged in
+# again: take its token rather than log in over it.
+fn mx_adopt() {
+	local -A s
+	local f=$MX_STATE/session.json
+
+	[ -r "$f" ] && json parse s < "$f" 2> /dev/null || return 1
+	[ "${s["homeserver"]-}" = "$MX_HS" ] && [ -n "${s["access_token"]-}" ] || return 1
+	[ "${s["access_token"]}" != "$MX_TOKEN" ] || return 1
+	MX_TOKEN=${s["access_token"]}
+	MX_USER=${s["user_id"]-}
+	MX_DEVICE=${s["device_id"]-}
+	mx_log "another process renewed the session; using its token"
 }
 
 # Password login, keeping the device a kept session already has.
@@ -308,28 +324,34 @@ fn mx_print(rid, ev) {
 
 fn mx_send(...argv) {
 	local -A c r
-	local room="" text="" have=0 notice=0 reply="" thread="" a i rid er j w
+	local room="" text="" have=0 notice=0 reply="" thread="" a i rid er j w opts=1 rset=0 tset=0
+	local use="usage: matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]"
 
+	# Only an exact option is one: a text may begin with a dash (a list).
 	for ((i = 0; i < ${#argv[@]}; i++)); do
 		a=${argv[i]}
-		case $a in
-		--notice) notice=1 ;;
-		--reply) i=$((i + 1)); reply=${argv[i]-} ;;
-		--reply=*) reply=${a#--reply=} ;;
-		--thread) i=$((i + 1)); thread=${argv[i]-} ;;
-		--thread=*) thread=${a#--thread=} ;;
-		-) [ -n "$room" ] && [ "$have" = 0 ] || mx_die "usage: matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]" 2
-			text=$(< /dev/stdin); have=1 ;;
-		-*) mx_die "send: unknown option $a" 2 ;;
-		*)
-			if [ -z "$room" ]; then room=$a
-			elif [ "$have" = 0 ]; then text=$a; have=1
-			else mx_die "send: one TEXT only (quote it)" 2
-			fi
-			;;
-		esac
+		if [ "$opts" = 1 ]; then
+			case $a in
+			--) opts=0; continue ;;
+			--notice) notice=1; continue ;;
+			--reply) i=$((i + 1)); reply=${argv[i]-}; rset=1; continue ;;
+			--reply=*) reply=${a#--reply=}; rset=1; continue ;;
+			--thread) i=$((i + 1)); thread=${argv[i]-}; tset=1; continue ;;
+			--thread=*) thread=${a#--thread=}; tset=1; continue ;;
+			esac
+		fi
+		if [ -z "$room" ]; then
+			room=$a
+		elif [ "$have" = 0 ]; then
+			if [ "$a" = - ]; then text=$(< /dev/stdin); else text=$a; fi
+			have=1
+		else
+			mx_die "send: one TEXT only (quote it); $a is a second" 2
+		fi
 	done
-	[ -n "$room" ] && [ "$have" = 1 ] || mx_die "usage: matrix send ROOM TEXT [--notice] [--reply EVENT] [--thread ROOT]" 2
+	[ -n "$room" ] && [ "$have" = 1 ] || mx_die "$use" 2
+	[ "$rset" = 0 ] || [ -n "$reply" ] || mx_die "send: --reply wants an event id" 2
+	[ "$tset" = 0 ] || [ -n "$thread" ] || mx_die "send: --thread wants the thread root's event id" 2
 	[ -n "$text" ] || mx_die "send: the text is empty" 2
 	mx_session
 	rid := mx_room "$room"
@@ -520,20 +542,30 @@ fn mx_watch(...argv) {
 			back=$((back * 2)); [ "$back" -gt 60 ] && back=60
 			continue
 		fi
-		back=1
+		local gapbad=0
 		for id in "${ids[@]}"; do
 			n := json len r ".rooms.join[$id].timeline.events" 2> /dev/null || n=0
 			[[ $n =~ ^[0-9]+$ ]] || n=0
 			lim := json get r ".rooms.join[$id].timeline.limited" 2> /dev/null || lim=false
 			prev := json get r ".rooms.join[$id].timeline.prev_batch" 2> /dev/null || prev=""
 			if [ "$lim" = true ] && [ -n "$prev" ]; then
-				mx_gap "$id" "$since" "$prev"
+				if ! mx_gap "$id" "$since" "$prev"; then
+					gapbad=1
+					continue
+				fi
 			fi
 			for ((i = 0; i < n; i++)); do
 				x := json get r ".rooms.join[$id].timeline.events[$i]"
 				mx_print "$id" "$x"
 			done
 		done
+		if [ "$gapbad" = 1 ]; then
+			mx_log "the position is kept where it was, so the gap is asked for again in ${back}s"
+			sleepms $((back * 1000))
+			back=$((back * 2)); [ "$back" -gt 60 ] && back=60
+			continue
+		fi
+		back=1
 		since=${r["next_batch"]}
 		printf '%s\n' "$since" > "$sfile.tmp" && mv -f "$sfile.tmp" "$sfile" ||
 			mx_log "cannot write the position to $sfile"
