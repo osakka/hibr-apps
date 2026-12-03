@@ -50,7 +50,7 @@
 # tools/list_changed, OAuth metadata, batches, resumable streams.
 
 # What the catalogue reads before it fetches this.
-app mcp "Serve a script's tools to MCP clients, over stdio or HTTP, with roles" 1.0.0
+app mcp "Serve a script's tools to MCP clients, over stdio or HTTP, with roles" 1.0.1
 
 strict
 need sys
@@ -187,6 +187,15 @@ fn mcp_arg(tool, name, type, ...rest) {
 		*) mcp_die "mcp_arg $tool $name: unknown option $a" 2 ;;
 		esac
 	done
+	[ -n "${MCPADF["$k"]-}" ] || return 0
+	local -A dv
+	case $type in
+	string) return 0 ;;
+	integer) [[ ${MCPADF["$k"]} =~ ^-?[0-9]{1,18}$ ]] && return 0 ;;
+	*) json parse dv "{\"v\":${MCPADF["$k"]}}" 2> /dev/null &&
+		[ "$(json type dv .v)" = "${type/integer/number}" ] && return 0 ;;
+	esac
+	mcp_die "mcp_arg $tool $name: --default ${MCPADF["$k"]} is not of type $type" 2
 }
 
 fn mcp_idle(minutes) {
@@ -330,6 +339,12 @@ fn mcp_list(role) {
 					es+=",$j"
 				done
 				p+=",\"enum\":[${es#,}]"
+			fi
+			if [ -n "${MCPADF["$k"]-}" ]; then
+				case ${MCPAT["$k"]} in
+				string) j := mcp_jstr "${MCPADF["$k"]}"; p+=",\"default\":$j" ;;
+				*) p+=",\"default\":${MCPADF["$k"]}" ;;
+				esac
 			fi
 			[ -n "${MCPAMIN["$k"]-}" ] && p+=",\"minimum\":${MCPAMIN["$k"]}"
 			[ -n "${MCPAMAX["$k"]-}" ] && p+=",\"maximum\":${MCPAMAX["$k"]}"
@@ -970,12 +985,13 @@ fn mcp_http() {
 
 	[[ $port =~ ^[0-9]+$ ]] || mcp_die "--listen wants [ADDR:]PORT" 2
 	[ -d "$MCP_TOKENS" ] || mcp_die "--tokens $MCP_TOKENS is not a folder" 2
-	local f m n=0
+	local f b m n=0
 	for f in "$MCP_TOKENS"/*.*; do
 		[ -f "$f" ] || continue
+		b=${f##*/}
 		m=$(stat -c %a "$f" 2> /dev/null)
-		if [ "${f##*/}" != "${f##*/all.}" ]; then
-			mcp_log "token file ${f##*/}: the role all is stdio's, never a token's; refused"
+		if [ "${b%%.*}" = all ]; then
+			mcp_log "token file $b: the role all is stdio's, never a token's; refused"
 		elif [ "$m" = 600 ] || [ "$m" = 400 ]; then
 			n=$((n + 1))
 		else

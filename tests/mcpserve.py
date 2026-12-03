@@ -194,6 +194,9 @@ m = s.until("L")
 tools = {t["name"]: t for t in (m or {}).get("result", {}).get("tools", [])}
 check("tools/list on stdio offers every tool (role all), in the order declared",
       list(tools) == ["add", "pick", "slow", "pic", "data", "fail", "noisy"], list(tools))
+check("a default is in the schema, so the client knows it",
+      tools.get("pick", {}).get("inputSchema", {}).get("properties", {}).get("note", {}).get("default") == "none",
+      tools.get("pick"))
 a = tools.get("add", {})
 check("an inputSchema is built from mcp_arg: types, required, bounds, descriptions, no extras",
       a.get("inputSchema") == {"type": "object", "properties": {
@@ -398,6 +401,12 @@ def sse(b):
 
 
 h = Http()
+h.err.flush()
+start = open(h.err.name).read()
+check("HTTP: at start the log names the loose and all.* token files, and only those",
+      "token file read.loose is mode 644" in start and "token file all.root: the role all" in start
+      and "token file act." not in start and "token file read.rev" not in start
+      and "no usable token" not in start, start)
 st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 0, "method": "server/discover"}, extra={"MCP-Protocol-Version": "2026-07-28"})
 check("HTTP: server/discover is a 200 carrying -32601, before any session",
       st == 200 and json.loads(b)["error"]["code"] == -32601, (st, b))
@@ -574,6 +583,9 @@ check("a tool declared twice is refused at start", r.returncode == 2 and b"decla
 open(bad, "w").write('mcp_tool add t --description d\n')
 r = subprocess.run([HIBR, MCP, "tools", "--tools", bad], capture_output=True, env=ENV, timeout=20)
 check("a tools file without mcp_server is refused at start", r.returncode == 2 and b"mcp_server" in r.stderr, r.stderr)
+open(bad, "w").write('mcp_server x 1\nmcp_tool t h --description d\nmcp_arg t n integer --default ten\n')
+r = subprocess.run([HIBR, MCP, "tools", "--tools", bad], capture_output=True, env=ENV, timeout=20)
+check("a default not of its argument's type is refused at start", r.returncode == 2 and b"not of type integer" in r.stderr, r.stderr)
 
 for p in STARTED:
     if p.poll() is None:
