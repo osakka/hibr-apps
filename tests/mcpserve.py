@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+# The mcp cli (bundles/cli/mcp.hibr) as a client sees it: stdio and
+# Streamable HTTP, MCP 2025-11-25, driven message by message. Not named
+# mcp.py: the Python MCP SDK installs a package of that name.
+#
+#   HIBR=/path/to/hibr python3 tests/mcpserve.py [mcp.hibr]
+import base64, http.client, json, os, select, signal, socket, ssl, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MCP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "bundles", "cli", "mcp.hibr")
+MCP = os.path.abspath(MCP)
+HIBR = os.environ.get("HIBR", "hibr")
+SLOW = 4 if os.environ.get("ASAN_OPTIONS") else 1
+FAILS = []
+N = [0]
+TMP = tempfile.mkdtemp(prefix="mcpserve.")
+ENV = dict(os.environ, HOME=TMP, XDG_CONFIG_HOME=TMP + "/c", XDG_STATE_HOME=TMP + "/s",
+           XDG_DATA_HOME=TMP + "/d", TMPDIR=TMP)
+STARTED = []
+
+
+def check(what, ok, detail=None):
+    N[0] += 1
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        FAILS.append(what)
+        if detail is not None:
+            print("     ", str(detail)[:600])
+
+
+TOOLS = os.path.join(TMP, "tools.hibr")
+open(TOOLS, "w").write(r'''
+mcp_server demo 1.0.0 --title "Demo" --instructions "Tools for the suite"
+mcp_tool add t_add --description "Add two whole numbers" --read-only --idempotent
+mcp_arg add a integer --required --min 0 --description "the first"
+mcp_arg add b integer --required --max 1000
+mcp_tool pick t_pick --description "Pick a colour" --role act
+mcp_arg pick colour string --required --enum red,green
+mcp_arg pick note string --pattern "^[a-z]*$" --default none
+mcp_tool slow t_slow --description "Count to n tenths, cancellable" --role act
+mcp_arg slow n integer --required
+mcp_tool pic t_pic --description "A picture and a word"
+mcp_tool data t_data --description "Structured content"
+mcp_tool fail t_fail --description "Fails three ways"
+mcp_arg fail how string --required --enum status,error,shell
+mcp_tool noisy t_noisy --description "Prints to stdout"
+mcp_on open t_open
+mcp_on close t_close
+calls=0
+fn t_open() { echo "hook open $MCP_SESSION" >&2; }
+fn t_close() { echo "hook close $MCP_SESSION" >&2; }
+fn t_add() { calls=$((calls + 1)); mcp_text "$(( MCP_ARGS["a"] + MCP_ARGS["b"] )) call=$calls role=$MCP_ROLE token=$MCP_TOKEN_NAME client=$MCP_CLIENT"; }
+fn t_pick() { mcp_text "${MCP_ARGS["colour"]}/${MCP_ARGS["note"]}"; }
+fn t_slow() {
+	local i
+	for ((i = 1; i <= MCP_ARGS["n"]; i++)); do
+		mcp_cancelled && { echo "saw cancel" >&2; return 0; }
+		mcp_progress "$i" "${MCP_ARGS["n"]}" "step $i"
+		sleepms 100
+	done
+	mcp_text "counted ${MCP_ARGS["n"]}"
+}
+fn t_pic() { mcp_image "$PIC"; mcp_text "word"; }
+fn t_data() { mcp_json '{"n":3,"s":"x y"}'; }
+fn t_fail() {
+	case ${MCP_ARGS["how"]} in
+	status) return 4 ;;
+	error) mcp_error "it went wrong"; return 0 ;;
+	shell) local x; x=$(( 1 / 0 )); mcp_text "after" ;;
+	esac
+}
+fn t_noisy() { echo "this must not reach the client"; printf 'nor this\n'; mcp_text "quiet"; }
+''')
+PIC = os.path.join(TMP, "pic.png")
+PICBYTES = os.urandom(2300000)
+open(PIC, "wb").write(PICBYTES)
+ENV["PIC"] = PIC
+
+
+def sessions():
+    out = []
+    for p in os.listdir("/proc"):
+        if not p.isdigit():
+            continue
+        try:
+            c = open("/proc/%s/cmdline" % p, "rb").read().split(b"\0")
+        except OSError:
+            continue
+        if b"_session" in c and any(x.startswith(TMP.encode()) for x in c):
+            out.append(int(p))
+    return out
+
+
+# --- stdio
+
+class Stdio:
+    def __init__(self, *extra):
+        self.p = subprocess.Popen([HIBR, MCP, "serve", "stdio", "--tools", TOOLS] + list(extra),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV)
+        STARTED.append(self.p)
+        self.buf = b""
+        self.got = []
+
+    def send(self, msg):
+        self.p.stdin.write((json.dumps(msg) if not isinstance(msg, str) else msg).encode() + b"\n")
+        self.p.stdin.flush()
+
+    def line(self, timeout):
+        end = time.time() + timeout * SLOW
+        while b"\n" not in self.buf:
+            left = end - time.time()
+            if left <= 0:
+                return None
+            r, _, _ = select.select([self.p.stdout], [], [], left)
+            if not r:
+                return None
+            d = os.read(self.p.stdout.fileno(), 1 << 20)
+            if not d:
+                return None
+            self.buf += d
+        l, self.buf = self.buf.split(b"\n", 1)
+        m = json.loads(l)
+        self.got.append(m)
+        return m
+
+    def until(self, rid, timeout=10):
+        while True:
+            for m in self.got:
+                if m.get("id") == rid:
+                    self.got.remove(m)
+                    return m
+            if self.line(timeout) is None:
+                return None
+
+    def call(self, rid, name, args=None, meta=None):
+        p = {"name": name}
+        if args is not None:
+            p["arguments"] = args
+        if meta:
+            p["_meta"] = meta
+        self.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": p})
+
+    def close(self):
+        self.p.stdin.close()
+        try:
+            self.p.wait(20 * SLOW)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+        err = self.p.stderr.read().decode(errors="replace")
+        rest = self.buf + self.p.stdout.read()
+        return err, rest
+
+
+INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "suite", "version": "1"}}}
+
+
+def text(m):
+    try:
+        return m["result"]["content"][-1]["text"]
+    except Exception:
+        return None
+
+
+def iserr(m):
+    return m is not None and m.get("result", {}).get("isError") is True
+
+
+s = Stdio()
+s.send({"jsonrpc": "2.0", "id": 0, "method": "server/discover"})
+m = s.until(0)
+check("server/discover is -32601, so a newer client falls back to initialize",
+      m and m.get("error", {}).get("code") == -32601, m)
+s.send(INIT)
+m = s.until(1)
+r = (m or {}).get("result", {})
+check("initialize answers 2025-11-25, tools, the server's name, title and instructions",
+      r.get("protocolVersion") == "2025-11-25" and r.get("capabilities") == {"tools": {}}
+      and r.get("serverInfo") == {"name": "demo", "version": "1.0.0", "title": "Demo"}
+      and r.get("instructions") == "Tools for the suite", m)
+s.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+s.send({"jsonrpc": "2.0", "id": "L", "method": "tools/list"})
+m = s.until("L")
+tools = {t["name"]: t for t in (m or {}).get("result", {}).get("tools", [])}
+check("tools/list on stdio offers every tool (role all), in the order declared",
+      list(tools) == ["add", "pick", "slow", "pic", "data", "fail", "noisy"], list(tools))
+a = tools.get("add", {})
+check("an inputSchema is built from mcp_arg: types, required, bounds, descriptions, no extras",
+      a.get("inputSchema") == {"type": "object", "properties": {
+          "a": {"type": "integer", "description": "the first", "minimum": 0},
+          "b": {"type": "integer", "maximum": 1000}},
+          "required": ["a", "b"], "additionalProperties": False}
+      and a.get("annotations") == {"readOnlyHint": True, "idempotentHint": True}, a)
+p = tools.get("pick", {}).get("inputSchema", {}).get("properties", {})
+check("enum and pattern reach the schema", p.get("colour", {}).get("enum") == ["red", "green"]
+      and p.get("note", {}).get("pattern") == "^[a-z]*$", p)
+
+s.call(2, "add", {"a": 2, "b": 3})
+m = s.until(2)
+check("a call reaches its handler with MCP_ARGS, role all, no token, the client's name",
+      text(m) == "5 call=1 role=all token= client=suite" and m["result"]["isError"] is False, m)
+s.call(3, "add", {"a": 2, "b": 3})
+check("the session keeps its state between calls", text(s.until(3)) == "5 call=2 role=all token= client=suite")
+for rid, args, why in ((4, {"a": -1, "b": 1}, "a must be at least 0"),
+                       (5, {"a": 1, "b": 1001}, "b must be at most 1000"),
+                       (6, {"a": 1}, "b is required"),
+                       (7, {"a": "1", "b": 1}, "a must be an integer"),
+                       (8, {"a": 1.5, "b": 1}, "a must be an integer"),
+                       (9, {"a": 1, "b": 1, "c": 1}, "unknown argument c")):
+    m = s.until(rid) if s.call(rid, "add", args) is None else None
+    check("invalid arguments are a tool error the model can read, not a protocol error: " + why,
+          iserr(m) and text(m) == "invalid arguments: " + why, m)
+s.call(10, "pick", {"colour": "blue"})
+check("an enum refuses a value outside it", text(s.until(10)) == "invalid arguments: colour must be one of red,green")
+s.call(11, "pick", {"colour": "red", "note": "A1"})
+check("a pattern refuses what it does not match", iserr(s.until(11)))
+s.call(12, "pick", {"colour": "red"})
+check("a default fills an argument not given", text(s.until(12)) == "red/none")
+s.call(13, "nope", {})
+m = s.until(13)
+check("an unknown tool is a protocol error, -32602", m and m.get("error", {}).get("code") == -32602, m)
+s.call(14, "fail", {"how": "status"})
+m = s.until(14)
+check("a handler that fails says so as isError with its status", iserr(m) and "status 4" in text(m), m)
+s.call(15, "fail", {"how": "error"})
+m = s.until(15)
+check("mcp_error is isError with its text", iserr(m) and text(m) == "it went wrong", m)
+s.call(16, "fail", {"how": "shell"})
+m = s.until(16)
+check("an arithmetic error inside a handler is kept to its command, as try does: the session lives on",
+      m is not None and text(m) == "after", m)
+s.call(17, "add", {"a": 1, "b": 1})
+check("... the next call still answers, in the same state", text(s.until(17)) == "2 call=3 role=all token= client=suite")
+s.call(18, "noisy")
+m = s.until(18)
+check("a handler's stdout never reaches the protocol", text(m) == "quiet", m)
+s.call(19, "data")
+m = s.until(19)
+check("mcp_json is structuredContent, mirrored as a text item",
+      m and m["result"].get("structuredContent") == {"n": 3, "s": "x y"}
+      and json.loads(text(m)) == {"n": 3, "s": "x y"}, m)
+t0 = time.time()
+s.call(20, "pic")
+m = s.until(20, 30)
+c = (m or {}).get("result", {}).get("content", [{}, {}])
+check("a 2.3 MB image arrives whole, as one line, with its mime type and a text after it",
+      c[0].get("type") == "image" and c[0].get("mimeType") == "image/png"
+      and base64.b64decode(c[0].get("data", "")) == PICBYTES and c[1] == {"type": "text", "text": "word"},
+      (time.time() - t0, str(m)[:200]))
+s.call(21, "slow", {"n": 30}, {"progressToken": "tk"})
+s.line(5)
+s.send({"jsonrpc": "2.0", "id": 22, "method": "ping"})
+m = s.until(22, 3)
+check("a ping is answered while a call runs", m == {"jsonrpc": "2.0", "id": 22, "result": {}}, m)
+prog = [x for x in s.got if x.get("method") == "notifications/progress"]
+check("progress reaches the client with the token, a total and a message, increasing",
+      prog and prog[0]["params"]["progressToken"] == "tk" and prog[0]["params"]["total"] == 30
+      and prog[0]["params"]["message"].startswith("step ")
+      and [x["params"]["progress"] for x in prog] == sorted(x["params"]["progress"] for x in prog), prog[:2])
+s.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 21, "reason": "x"}})
+s.call(23, "add", {"a": 0, "b": 0})
+m = s.until(23, 10)
+check("a cancelled call is never answered, and the next call goes on",
+      text(m) == "0 call=4 role=all token= client=suite"
+      and not any(x.get("id") == 21 for x in s.got), s.got[-3:])
+s.send("{not json")
+m = s.line(5)
+check("a line that is not JSON is a parse error, -32700", m and m.get("error", {}).get("code") == -32700, m)
+err, rest = s.close()
+check("at the end of input the session closes, its close hook runs, and nothing is left",
+      s.p.returncode == 0 and "hook close" in err and sessions() == [], (s.p.returncode, err[-300:], sessions()))
+audit = [l for l in err.splitlines() if l.startswith("mcp: call ")]
+check("one audit line per call, key=value, no argument values",
+      len(audit) == 21 and all(" role=all token=- session=" in l and " tool=" in l and " ms=" in l for l in audit)
+      and not any("1001" in l or "blue" in l for l in audit), audit[:3])
+check("the audit says ok, error, refused and cancelled where each happened",
+      {l.split("result=")[1] for l in audit} == {"ok", "error", "refused", "cancelled"}
+      and sum("tool=slow" in l and "result=cancelled" in l for l in audit) == 1, audit)
+check("nothing on stdout but protocol lines", rest.strip() == b"" and "this must not reach" in err, rest[:200])
+
+s = Stdio("--call-timeout", "1")
+s.send(INIT)
+s.until(1)
+s.call(2, "add", {"a": 1, "b": 1})
+s.until(2)
+s.call(3, "slow", {"n": 60})
+s.call(4, "add", {"a": 1, "b": 1})
+m3 = s.until(3, 10)
+m4 = s.until(4, 10)
+check("a call past --call-timeout is isError 'timed out'", iserr(m3) and "timed out after 1 s" in text(m3), m3)
+check("a call queued behind it goes to the new session, whose state started again",
+      text(m4) == "2 call=1 role=all token= client=suite", m4)
+err, _ = s.close()
+check("the timeout is audited, and the new session ran its open hook",
+      "tool=slow ms=1000 result=timeout" in err and err.count("hook open") == 2, err[-500:])
+
+s = Stdio()
+s.send(INIT)
+s.until(1)
+s.p.send_signal(signal.SIGTERM)
+try:
+    s.p.wait(5 * SLOW)
+except subprocess.TimeoutExpired:
+    pass
+err, _ = s.close()
+time.sleep(0.5)
+check("stdio: TERM while it waits for input stops it, closing the session with its hook",
+      "mcp: stopped" in err and "hook close" in err and sessions() == [], (s.p.returncode, err[-300:], sessions()))
+
+# --- HTTP
+
+TOK = os.path.join(TMP, "tokens")
+os.mkdir(TOK, 0o700)
+for name, val, mode in (("act.disp", "tok-act", 0o600), ("read.rev", "tok-read", 0o600),
+                        ("read.loose", "tok-loose", 0o644), ("act.two", "tok-two", 0o400)):
+    f = os.path.join(TOK, name)
+    open(f, "w").write(val + "\n")
+    os.chmod(f, mode)
+
+
+def freeport():
+    x = socket.socket()
+    x.bind(("127.0.0.1", 0))
+    n = x.getsockname()[1]
+    x.close()
+    return n
+
+
+class Http:
+    def __init__(self, *extra, tls=None):
+        self.port = freeport()
+        args = [HIBR, MCP, "serve", "http", "--tools", TOOLS, "--listen", "127.0.0.1:%d" % self.port,
+                "--tokens", TOK, "--cap", "2", "--max-body", "4096", "--origin", "https://ok.example"] + list(extra)
+        if tls:
+            args += ["--tls", tls[0], tls[1]]
+        self.err = open(os.path.join(TMP, "http.%d.err" % self.port), "w+")
+        self.p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.err, env=ENV)
+        STARTED.append(self.p)
+        self.ctx = None
+        if tls:
+            self.ctx = ssl.create_default_context(cafile=tls[0])
+        end = time.time() + 10 * SLOW
+        while time.time() < end:
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+
+    def req(self, method, body=None, tok="tok-act", sid=None, extra=None, raw=None):
+        if self.ctx:
+            c = http.client.HTTPSConnection("localhost", self.port, context=self.ctx, timeout=30 * SLOW)
+        else:
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30 * SLOW)
+        h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+             "MCP-Protocol-Version": "2025-11-25"}
+        if tok:
+            h["Authorization"] = "Bearer " + tok
+        if sid:
+            h["Mcp-Session-Id"] = sid
+        if extra:
+            h.update(extra)
+        data = raw if raw is not None else (json.dumps(body) if body is not None else None)
+        c.request(method, "/mcp", body=data, headers=h)
+        r = c.getresponse()
+        b = r.read().decode()
+        hd = {k.lower(): v for k, v in r.getheaders()}
+        c.close()
+        return r.status, hd, b
+
+    def init(self, tok="tok-act"):
+        st, hd, b = self.req("POST", INIT, tok=tok)
+        return st, hd.get("mcp-session-id"), b
+
+    def stop(self):
+        self.p.send_signal(signal.SIGTERM)
+        try:
+            self.p.wait(10 * SLOW)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+        self.err.seek(0)
+        return self.err.read()
+
+
+def sse(b):
+    return [json.loads(l[5:]) for l in b.splitlines() if l.startswith("data:")]
+
+
+h = Http()
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 0, "method": "server/discover"}, extra={"MCP-Protocol-Version": "2026-07-28"})
+check("HTTP: server/discover is a 200 carrying -32601, before any session",
+      st == 200 and json.loads(b)["error"]["code"] == -32601, (st, b))
+check("HTTP: no token is 401 with WWW-Authenticate: Bearer",
+      h.req("POST", INIT, tok=None)[0] == 401 and h.req("POST", INIT, tok=None)[1].get("www-authenticate") == "Bearer")
+check("HTTP: a wrong token is 401", h.req("POST", INIT, tok="nope")[0] == 401)
+check("HTTP: a token in a file others can read is refused", h.req("POST", INIT, tok="tok-loose")[0] == 401)
+st, sid, b = h.init()
+check("HTTP: initialize mints a 32-hex Mcp-Session-Id", st == 200 and sid and len(sid) == 32
+      and json.loads(b)["result"]["protocolVersion"] == "2025-11-25", (st, sid, b[:100]))
+st, rsid, b = h.init("tok-read")
+lst = lambda tok, sid: [t["name"] for t in json.loads(h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, tok=tok, sid=sid)[2])["result"]["tools"]]
+check("HTTP: tools/list is scoped by role", lst("tok-act", sid) == ["add", "pick", "slow", "pic", "data", "fail", "noisy"]
+      and lst("tok-read", rsid) == ["add", "pic", "data", "fail", "noisy"])
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 1}}}, tok="tok-read", sid=rsid)
+check("HTTP: a role cannot call a tool not offered to it (-32602)", sse(b) and sse(b)[0]["error"]["code"] == -32602, b)
+check("HTTP: a session belongs to its token: another token's id is 404",
+      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-read", sid=sid)[0] == 404)
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "add", "arguments": {"a": 40, "b": 2}}}, sid=sid)
+ev = sse(b)
+check("HTTP: a call answers as an event stream with the result, and its handler sees the token's name",
+      st == 200 and hd.get("content-type") == "text/event-stream" and ev
+      and ev[-1]["result"]["content"][0]["text"] == "42 call=1 role=act token=disp client=suite", (st, hd, b[:300]))
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 3}, "_meta": {"progressToken": 9}}}, sid=sid)
+ev = sse(b)
+check("HTTP: progress arrives in the stream before the result",
+      [e.get("method") for e in ev] == ["notifications/progress"] * 3 + [None]
+      and ev[0]["params"]["progressToken"] == 9 and ev[-1]["result"]["content"][0]["text"] == "counted 3", ev)
+check("HTTP: a request after initialize with no session id is 400",
+      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"})[0] == 400)
+check("HTTP: an unknown session id is 404",
+      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, sid="0" * 32)[0] == 404)
+check("HTTP: an Origin not allowed is 403, an allowed one is served",
+      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, sid=sid, extra={"Origin": "http://evil"})[0] == 403
+      and h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, sid=sid, extra={"Origin": "https://ok.example"})[0] == 200)
+check("HTTP: a body over --max-body is 413", h.req("POST", raw="x" * 5000, sid=sid)[0] == 413)
+check("HTTP: an unknown MCP-Protocol-Version is 400",
+      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, sid=sid, extra={"MCP-Protocol-Version": "1999-01-01"})[0] == 400)
+check("HTTP: a body that is not JSON is 400 with -32700",
+      (lambda r: r[0] == 400 and json.loads(r[2])["error"]["code"] == -32700)(h.req("POST", raw="{x", sid=sid)))
+check("HTTP: a notification is 202", h.req("POST", {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid=sid)[0] == 202)
+check("HTTP: GET is 405 (no server stream in v1)", h.req("GET", sid=sid)[0] == 405)
+check("HTTP: --cap 2 refuses a third live session for one token with 429, not another token's",
+      h.init()[0] == 200 and h.init()[0] == 429 and h.init("tok-two")[0] == 200)
+# a cancel while a call streams, from a second connection
+c = http.client.HTTPConnection("127.0.0.1", h.port, timeout=30 * SLOW)
+c.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 50}, "_meta": {"progressToken": 1}}}),
+          headers={"Authorization": "Bearer tok-act", "Mcp-Session-Id": sid, "Content-Type": "application/json"})
+r = c.getresponse()
+first = r.fp.readline()
+t0 = time.time()
+st2 = h.req("POST", {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 6}}, sid=sid)[0]
+rest = r.read().decode()
+c.close()
+check("HTTP: a cancel on another connection ends a streaming call with no result",
+      st2 == 202 and first.startswith(b"event:") and '"id":6' not in rest and time.time() - t0 < 4 * SLOW, (st2, rest[-200:]))
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "add", "arguments": {"a": 1, "b": 1}}}, sid=sid)
+check("... and the session's next call is answered", sse(b) and "2 call=2 role=act" in sse(b)[-1]["result"]["content"][0]["text"], b)
+check("HTTP: DELETE ends a session; its id is then 404",
+      h.req("DELETE", tok="tok-read", sid=rsid)[0] == 200 and (time.sleep(0.5) or h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-read", sid=rsid)[0]) == 404)
+os.unlink(os.path.join(TOK, "act.two"))
+check("HTTP: deleting a token file revokes it at the next request",
+      h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-two")[0] == 401)
+n = len(sessions())
+err = h.stop()
+time.sleep(0.5)
+check("HTTP: TERM stops the server, closing every session with its close hook",
+      h.p.returncode == 0 and "mcp: stopped" in err and err.count("hook close") >= n - 1 and sessions() == [],
+      (h.p.returncode, n, sessions(), err[-400:]))
+check("HTTP: the loose token file is named once, at start", err.count("read.loose") == 1, err[:300])
+check("HTTP: the audit carries role and token name",
+      "role=act token=disp" in err and "role=read token=rev" in err and "result=refused" in err, err[-600:])
+
+# a session outlives a server that is killed outright by no more than its watch
+h = Http()
+st, sid, b = h.init()
+h.p.kill()
+h.p.wait()
+end = time.time() + 40 * SLOW
+while sessions() and time.time() < end:
+    time.sleep(0.5)
+check("a session whose server was killed closes itself within its watch", sessions() == [], sessions())
+
+# TLS
+key, crt, other = (os.path.join(TMP, x) for x in ("k.pem", "c.pem", "o.pem"))
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "2",
+                "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], capture_output=True)
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", other + ".key", "-out", other,
+                "-days", "2", "-subj", "/CN=other"], capture_output=True)
+open(os.path.join(TOK, "act.two"), "w").write("tok-two\n")
+os.chmod(os.path.join(TOK, "act.two"), 0o600)
+h = Http(tls=(crt, key))
+st, sid, b = h.init()
+check("TLS: initialize over --tls", st == 200 and sid, (st, b[:200]))
+st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "pic"}}, sid=sid)
+c = sse(b)[-1]["result"]["content"] if sse(b) else [{}]
+check("TLS: a 2.3 MB image arrives whole", base64.b64decode(c[0].get("data", "")) == PICBYTES, (st, b[:200]))
+try:
+    x = http.client.HTTPSConnection("localhost", h.port, context=ssl.create_default_context(cafile=other), timeout=10)
+    x.request("POST", "/mcp", body="{}")
+    x.getresponse()
+    bad = "answered"
+except ssl.SSLError:
+    bad = "refused"
+check("TLS: a client that does not trust the certificate is refused", bad == "refused", bad)
+x = socket.create_connection(("127.0.0.1", h.port), 10)
+x.sendall(b"POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
+try:
+    got = x.recv(100)
+except OSError:
+    got = b""
+x.close()
+check("TLS: plain HTTP to the TLS port gets no HTTP answer", not got.startswith(b"HTTP"), got)
+err = h.stop()
+check("TLS: TERM stops the server and closes its session", "mcp: stopped" in err and "hook close" in err
+      and sessions() == [], (h.p.returncode, err[-400:]))
+
+rc = subprocess.run([HIBR, MCP, "serve", "http", "--tools", TOOLS, "--listen", "127.0.0.1:1", "--tokens", TOK,
+                     "--tls", os.path.join(TMP, "missing.pem"), key], capture_output=True, env=ENV, timeout=20)
+check("TLS: a certificate that cannot be read stops the server at start, saying why",
+      rc.returncode != 0 and b"missing.pem" in rc.stderr, rc.stderr[-300:])
+r = subprocess.run([HIBR, MCP, "tools", "--tools", TOOLS, "--role", "read"], capture_output=True, env=ENV, timeout=20)
+check("mcp tools prints tools/list for a role", r.returncode == 0
+      and [t["name"] for t in json.loads(r.stdout)["tools"]] == ["add", "pic", "data", "fail", "noisy"], r.stdout[:200])
+bad = os.path.join(TMP, "bad.hibr")
+open(bad, "w").write('mcp_server x 1\nmcp_tool add t --description d\nmcp_tool add t --description d\n')
+r = subprocess.run([HIBR, MCP, "tools", "--tools", bad], capture_output=True, env=ENV, timeout=20)
+check("a tool declared twice is refused at start", r.returncode == 2 and b"declared twice" in r.stderr, r.stderr)
+open(bad, "w").write('mcp_tool add t --description d\n')
+r = subprocess.run([HIBR, MCP, "tools", "--tools", bad], capture_output=True, env=ENV, timeout=20)
+check("a tools file without mcp_server is refused at start", r.returncode == 2 and b"mcp_server" in r.stderr, r.stderr)
+
+for p in STARTED:
+    if p.poll() is None:
+        p.kill()
+print("\n%d passed, %d failed" % (N[0] - len(FAILS), len(FAILS)))
+sys.exit(1 if FAILS else 0)
