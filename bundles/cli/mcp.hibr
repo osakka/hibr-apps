@@ -42,12 +42,20 @@
 # revokes it. A tool with no --role is offered to every role. On stdio the
 # role is --role (default: all).
 #
+# A token's sessions number at most --cap (4): at the cap the one used
+# longest ago and not in a call is closed for the new one, and 429 comes
+# only when all are in calls. Deleting a token file closes its sessions;
+# TERM, INT or HUP closes every session, close hooks and all. A shell error
+# that does not fail a handler is logged, not isError, as `try` does.
+#
 # One audit line per call on standard error, no argument values:
 #   mcp: call time=... role=... token=... session=... tool=... ms=... result=ok|error|cancelled|timeout|refused
 #
 # Not in this version: 2026-07-28 (server/discover answers -32601, so a
 # client falls back), resources, prompts, sampling, elicitation,
 # tools/list_changed, OAuth metadata, batches, resumable streams.
+#
+# The guide, with every example run: docs/mcp.md in hibr-apps.
 
 # What the catalogue reads before it fetches this.
 app mcp "Serve a script's tools to MCP clients, over stdio or HTTP, with roles" 1.0.1
