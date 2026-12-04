@@ -6,8 +6,10 @@ such as Claude Code can call, over **stdio** (the client starts the server)
 or over **Streamable HTTP** (one server, many clients, each with a bearer
 token and a role), with TLS when the server is not on loopback.
 
-It comes from the catalogue. It needs hibr 0.99.568 or later, and refuses an
-older one at start, saying so:
+It comes from the catalogue. It needs hibr 0.99.570 or later and Linux (it
+reads `/proc` to watch its own processes), and refuses at start, saying so,
+where either is missing. It runs no program: everything it does is hibr and
+its modules, so a machine with an empty `PATH` serves as well as any.
 
     catalogue install mcp             # yours: ~/.local/share/hibr/cli/mcp.hibr
     catalogue install --system mcp    # the machine's: /var/lib/hibr/cli/mcp.hibr
@@ -315,9 +317,11 @@ nothing else, mode 0600 (0400 is fine too). `user.alice` is the token called
 token's name is in every log line, so give each client its own:
 
 ```sh
+need bytes
+need sys
 mkdir -m 700 tokens
-head -c 24 /dev/urandom | base64 | tr -d '/+=' > tokens/user.alice
-chmod 600 tokens/user.alice
+bytes rand 24 > tokens/user.alice
+fmode -s 600 tokens/user.alice
 ```
 
 The files are read at every request:
@@ -427,7 +431,7 @@ close hook runs, when:
 - **the client ends it**: on stdio by closing standard input, over HTTP by
   `DELETE`;
 - **`--idle M` passes** with no request (off by default);
-- **its token is revoked**: at that token's next request, or within 30
+- **its token is revoked**: at that token's next request, or within 5
   seconds if none comes;
 - **the cap needs room**: a token may have `--cap` sessions (4 by default).
   When it is at the cap and starts another, its least recently used session
@@ -436,12 +440,13 @@ close hook runs, when:
   the cap. Only when every one of the token's sessions is in a call is the
   new one refused, with 429;
 - **the server stops**, on TERM, INT or HUP: every session is closed, close
-  hooks and all. If the server is killed outright, each session notices
-  within 30 seconds and ends itself.
+  hooks and all. If the server is killed outright, its sessions notice
+  within about 5 seconds and end themselves.
 
 **`--call-timeout S`** bounds one call. A call past it answers `isError`, and
 its session's process is replaced, open hook and all, because a handler
-stopped part way leaves its state unknown. The state is lost with the call,
+stopped part way leaves its state unknown. Everything the call started goes
+with it, a process it left running in the background included. The state is lost with the call,
 and the result says so. A call queued behind the one that timed out runs in
 the new process. Off by default, since a call that waits on a person, or on a
 page, may rightly take long. With `--call-timeout 4`, a 2-second call, a
@@ -470,7 +475,7 @@ anything a caller sent:
 ```text
 mcp: call time=… role=user token=alice session=… tool=add_note ms=… result=ok
 mcp: call time=… role=user token=alice session=… tool=clear_notes ms=… result=refused
-mcp: session …: wait passed 4s; its process was replaced
+mcp: session …: wait passed 4s; its processes were replaced
 mcp: call time=… role=all token=- session=… tool=wait ms=4000 result=timeout
 ```
 

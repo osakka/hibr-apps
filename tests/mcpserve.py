@@ -4,19 +4,24 @@
 # mcp.py: the Python MCP SDK installs a package of that name.
 #
 #   HIBR=/path/to/hibr python3 tests/mcpserve.py [mcp.hibr]
-import base64, http.client, json, os, select, signal, socket, ssl, subprocess, sys, tempfile, threading, time
+import base64, http.client, json, os, select, shutil, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MCP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "bundles", "cli", "mcp.hibr")
 MCP = os.path.abspath(MCP)
 HIBR = os.environ.get("HIBR", "hibr")
+HIBR = os.path.abspath(shutil.which(HIBR) or HIBR)
 SLOW = 4 if os.environ.get("ASAN_OPTIONS") else 1
 FAILS = []
 N = [0]
 TMP = tempfile.mkdtemp(prefix="mcpserve.")
 ENV = dict(os.environ, HOME=TMP, XDG_CONFIG_HOME=TMP + "/c", XDG_STATE_HOME=TMP + "/s",
            XDG_DATA_HOME=TMP + "/d", TMPDIR=TMP)
+# Every server runs on hibr alone: a program it started would be "command not
+# found", which the last check looks for in everything they logged.
+ENV["PATH"] = "/nonexistent"
 STARTED = []
+ERRS = []
 
 
 def cleanup():
@@ -54,6 +59,7 @@ mcp_tool data t_data --description "Structured content"
 mcp_tool fail t_fail --description "Fails three ways"
 mcp_arg fail how string --required --enum status,error,shell
 mcp_tool noisy t_noisy --description "Prints to stdout"
+mcp_tool hide t_hide --description "Hides a process, then hangs" --role act
 mcp_on open t_open
 mcp_on close t_close
 calls=0
@@ -80,25 +86,45 @@ fn t_fail() {
 	esac
 }
 fn t_noisy() { echo "this must not reach the client"; printf 'nor this\n'; mcp_text "quiet"; }
+fn t_hide() { ( sleepms 300000 & echo $! > "$HIDEF" ); sleepms 60000; mcp_text "never"; }
 ''')
 PIC = os.path.join(TMP, "pic.png")
 PICBYTES = os.urandom(2300000)
 open(PIC, "wb").write(PICBYTES)
 ENV["PIC"] = PIC
+HIDEF = os.path.join(TMP, "hide.pid")
+ENV["HIDEF"] = HIDEF
 
 
 def sessions():
+    """A session is a process with a server's command line that leads a
+    process group of its own and whose parent is the server's owner."""
     out = []
     for p in os.listdir("/proc"):
         if not p.isdigit():
             continue
         try:
             c = open("/proc/%s/cmdline" % p, "rb").read().split(b"\0")
+            st = open("/proc/%s/stat" % p, "rb").read()
         except OSError:
             continue
-        if b"_session" in c and any(x.startswith(TMP.encode()) for x in c):
+        f = st[st.rindex(b")") + 2:].split()
+        if MCP.encode() not in c or not any(x.startswith(TMP.encode()) for x in c) or f[0] == b"Z" or int(f[2]) != int(p):
+            continue
+        try:
+            pc = open("/proc/%d/cmdline" % int(f[1]), "rb").read().split(b"\0")
+        except OSError:
+            continue
+        if MCP.encode() in pc:
             out.append(int(p))
     return out
+
+
+def gone_to(n, secs=5):
+    end = time.time() + secs * SLOW
+    while len(sessions()) > n and time.time() < end:
+        time.sleep(0.1)
+    return len(sessions())
 
 
 # --- stdio
@@ -157,6 +183,7 @@ class Stdio:
         except subprocess.TimeoutExpired:
             self.p.kill()
         err = self.p.stderr.read().decode(errors="replace")
+        ERRS.append(err)
         rest = self.buf + self.p.stdout.read()
         return err, rest
 
@@ -193,7 +220,7 @@ s.send({"jsonrpc": "2.0", "id": "L", "method": "tools/list"})
 m = s.until("L")
 tools = {t["name"]: t for t in (m or {}).get("result", {}).get("tools", [])}
 check("tools/list on stdio offers every tool (role all), in the order declared",
-      list(tools) == ["add", "pick", "slow", "pic", "data", "fail", "noisy"], list(tools))
+      list(tools) == ["add", "pick", "slow", "pic", "data", "fail", "noisy", "hide"], list(tools))
 check("a default is in the schema, so the client knows it",
       tools.get("pick", {}).get("inputSchema", {}).get("properties", {}).get("note", {}).get("default") == "none",
       tools.get("pick"))
@@ -303,9 +330,15 @@ m4 = s.until(4, 10)
 check("a call past --call-timeout is isError 'timed out'", iserr(m3) and "timed out after 1 s" in text(m3), m3)
 check("a call queued behind it goes to the new session, whose state started again",
       text(m4) == "2 call=1 role=all token= client=suite", m4)
+s.call(5, "hide")
+m5 = s.until(5, 10)
+time.sleep(0.3)
+hp = open(HIDEF).read().strip() if os.path.exists(HIDEF) else ""
+check("a timed-out call's processes end with it, even one it hid behind ( ... & )",
+      iserr(m5) and hp.isdigit() and not os.path.exists("/proc/" + hp), (m5, hp))
 err, _ = s.close()
 check("the timeout is audited, and the new session ran its open hook",
-      "tool=slow ms=1000 result=timeout" in err and err.count("hook open") == 2, err[-500:])
+      "tool=slow ms=1000 result=timeout" in err and err.count("hook open") == 3, err[-500:])
 
 s = Stdio()
 s.send(INIT)
@@ -393,7 +426,9 @@ class Http:
         except subprocess.TimeoutExpired:
             self.p.kill()
         self.err.seek(0)
-        return self.err.read()
+        e = self.err.read()
+        ERRS.append(e)
+        return e
 
 
 def sse(b):
@@ -418,9 +453,27 @@ check("HTTP: a token file for the role all is refused (all is stdio's)", h.req("
 st, sid, b = h.init()
 check("HTTP: initialize mints a 32-hex Mcp-Session-Id", st == 200 and sid and len(sid) == 32
       and json.loads(b)["result"]["protocolVersion"] == "2025-11-25", (st, sid, b[:100]))
+pretty = '{\n  "jsonrpc": "2.0",\n  "id": 40,\n  "method": "tools/call",\n  "params": {\n    "name": "pick",\n    "arguments": {"colour": "red"}\n  }\n}\n'
+st, hd, b = h.req("POST", raw=pretty, sid=sid)
+check("HTTP: a call whose body is indented over several lines reaches its session whole",
+      sse(b) and text(sse(b)[-1]) == "red/none", (st, b[:300]))
+kc = http.client.HTTPConnection("127.0.0.1", h.port, timeout=30 * SLOW)
+kh = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+      "Authorization": "Bearer tok-act", "Mcp-Session-Id": sid}
+got = []
+for rid in ("é漢 \"q\"", 41):
+    kc.request("POST", "/mcp", body=json.dumps({"jsonrpc": "2.0", "id": rid, "method": "ping"}, ensure_ascii=False).encode(), headers=kh)
+    r = kc.getresponse()
+    try:
+        got.append(json.loads(r.read().decode()).get("id"))
+    except Exception as e:
+        got.append(repr(e))
+kc.close()
+check("HTTP: a body and an answer holding non-ASCII are counted in bytes, so the next request on the connection is read",
+      got == ["é漢 \"q\"", 41], got)
 st, rsid, b = h.init("tok-read")
 lst = lambda tok, sid: [t["name"] for t in json.loads(h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, tok=tok, sid=sid)[2])["result"]["tools"]]
-check("HTTP: tools/list is scoped by role", lst("tok-act", sid) == ["add", "pick", "slow", "pic", "data", "fail", "noisy"]
+check("HTTP: tools/list is scoped by role", lst("tok-act", sid) == ["add", "pick", "slow", "pic", "data", "fail", "noisy", "hide"]
       and lst("tok-read", rsid) == ["add", "pic", "data", "fail", "noisy"])
 st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "slow", "arguments": {"n": 1}}}, tok="tok-read", sid=rsid)
 check("HTTP: a role cannot call a tool not offered to it (-32602)", sse(b) and sse(b)[0]["error"]["code"] == -32602, b)
@@ -508,12 +561,14 @@ st, hd, b = h.req("POST", {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "p
 check("... and the session's next call is answered", sse(b) and "2 call=2 role=act" in sse(b)[-1]["result"]["content"][0]["text"], b)
 check("HTTP: DELETE ends a session; its id is then 404",
       h.req("DELETE", tok="tok-read", sid=rsid)[0] == 200 and (time.sleep(0.5) or h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-read", sid=rsid)[0]) == 404)
-os.unlink(os.path.join(TOK, "act.two"))
+# counted before the file goes: the owner's own tick closes a revoked
+# token's session too, and may do so before the request below
 n0 = len(sessions())
+os.unlink(os.path.join(TOK, "act.two"))
 st = h.req("POST", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, tok="tok-two", sid=TWO[0] if TWO else None)[0]
-time.sleep(1)
-check("HTTP: deleting a token file revokes it at the next request, and closes its session",
-      st == 401 and len(sessions()) == n0 - 1, (st, n0, len(sessions())))
+n1 = gone_to(n0 - 1)
+check("HTTP: deleting a token file revokes it: the next request is 401, and its session closes within the owner's poll",
+      st == 401 and n1 == n0 - 1, (st, n0, n1))
 n = len(sessions())
 err = h.stop()
 time.sleep(0.5)
@@ -534,6 +589,30 @@ end = time.time() + 40 * SLOW
 while sessions() and time.time() < end:
     time.sleep(0.5)
 check("a session whose server was killed closes itself within its watch", sessions() == [], sessions())
+
+# a session started again after a timeout is still its client's, and can
+# still be closed for room: at the cap, both restarted, a third gets one
+h = Http("--call-timeout", "1")
+ids = [h.init(tok="tok-cap")[1] for _ in range(2)]
+for x in ids:
+    h.req("POST", {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "hide"}}, tok="tok-cap", sid=x)
+st3 = h.init(tok="tok-cap")[0]
+check("HTTP: sessions started again after a timeout can still be closed for room: a third initialize at the cap gets one",
+      all(ids) and st3 == 200, (ids, st3))
+h.stop()
+
+# four initialize at once on one token: the owner settles them one at a time
+h = Http()
+res = []
+ths = [threading.Thread(target=lambda: res.append(h.init(tok="tok-cap")[0])) for _ in range(4)]
+for t in ths:
+    t.start()
+for t in ths:
+    t.join()
+n = gone_to(2)
+check("HTTP: four initialize at once never take a token past its cap, and none fails: each gets a session or 429",
+      len(res) == 4 and set(res) <= {200, 429} and res.count(200) >= 2 and n == 2, (res, n))
+h.stop()
 
 # TLS
 key, crt, other = (os.path.join(TMP, x) for x in ("k.pem", "c.pem", "o.pem"))
@@ -587,6 +666,23 @@ open(bad, "w").write('mcp_server x 1\nmcp_tool t h --description d\nmcp_arg t n 
 r = subprocess.run([HIBR, MCP, "tools", "--tools", bad], capture_output=True, env=ENV, timeout=20)
 check("a default not of its argument's type is refused at start", r.returncode == 2 and b"not of type integer" in r.stderr, r.stderr)
 
+# read, not run: every command word mcp names literally is one of its own
+# functions or a builtin (a module's included); a call through a variable --
+# a tools file's hook, the writer handed to a forwarder -- names none
+r = subprocess.run([HIBR, "-c", r'''
+need inspect; need sys; need bytes
+r := inspect calls "$1" -j
+for i in "${!r[calls][@]}"; do
+	case ${r[calls][$i][resolution]} in
+	function | builtin | module*) ;;
+	*) [ -z "${r[calls][$i][name]}" ] || printf '%s:%s\n' "${r[calls][$i][span][line]-?}" "${r[calls][$i][name]}" ;;
+	esac
+done
+''', "calls", MCP], capture_output=True, env=ENV, timeout=60)
+check("mcp names no program: inspect resolves every literal command word to a function or a builtin",
+      r.returncode == 0 and r.stdout.strip() == b"", (r.returncode, r.stdout[:400], r.stderr[:300]))
+check("no server ran a program outside hibr: PATH was empty and nothing was 'command not found'",
+      len(ERRS) > 5 and not any("command not found" in e for e in ERRS), [e[-300:] for e in ERRS if "command not found" in e])
 for p in STARTED:
     if p.poll() is None:
         p.kill()
