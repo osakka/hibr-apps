@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.59.2
+app browser "The web, in a window" 2.59.3
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -1985,18 +1985,18 @@ fn bw_body(int id, t, int h, int w, int pt, int ph) {
 
 # How a page is drawn now, into BW_DRAWN: text, pixels or cells. Follow is
 # Control Panel > Pictures, pixels where it asks for them and the terminal
-# can paint them; Half Blocks and Pixels say outright.
+# can paint them and the picture reaches it (dt_imgreach: not from a process outside hold); Half Blocks and Pixels say outright.
 BW_DRAWN=cells
 bw_drawmode() {
 	BW_DRAWN=cells
 	case $BW_MODE in
 	text) BW_DRAWN=text ;;
-	pixels) BW_DRAWN=pixels ;;
+	pixels) dt_imgreach && BW_DRAWN=pixels ;;
 	half) ;;
 	*)
 		case $DT_IMGMODE in
-		pixels | sixel) BW_DRAWN=pixels ;;
-		auto | "") dt_imgpix && BW_DRAWN=pixels ;;
+		pixels | sixel) dt_imgreach && BW_DRAWN=pixels ;;
+		auto | "") dt_imgpix && dt_imgreach && BW_DRAWN=pixels ;;
 		esac
 		;;
 	esac

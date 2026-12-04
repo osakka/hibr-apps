@@ -27,7 +27,7 @@
 
 strict
 
-app browserset "The Control Panel pane for the Browser" 1.18
+app browserset "The Control Panel pane for the Browser" 1.19
 command -v cp_pane > /dev/null && cp_pane browserset "Browser" "◎" app
 command -v dt_app > /dev/null &&
 	dt_app bwfield "Browser Setting" 8 64 "" "" fixed hidden
@@ -421,8 +421,8 @@ fn bwfield_ok(int id) {
 	BW_PROFILE | BW_DLDIR)
 		case $v in "~") v=$HOME ;; "~/"*) v="$HOME/${v#"~/"}" ;; esac ;;
 	esac
-	printf -v "$var" '%s' "$v"
-	cp_save
+	# through dt_set, the one way a kept setting is changed and saved (ADR 0050)
+	dt_set "$var" "$v"
 	case $var in
 	BW_UA | BW_LANG | BW_BLOCK) bs_tell again ;;
 	BW_DLDIR) bs_tell ;;
