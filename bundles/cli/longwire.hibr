@@ -7,10 +7,10 @@
 # events. See docs/CLI.md.
 
 # What the catalogue reads before it fetches this (docs/BUILD.md): the name, a description, the version, and the module it needs.
-app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.82
+app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.83
 # modules: longwire
 
-SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.82}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
+SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.83}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
 
 LW_DIR=${LW_DIR:-$HOME/.longwire}
 LW_SEED=${LW_SEED:-$LW_DIR/seed}
@@ -1187,7 +1187,7 @@ up_again() {
 }
 
 cmd_up() {
-	local answer= line profile= given=0 a pair= pair_at=0
+	local answer= line profile= given=0 a pair= pair_at=$((SECONDS - 5)) me=	# the first look at the pair is at once, then every 5 s
 	local args=()
 	local orig=("$@")
 	while [ $# -gt 0 ]; do
@@ -1244,10 +1244,17 @@ cmd_up() {
 	while :; do
 		next_event
 		rc=$?
-		if [ -n "$pair" ] && [ $(( SECONDS - pair_at )) -ge 30 ]; then	# the other box of the pair: in touch, or being called, or dialled now (ADR 0109)
+		if [ -n "$pair" ] && [ $(( SECONDS - pair_at )) -ge 5 ]; then	# the other box of the pair: in touch, or being called, or dialled now (ADR 0109)
 			pair_at=$SECONDS
 			a=$(lw status 2> /dev/null)
-			[[ $a == *"\"number\":\"$pair\",\"state\":"* ]] || lw dial "$pair" > /dev/null 2>&1	# without a dial tone it fails, and is tried again
+			# One of the two dials, the one with the lower number, as soon as it has its number: two that dial each other at once collide (ADR 0109).
+			# The other answers it. Once a call with the pair is up or under way, nothing is dialled.
+			if [[ $a =~ ^\{\"node\":\"up\",\"key_id\":\"[0-9a-f]*\",\"number\":\"([0-9-]+)\" ]]; then
+				me=${M[1]}
+				if [[ ${me//-/} < ${pair//-/} ]] && [[ $a != *"\"number\":\"$pair\",\"state\":"* ]]; then
+					lw dial "$pair" > /dev/null 2>&1
+				fi
+			fi
 		fi
 		[ $rc -eq 142 ] && continue
 		[ $rc -ne 0 ] && break
