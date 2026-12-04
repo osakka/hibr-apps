@@ -1673,15 +1673,15 @@
     },
     "cli/mcp": {
       "title": "mcp",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "cli",
       "bundle": "bundles/cli/mcp.hibr",
-      "sha256": "3871be9cafdb8beeab59253b452e9c5e7ff85cbd399e4453a229e06d0f8b71fe",
+      "sha256": "5b4e67760f5a146bef5a42e99331ad7a332f0e1ea3f15ee15329b07fc988230b",
       "about": "Serve a script's tools to MCP clients, over stdio or HTTP, with roles\n\nserve a script's tools to Model Context Protocol clients (MCP revision 2025-11-25), over stdio or Streamable HTTP, with roles.\n\n  mcp serve stdio --tools FILE [--role ROLE] [common options]   mcp serve http  --tools FILE --listen [ADDR:]PORT --tokens DIR                   [--tls CERT KEY] [--path /mcp] [--cap N] [--origin URL]...                   [--max-body BYTES] [common options]   mcp tools --tools FILE [--role ROLE]     print tools/list as JSON",
       "licence": "GPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mcp",
-      "hibr": "0.99.568"
+      "hibr": "0.99.570"
     },
     "cli/pbr": {
       "title": "pbr",
@@ -2738,15 +2738,15 @@
     },
     "mcp": {
       "title": "mcp",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "kind": "cli",
       "bundle": "bundles/cli/mcp.hibr",
-      "sha256": "3871be9cafdb8beeab59253b452e9c5e7ff85cbd399e4453a229e06d0f8b71fe",
+      "sha256": "5b4e67760f5a146bef5a42e99331ad7a332f0e1ea3f15ee15329b07fc988230b",
       "about": "Serve a script's tools to MCP clients, over stdio or HTTP, with roles\n\nserve a script's tools to Model Context Protocol clients (MCP revision 2025-11-25), over stdio or Streamable HTTP, with roles.\n\n  mcp serve stdio --tools FILE [--role ROLE] [common options]   mcp serve http  --tools FILE --listen [ADDR:]PORT --tokens DIR                   [--tls CERT KEY] [--path /mcp] [--cap N] [--origin URL]...                   [--max-body BYTES] [common options]   mcp tools --tools FILE [--role ROLE]     print tools/list as JSON",
       "licence": "GPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mcp",
-      "hibr": "0.99.568"
+      "hibr": "0.99.570"
     },
     "pbr": {
       "title": "pbr",
