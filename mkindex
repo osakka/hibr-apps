@@ -626,6 +626,8 @@ ENTHIBR["lib/video-bilibili"]=0.99.560
 # while it waits in read or listen, all of which 0.99.568 brings; an older
 # hibr runs it and refuses at start, so an older client declines it first.
 ENTHIBR["cli/mcp"]=0.99.570
+# mcpc, the MCP client a script sources, needs fetch never to send a timed-out request again and errexit to judge a function at its call (hibr 0.99.572)
+ENTHIBR["lib/mcpc"]=0.99.572
 # And the release whose `apps` has a `mods` kind at all, and whose shell
 # has a module directory of the person's own to put one in (ADR 0044,
 # Gitea #221). Before it there was nowhere for a module to land and `apps`

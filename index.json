@@ -1717,6 +1717,18 @@
       "name": "wiretap",
       "modules": "wiretap"
     },
+    "lib/mcpc": {
+      "title": "mcpc",
+      "version": "1.0.0",
+      "kind": "lib",
+      "bundle": "bundles/lib/mcpc.hibr",
+      "sha256": "43899a16f62c62a5eca03245b32aad49af278d66c62099e79f864c4cae80c184",
+      "about": "An MCP client for scripts: open a server, call its tools, close\n\na Model Context Protocol client for scripts (MCP revision 2025-11-25, Streamable HTTP). A library (kind `lib`): a script sources it and calls a server's tools in a few lines, with no JSON-RPC of its own to write:\n\n  h := mcpc_open https://tools.example/mcp -t ~/.config/site/token || exit   r := mcpc_call \"$h\" ticket_read '{\"id\": 42}' || { echo \"$MCPC_ERR\"; exit 1; }   [ \"${r[\"isError\"]}\" = true ] && echo \"the tool said no\"   mcpc_close \"$h\"",
+      "licence": "GPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "mcpc",
+      "hibr": "0.99.572"
+    },
     "lib/video-bilibili": {
       "title": "video-bilibili",
       "version": "1.6",
@@ -2769,6 +2781,18 @@
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "vml-collector"
+    },
+    "mcpc": {
+      "title": "mcpc",
+      "version": "1.0.0",
+      "kind": "lib",
+      "bundle": "bundles/lib/mcpc.hibr",
+      "sha256": "43899a16f62c62a5eca03245b32aad49af278d66c62099e79f864c4cae80c184",
+      "about": "An MCP client for scripts: open a server, call its tools, close\n\na Model Context Protocol client for scripts (MCP revision 2025-11-25, Streamable HTTP). A library (kind `lib`): a script sources it and calls a server's tools in a few lines, with no JSON-RPC of its own to write:\n\n  h := mcpc_open https://tools.example/mcp -t ~/.config/site/token || exit   r := mcpc_call \"$h\" ticket_read '{\"id\": 42}' || { echo \"$MCPC_ERR\"; exit 1; }   [ \"${r[\"isError\"]}\" = true ] && echo \"the tool said no\"   mcpc_close \"$h\"",
+      "licence": "GPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "mcpc",
+      "hibr": "0.99.572"
     },
     "video-bilibili": {
       "title": "video-bilibili",
