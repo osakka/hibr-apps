@@ -37,7 +37,16 @@
 #                 (--public-switchboard KEY names the one that gets +1; --codes-per-ip-day limits askers, default 2).
 
 # What the catalogue reads before it fetches this (docs/BUILD.md): the name, a description, the version, and the module it needs.
-app longwire-switchboard "The longwire switchboard: introduces two nodes, then steps aside" 0.5.81
+app longwire-switchboard "The longwire switchboard: introduces two nodes, then steps aside" 0.5.82
+mod load sys || { echo "longwire-switchboard: hibr's sys module is missing (hibr 0.99.570 or later)" >&2; exit 1; }
+mod load bytes || { echo "longwire-switchboard: hibr's bytes module is missing (hibr 0.99.570 or later)" >&2; exit 1; }
+# the folder a path is in (dirname), with hibr's own expansion (LW-25)
+fn dir_of(path) {
+	local d=${path%/*}
+	[ "$d" = "$path" ] && d=.
+	[ -n "$d" ] || d=/
+	ret "$d"
+}
 # modules: longwire
 
 SB_DIR=${SB_DIR:-$HOME/.longwire/switchboard}
@@ -74,7 +83,7 @@ sb_status() {
 	export LW_SOCK
 	lw status 2> /dev/null
 }
-sb_field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p"; }
+sb_field() { [[ $1 =~ \"$2\":\"?([^\",}]*) ]] && printf '%s' "${M[1]}"; }
 
 # `token`: make, list and remove registration tokens in the tokens file, for whoever runs the switchboard. It touches only that file (mode 0600, written whole beside
 # itself and moved into place, so a crash keeps every token) and needs no module and no running switchboard.
@@ -100,8 +109,10 @@ tokens_cmd() {
 	# the folder it is in.
 	fn tok_owner() {
 		local o
-		[ "$(id -u)" = 0 ] || return 0
-		o=$(stat -L -c %u:%g "$(dirname "$file")" 2> /dev/null) || return 0
+		[ "$EUID" = 0 ] || return 0
+		local d
+		d := dir_of "$file"
+		o=$(stat -L -c %u:%g "$d" 2> /dev/null) || return 0
 		chown "$o" "$file" 2> /dev/null
 		return 0
 	}
@@ -110,14 +121,16 @@ tokens_cmd() {
 		n=${pos[0]:-1}
 		case $n in ''|*[!0-9]*) echo "longwire-switchboard: token new wants a count, not '$n'" >&2; exit 2 ;; esac
 		[ "$n" -ge 1 ] && [ "$n" -le 1000 ] || { echo "longwire-switchboard: token new makes 1 to 1000 at a time" >&2; exit 2; }
-		mkdir -p "$(dirname "$file")" || exit 1
+		local fd
+		fd := dir_of "$file"
+		mkdir -p "$fd" || exit 1
 		for ((i = 0; i < n; i++)); do
-			t=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+			t := bytes rand 16
 			[ ${#t} -eq 32 ] || { echo "longwire-switchboard: no random bytes to make a token from" >&2; exit 1; }
 			printf '%s\n' "$t" >> "$file" || exit 1
 			echo "$t"
 		done
-		chmod 600 "$file"
+		fmode -s 600 "$file"
 		tok_owner ;;
 	list)
 		[ -r "$file" ] || { echo "longwire-switchboard: $file: cannot read it (no tokens made yet?)" >&2; exit 1; }
@@ -140,7 +153,7 @@ tokens_cmd() {
 "
 		done < "$file"
 		[ $found -eq 1 ] || { echo "longwire-switchboard: that token is not in $file" >&2; exit 1; }
-		printf '%s' "$out" > "$file.new" && chmod 600 "$file.new" && mv "$file.new" "$file" || { echo "longwire-switchboard: cannot write $file" >&2; exit 1; }
+		printf '%s' "$out" > "$file.new" && fmode -s 600 "$file.new" && mv "$file.new" "$file" || { echo "longwire-switchboard: cannot write $file" >&2; exit 1; }
 		tok_owner
 		echo "removed" ;;
 	invite)					# one token, and the link that carries it to a phone with everything else it needs: the switchboard's address, and which number to dial (docs/adr/0077)
@@ -155,15 +168,22 @@ tokens_cmd() {
 		[ -r "$SB_DIR/seed" ] || { echo "longwire-switchboard: no switchboard has run in $SB_DIR yet (it makes its address when it first starts)" >&2; exit 1; }
 		mod load "${LONGWIRE_MOD:-longwire}" || { echo "longwire-switchboard: the longwire module is not installed" >&2; exit 1; }
 		addr=$(lw key address "$SB_DIR/seed") || { echo "longwire-switchboard: cannot read this switchboard's address" >&2; exit 1; }
-		mkdir -p "$(dirname "$file")" || exit 1
-		t=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+		local fd
+		fd := dir_of "$file"
+		mkdir -p "$fd" || exit 1
+		t := bytes rand 16
 		[ ${#t} -eq 32 ] || { echo "longwire-switchboard: no random bytes to make a token from" >&2; exit 1; }
 		printf '%s\n' "$t" >> "$file" || exit 1
-		chmod 600 "$file"
+		fmode -s 600 "$file"
 		tok_owner
 		link="longwire://enroll?sb=$host/$addr&token=$t"
 		[ -z "$dial" ] || link+="&dial=$dial"
-		[ -z "$name" ] || link+="&name=$(printf '%s' "$name" | od -An -tx1 -v | tr -d '\n' | sed 's/ /%/g')"
+		if [ -n "$name" ]; then		# every byte of the name as %XX
+			local hx enc= k
+			hx := bytes hex "$name"
+			for ((k = 0; k < ${#hx}; k += 2)); do enc+="%${hx:k:2}"; done
+			link+="&name=$enc"
+		fi
 		echo "$link"
 		if command -v qrencode > /dev/null 2>&1; then
 			qrencode -t ANSIUTF8 -m 1 "$link" >&2
@@ -256,7 +276,10 @@ mod load "${LONGWIRE_MOD:-longwire}" || { echo "longwire-switchboard: the longwi
 
 while [ $# -gt 0 ]; do
 	case $1 in
-	-h|--help) sed -n '4,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h|--help)		# the comment at the top of this file, from its fourth line to the first empty one, without its "# "
+		{ for ((k = 1; k < 4; k++)); do IFS= read -r l; done
+		  while IFS= read -r l && [ -n "$l" ]; do l=${l#\#}; printf '%s\n' "${l# }"; done; } < "$0"
+		exit 0 ;;
 	--issue-codes) issue_codes=1; shift; continue ;;
 	--listen|--tokens|--state|--per-ip-hour|--rings-per-minute|--max-nodes|--max-numbers|--registry|--group|--public-switchboard|--codes-per-ip-day|--release-after|--caller-id|--directory|--strikes|--strike-window|--ban-for|--ban-max|--net-ban-keys|--net-ban-for|--ban-ceiling|--never-ban)
 		need_value "$@" ;;		# a missing value is an error: --tokens with nothing after it must never mean "no tokens"
@@ -290,7 +313,7 @@ if [ -z "$registry" ]; then
 fi
 export LW_SOCK=${LW_SOCK:-$SB_DIR/ctl}		# after the options: --state moves the socket too
 umask 077				# the state directory, the seed and the token file are made private, from the first byte
-mkdir -p "$SB_DIR" && chmod 700 "$SB_DIR" || { echo "longwire-switchboard: cannot make $SB_DIR private" >&2; exit 1; }
+mkdir -p "$SB_DIR" && fmode -s 700 "$SB_DIR" || { echo "longwire-switchboard: cannot make $SB_DIR private" >&2; exit 1; }
 declare -A seen    # counters, keyed by what they count and the hour or minute: emptied every hour, and when it holds too much
 declare -A seend   # the same, keyed by the day
 hour_now=0
@@ -336,7 +359,7 @@ token() {
 }
 
 on_register() {
-	local now=$(date +%s) k n num
+	local now=$EPOCHSECONDS k n num
 	tidy $now
 	if [ "${e[switchboard]}" = true ]; then		# a switchboard asking this registry for its code: codes are scarce
 		k="code:${e[net]:-${e[ip]%:*}}"
@@ -369,7 +392,7 @@ on_register() {
 }
 
 on_dial() {
-	local now=$(date +%s) k n m
+	local now=$EPOCHSECONDS k n m
 	tidy $now
 	k="ring:${e[from]}:${e[to]}:$((now / 60))"		# one caller cannot use up a callee's rings for everyone else ...
 	n=$(( ${seen[$k]:-0} + 1 )); seen[$k]=$n

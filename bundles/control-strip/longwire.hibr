@@ -9,7 +9,7 @@
 
 strict
 
-app lwstrip "A Control Strip module for longwire: on or off at a glance" 0.5.81
+app lwstrip "A Control Strip module for longwire: on or off at a glance" 0.5.82
 # needs: control-panel/longwire
 # One cell wide, written out so the desktop reads it without running this file (hibr ADR 0050, Decision 3); two where the glyph set draws the classic telephone in two
 # (Blit's), which its drawing says (cs_modwidth, hibr 0.99.555).

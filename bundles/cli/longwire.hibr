@@ -7,10 +7,10 @@
 # events. See docs/CLI.md.
 
 # What the catalogue reads before it fetches this (docs/BUILD.md): the name, a description, the version, and the module it needs.
-app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.81
+app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.82
 # modules: longwire
 
-SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.81}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
+SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.82}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
 
 LW_DIR=${LW_DIR:-$HOME/.longwire}
 LW_SEED=${LW_SEED:-$LW_DIR/seed}
@@ -19,6 +19,40 @@ export LW_SOCK=${LW_SOCK:-$LW_DIR/ctl}
 # Load the engine module: an explicit path when one is set (the privileged
 # splice service sets it), the module search otherwise.
 mod load "${LONGWIRE_MOD:-longwire}" || { echo "longwire: the longwire module is not installed" >&2; exit 1; }
+mod load sys || { echo "longwire: hibr's sys module is missing (hibr 0.99.570 or later)" >&2; exit 1; }
+
+# hibr's own functions in place of outside programs (LW-25): no grep, cat, head or tail is run.
+# has_line TEXT ERE: a line of TEXT matches the extended regular expression (as grep -qE, line by line)
+fn has_line(text, re) {
+	local l
+	while IFS= read -r l; do
+		[[ $l =~ $re ]] && return 0
+	done <<< "$text"
+	return 1
+}
+# has_line_not TEXT ERE NOT: a line of TEXT matches ERE and does not match NOT
+fn has_line_not(text, re, not) {
+	local l
+	while IFS= read -r l; do
+		[[ $l =~ $re ]] && ! [[ $l =~ $not ]] && return 0
+	done <<< "$text"
+	return 1
+}
+# say_doc: a here-document, written out as it is
+fn say_doc() {
+	local l
+	while IFS= read -r l; do printf '%s\n' "$l"; done
+}
+# last_lines N FILE: the last N lines of FILE
+fn last_lines(int n, file) {
+	local -a a
+	local i
+	mapfile -t a < "$file" 2> /dev/null || return 0
+	for ((i = ${#a[@]} - n; i < ${#a[@]}; i++)); do
+		((i >= 0)) && printf '%s\n' "${a[i]}"
+	done
+	return 0
+}
 
 # lw reports failures in $ERRMSG; say them the way a command would.
 run() {
@@ -26,7 +60,7 @@ run() {
 }
 
 usage() {
-	cat <<EOF
+	say_doc <<EOF
 usage: longwire <command>
 
   up [--switchboard HOST:PORT/KEY] [--answer ask|known|auto|never] [--token T] [--name TEXT] [--listed]
@@ -126,7 +160,8 @@ sb_quiet_why() {
 book_name() {
 	local out tab
 	tab=$(printf '\t')
-	out=$(book_find "$1" 2> /dev/null | head -1)
+	out=$(book_find "$1" 2> /dev/null)
+	out=${out%%$'\n'*}
 	printf '%s' "${out%%"$tab"*}"
 }
 
@@ -256,9 +291,9 @@ profile $n
 		done
 	done
 	umask 077
-	mkdir -p "$LW_CONF" && chmod 700 "$LW_CONF" || { echo "longwire: cannot make $LW_CONF" >&2; exit 1; }
+	mkdir -p "$LW_CONF" && fmode -s 700 "$LW_CONF" || { echo "longwire: cannot make $LW_CONF" >&2; exit 1; }
 	tmp=$PROFILES.new
-	printf '%s' "$out" > "$tmp" && chmod 600 "$tmp" && mv "$tmp" "$PROFILES" || { echo "longwire: cannot write $PROFILES" >&2; exit 1; }
+	printf '%s' "$out" > "$tmp" && fmode -s 600 "$tmp" && mv "$tmp" "$PROFILES" || { echo "longwire: cannot write $PROFILES" >&2; exit 1; }
 }
 
 profile_exists() {
@@ -538,6 +573,38 @@ run_version() {
 	fi
 }
 
+# natprobe [HOST:PORT[/KEY]] [--profile NAME]: what this network's NAT does, asked of a switchboard's two ports from one socket (ADR 0115). No identity,
+# no session, no token, no number: run it anywhere, before and after an uplink change. The switchboard is the profile's (the default one) unless named.
+cmd_natprobe() {
+	local sb= prof= hp host port out
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--profile) [ $# -ge 2 ] || { echo "longwire: --profile needs a name" >&2; exit 2; }; prof=$2; shift 2 ;;
+		*) sb=$1; shift ;;
+		esac
+	done
+	if [ -z "$sb" ]; then
+		profiles_read
+		prof=${prof:-$PDEFAULT}
+		[ -n "$prof" ] && profile_exists "$prof" && sb=${PF[$prof.switchboard]:-}
+		[ -n "$sb" ] || { echo "longwire: natprobe needs a switchboard: longwire natprobe HOST:PORT (or a profile that names one)" >&2; exit 2; }
+	fi
+	hp=${sb%%/*}
+	host=${hp%:*}
+	port=${hp##*:}
+	[ "$host" != "$hp" ] && [[ $port =~ ^[0-9]+$ ]] || { host=$hp; port=6741; }
+	out=$(run lw natprobe "$host" "$port") || exit 1
+	json parse NP "$out"
+	if [ "${NP[nat]}" = easy ]; then
+		echo "longwire: this network's NAT is easy: one public address and port for a socket, whoever it sends to (${NP[main]}). Direct connections work."
+	elif [ "${NP[nat]}" = strict ]; then
+		echo "longwire: this network's NAT is strict: a new port for each destination (${NP[main]} to the switchboard, ${NP[echo]} to its second port). A call connects when the other end's NAT is easy; between two strict ends a member relays it."
+	else
+		echo "longwire: no answer from both of the switchboard's ports at $host ($port and its echo port): UDP may be blocked here, or the switchboard is older than 0.5.82 (it answered: main '${NP[main]}', echo '${NP[echo]}')"
+		exit 1
+	fi
+}
+
 cmd_doctor() {
 	local notes line
 	notes=$(engine_notes "$(run_version)")
@@ -695,7 +762,7 @@ cmd_here() {
 	profiles_read
 	if ! lw status > /dev/null 2>&1; then
 		if [ -z "$PDEFAULT" ]; then
-			cat <<EOM
+			say_doc <<EOM
 longwire is off, and there is no connection saved yet. Either open Control Panel > Longwire and fill in the form, or:
 
   longwire profile set home switchboard=HOST:PORT/KEY token=... attach=jack interface=lw0
@@ -785,10 +852,10 @@ jack_has_addr() {
 		local pid
 		read -r pid < "${LONGWIRE_RUN:-/run/longwire}/dhcp-$1.pid" 2> /dev/null
 		[ -n "${pid:-}" ] && [ -d "/proc/$pid" ] && return 0
-		PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$1" 2> /dev/null | grep -q ' inet '
+		has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$1" 2> /dev/null)" ' inet '
 		return
 	fi
-	PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$1" 2> /dev/null | grep -q " ${2%/*}/"
+	has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$1" 2> /dev/null)" " ${2%/*}/"
 }
 
 # Are the routes (NET/PREFIX,... via GATEWAY) on the jack already? Asked without privilege, so that a password is only needed when one is missing.
@@ -799,7 +866,7 @@ jack_has_routes() {
 	have=$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show dev "$tap" 2> /dev/null)
 	read -r -a rl <<< "${routes//,/ }"
 	for r in "${rl[@]}"; do
-		printf '%s\n' "$have" | grep -q "^$r via $via\( \|$\)" || return 1
+		has_line "$have" "^$r via $via( |$)" || return 1
 	done
 	return 0
 }
@@ -812,16 +879,16 @@ jack_has_everything() {
 	table=$(( 7700 + ${tap#lw} ))
 	rule=$(PATH=$PATH:/usr/sbin:/sbin ip -4 rule show pref 7701 2> /dev/null)
 	if [ "$want" != yes ]; then
-		printf '%s\n' "$rule" | grep -qw "lookup $table" && return 1
+		has_line "$rule" "(^|[^[:alnum:]_])lookup $table([^[:alnum:]_]|$)" && return 1
 		return 0
 	fi
-	printf '%s\n' "$rule" | grep -qw "lookup $table" || return 1
-	PATH=$PATH:/usr/sbin:/sbin ip -4 rule show pref 7700 2> /dev/null | grep -q "suppress_prefixlength 0" || return 1
+	has_line "$rule" "(^|[^[:alnum:]_])lookup $table([^[:alnum:]_]|$)" || return 1
+	has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 rule show pref 7700 2> /dev/null)" "suppress_prefixlength 0" || return 1
 	if [ -n "$via" ]; then
-		PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null | grep -q "^default via $via dev $tap\( \|$\)" || return 1
+		has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null)" "^default via $via dev $tap( |$)" || return 1
 	else			# through the member that shares its internet: the exit gateway, and its MAC fixed beside it (docs/adr/0056)
-		PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null | grep -q "^default via 169\.254\.77\.1 dev $tap " || return 1
-		PATH=$PATH:/usr/sbin:/sbin ip -4 neigh show 169.254.77.1 dev "$tap" 2> /dev/null | grep -q "02:6c:77:65:78:74 PERMANENT" || return 1
+		has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null)" "^default via 169\.254\.77\.1 dev $tap " || return 1
+		has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 neigh show 169.254.77.1 dev "$tap" 2> /dev/null)" "02:6c:77:65:78:74 PERMANENT" || return 1
 	fi
 	return 0
 }
@@ -855,7 +922,7 @@ cmd_jack() {
 		tap=${1:-lw0}
 		[ -d "/sys/class/net/$tap" ] || { echo "longwire: the jack $tap is not there"; return 0; }
 		helper=$(jack_helper) || { echo "longwire: the jack helper is not installed. By hand, as root: ip link delete $tap" >&2; return 1; }
-		if [ "$(id -u)" = 0 ]; then
+		if [ "$EUID" = 0 ]; then
 			"$helper" --remove "$tap" "${SUDO_UID:-}"
 		elif command -v pkexec > /dev/null; then
 			pk "$helper" --remove "$tap"
@@ -936,7 +1003,7 @@ cmd_jack() {
 		fi
 		return 1
 	fi
-	if [ "$(id -u)" = 0 ]; then
+	if [ "$EUID" = 0 ]; then
 		"$helper" ${mode:-${addr:+--address "$addr"}} "${extra[@]}" "$tap" "${SUDO_UID:-}"
 	elif command -v pkexec > /dev/null; then
 		pk "$helper" ${mode:-${addr:+--address "$addr"}} "${extra[@]}" "$tap"
@@ -963,14 +1030,14 @@ cmd_site() {
 		echo "longwire: the site helper is not installed (the longwire package has it). By hand: longwire setup splice NIC" >&2
 		return 1
 	fi
-	if ! command -v pkexec > /dev/null && [ "$(id -u)" != 0 ]; then
+	if ! command -v pkexec > /dev/null && [ "$EUID" != 0 ]; then
 		echo "longwire: there is no pkexec to ask for the password with. By hand: longwire setup splice NIC" >&2
 		return 1
 	fi
 	if [ "${1:-}" = --stop ]; then
 		nic=${2:-}
 		[ -n "$nic" ] || { echo "usage: longwire site --stop NIC" >&2; exit 2; }
-		if [ "$(id -u)" = 0 ]; then "$helper" --stop "$nic"; else pk "$helper" --stop "$nic"; fi
+		if [ "$EUID" = 0 ]; then "$helper" --stop "$nic"; else pk "$helper" --stop "$nic"; fi
 		return
 	fi
 	nic=${1:-}
@@ -994,10 +1061,10 @@ cmd_site() {
 		for x in "${LIST[@]}"; do line="$line --dhcp-server $x"; done
 	fi
 	umask 077
-	mkdir -p "$LW_DIR" && chmod 700 "$LW_DIR"
+	mkdir -p "$LW_DIR" && fmode -s 700 "$LW_DIR"
 	argsf=$LW_DIR/site-args
-	printf '%s\n' "$line" > "$argsf" && chmod 600 "$argsf" || { echo "longwire: cannot write $argsf" >&2; return 1; }
-	if [ "$(id -u)" = 0 ]; then
+	printf '%s\n' "$line" > "$argsf" && fmode -s 600 "$argsf" || { echo "longwire: cannot write $argsf" >&2; return 1; }
+	if [ "$EUID" = 0 ]; then
 		"$helper" "$nic" "$argsf" "${SUDO_UID:-}"
 	else
 		pk "$helper" "$nic" "$argsf"
@@ -1020,7 +1087,7 @@ cmd_off() {
 	tap=${PF[$p.interface]:-lw0}
 	for ((i = 0; i < 30; i++)); do			# up to 3 s for the worker to let go
 		lw status > /dev/null 2>&1 || break
-		sleep 0.1
+		sleepms 100
 	done
 	cmd_jack --remove "$tap"
 }
@@ -1057,20 +1124,20 @@ cmd_on() {
 		if LWST=$(lw status 2> /dev/null) && [ -n "$LWST" ] && json parse S "$LWST" 2> /dev/null; then	# read once: a node that fails to start answers for a moment
 			if [ -n "${S[number]:-}" ]; then echo "longwire: on, your number is ${S[number]}   (profile $n)"; return 0; fi
 		fi
-		sleep 0.1
+		sleepms 100
 	done
 	if lw status > /dev/null 2>&1; then
-		if grep -q '^✗' "$LW_DIR/log" 2> /dev/null; then		# the switchboard said no: that is a failure, and the log says why
+		if [ -r "$LW_DIR/log" ] && has_line "$(< "$LW_DIR/log")" '^✗'; then		# the switchboard said no: that is a failure, and the log says why
 			echo "longwire: on (profile $n), but the switchboard has not given a number:" >&2
-			tail -n 5 "$LW_DIR/log" >&2
+			last_lines 5 "$LW_DIR/log" >&2
 			return 1
 		fi
 		echo "longwire: on (profile $n), waiting for the switchboard to give a number (longwire show says when it has)"	# slow or unreachable: not a failure to start
-		tail -n 3 "$LW_DIR/log" >&2
+		last_lines 3 "$LW_DIR/log" >&2
 		return 0
 	fi
 	echo "longwire: it did not start:" >&2
-	tail -n 5 "$LW_DIR/log" >&2
+	last_lines 5 "$LW_DIR/log" >&2
 	return 1
 }
 
@@ -1112,9 +1179,9 @@ up_again() {
 	local i
 	lw stop > /dev/null 2>&1
 	for ((i = 0; ; i++)); do
-		PATH=$PATH:/usr/sbin:/sbin ip -4 route show default 2> /dev/null | grep -v ' dev lw[0-9]' | grep -q ' dev ' && break
+		has_line_not "$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show default 2> /dev/null)" ' dev ' ' dev lw[0-9]' && break
 		[ $i -eq 0 ] && say "·  waiting for a network"
-		sleep 2
+		sleepms 2000
 	done
 	exec "$HIBR" "$0" up "$@"
 }
@@ -1156,11 +1223,11 @@ cmd_up() {
 		[ "${args[$k]}" = --everything ] && ev=1
 		{ [ "${args[$k]}" = --use-exit ] || [ "${args[$k]}" = --exit-through ]; } && ux=1
 	done
-	if [ $ev = 0 ] && [[ $jk =~ ^lw(0|[1-9][0-9]?)$ ]] && PATH=$PATH:/usr/sbin:/sbin ip -4 rule show pref 7701 2> /dev/null | grep -qw "lookup $(( 7700 + ${jk#lw} ))"; then
+	if [ $ev = 0 ] && [[ $jk =~ ^lw(0|[1-9][0-9]?)$ ]] && has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 rule show pref 7701 2> /dev/null)" "(^|[^[:alnum:]_])lookup $(( 7700 + ${jk#lw} ))([^[:alnum:]_]|$)"; then
 		args+=(--everything)
 		say "·  everything goes through $jk: the node keeps its own traffic off it"
 	fi
-	if [ $ux = 0 ] && [[ $jk =~ ^lw(0|[1-9][0-9]?)$ ]] && PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$(( 7700 + ${jk#lw} ))" 2> /dev/null | grep -q "^default via 169\.254\.77\.1 "; then
+	if [ $ux = 0 ] && [[ $jk =~ ^lw(0|[1-9][0-9]?)$ ]] && has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$(( 7700 + ${jk#lw} ))" 2> /dev/null)" "^default via 169\.254\.77\.1 "; then
 		args+=(--use-exit)		# the jack's table goes to the exit gateway: the node hands it to the member that shares (docs/adr/0056)
 	fi
 	[ -n "$answer" ] || answer=ask
@@ -1244,7 +1311,11 @@ cmd_dial() {
 	rc=$?
 	[ $rc -eq 0 ] || exit $rc
 	n=0
-	[ -n "$out" ] && n=$(printf '%s\n' "$out" | grep -c .)
+	if [ -n "$out" ]; then		# the lines that are not empty
+		local l
+		n=0
+		while IFS= read -r l; do [ -n "$l" ] && n=$((n + 1)); done <<< "$out"
+	fi
 	if [ "$n" = 0 ]; then
 		echo "longwire: nobody called '$1' in your address book has a longwire number or address (a phone like 312-884-076, or a note line: longwire lw1...). Add one: longwire contact add NAME NUMBER|lw1..." >&2
 		exit 1
@@ -1301,14 +1372,14 @@ cmd_setup() {
 	case ${1:-} in
 	splice)
 		[ -n "${2:-}" ] || { echo "usage: longwire setup splice NIC" >&2; exit 2; }
-		cat <<EOF
+		say_doc <<EOF
 # /etc/systemd/system/longwire.service — splice $2: the one privileged step, done once
 [Unit]
 Description=longwire site node (splice on $2)
 After=network-online.target
 
 [Service]
-User=$(id -un)
+User=$USER
 # CAP_NET_RAW opens the packet socket. 'lw start' clears every capability the moment it is open.
 AmbientCapabilities=CAP_NET_RAW
 # the module by absolute path, so the privileged moment never searches the environment for code
@@ -1321,9 +1392,9 @@ WantedBy=multi-user.target
 EOF
 		;;
 	jack)
-		cat <<EOF
+		say_doc <<EOF
 # once, as root: a tap device you own, then the node runs as you with no privilege at all
-ip tuntap add dev ${2:-lw0} mode tap user $(id -un)
+ip tuntap add dev ${2:-lw0} mode tap user $USER
 ip link set ${2:-lw0} mtu 1400 up${3:+$([ "$3" = dhcp ] && echo "
 /usr/lib/longwire/lw-dhcp ${2:-lw0}      # (the package's DHCP client: the address and the network route, never the default route or the name servers of a line)" || echo "
 ip addr add $3 dev ${2:-lw0}")}
@@ -1363,7 +1434,7 @@ verify_set() {
 		done < "$LW_DIR/verified"
 	fi
 	[ -n "$kid" ] && out+="$num $kid"$'\n'
-	printf '%s' "$out" > "$LW_DIR/verified.new" && chmod 600 "$LW_DIR/verified.new" && mv "$LW_DIR/verified.new" "$LW_DIR/verified"
+	printf '%s' "$out" > "$LW_DIR/verified.new" && fmode -s 600 "$LW_DIR/verified.new" && mv "$LW_DIR/verified.new" "$LW_DIR/verified"
 }
 
 # `verify`: the calls and their safety phrases, and whether each has been checked; `verify NUMBER WORDS...`: check one by the words the other end shows, typed
@@ -1417,7 +1488,7 @@ cmd_verify() {
 	return 1
 }
 
-mkdir -p "$LW_DIR" && chmod 700 "$LW_DIR"
+mkdir -p "$LW_DIR" && fmode -s 700 "$LW_DIR"
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
@@ -1440,7 +1511,7 @@ unpin)   [ $# -eq 1 ] || { usage >&2; exit 2; }; run lw unpin "$1" ;;
 verify)  cmd_verify "$@" ;;
 status)  run lw status ;;
 answer)  case "${1:-}" in
-         "") if [ -r "$LW_DIR/answer" ]; then cat "$LW_DIR/answer"; else echo ask; fi ;;
+         "") if [ -r "$LW_DIR/answer" ]; then read -r a < "$LW_DIR/answer"; echo "$a"; else echo ask; fi ;;
          ask|known|auto|never) [ $# -eq 1 ] || { usage >&2; exit 2; }; echo "$1" > "$LW_DIR/answer" ;;
          *) echo "longwire: answer wants ask, known, auto or never" >&2; exit 2 ;;
          esac ;;
@@ -1477,6 +1548,7 @@ bundle)  run lw key new "$LW_SEED" > /dev/null; run lw key bundle "$LW_SEED" ;;
 show)    cmd_show ;;
 site)    cmd_site "$@" ;;
 doctor)  cmd_doctor ;;
+natprobe) cmd_natprobe "$@" ;;
 watch)   cmd_watch ;;
 help|-h|--help) usage ;;
 *)
