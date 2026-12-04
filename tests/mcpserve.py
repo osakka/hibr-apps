@@ -28,6 +28,7 @@ def cleanup():
     for p in STARTED:
         if p.poll() is None:
             p.kill()
+    shutil.rmtree(TMP, ignore_errors=True)
 
 
 import atexit

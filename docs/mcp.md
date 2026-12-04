@@ -317,11 +317,9 @@ nothing else, mode 0600 (0400 is fine too). `user.alice` is the token called
 token's name is in every log line, so give each client its own:
 
 ```sh
-need bytes
-need sys
 mkdir -m 700 tokens
-bytes rand 24 > tokens/user.alice
-fmode -s 600 tokens/user.alice
+hibr -c 'need bytes; bytes rand 24' > tokens/user.alice
+chmod 600 tokens/user.alice
 ```
 
 The files are read at every request:
