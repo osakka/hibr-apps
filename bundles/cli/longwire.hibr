@@ -7,10 +7,10 @@
 # events. See docs/CLI.md.
 
 # What the catalogue reads before it fetches this (docs/BUILD.md): the name, a description, the version, and the module it needs.
-app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.83
+app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.84
 # modules: longwire
 
-SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.83}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
+SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.84}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
 
 LW_DIR=${LW_DIR:-$HOME/.longwire}
 LW_SEED=${LW_SEED:-$LW_DIR/seed}
@@ -1386,7 +1386,7 @@ Description=longwire site node (splice on $2)
 After=network-online.target
 
 [Service]
-User=$USER
+User=$(id -un)
 # CAP_NET_RAW opens the packet socket. 'lw start' clears every capability the moment it is open.
 AmbientCapabilities=CAP_NET_RAW
 # the module by absolute path, so the privileged moment never searches the environment for code
@@ -1401,7 +1401,7 @@ EOF
 	jack)
 		say_doc <<EOF
 # once, as root: a tap device you own, then the node runs as you with no privilege at all
-ip tuntap add dev ${2:-lw0} mode tap user $USER
+ip tuntap add dev ${2:-lw0} mode tap user $(id -un)
 ip link set ${2:-lw0} mtu 1400 up${3:+$([ "$3" = dhcp ] && echo "
 /usr/lib/longwire/lw-dhcp ${2:-lw0}      # (the package's DHCP client: the address and the network route, never the default route or the name servers of a line)" || echo "
 ip addr add $3 dev ${2:-lw0}")}

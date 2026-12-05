@@ -11,10 +11,19 @@
 
 strict
 
-app longwire "The Control Panel pane for longwire: dial, answer, see your line" 0.5.83
+app longwire "The Control Panel pane for longwire: dial, answer, see your line" 0.5.84
 # modules: longwire
 # needs: cli/longwire
 command -v cp_pane > /dev/null && cp_pane longwire "Longwire" "☎" app
+
+# lwp_has_line TEXT ERE: a line of TEXT matches the extended regular expression (no grep is run, LW-25)
+fn lwp_has_line(text, re) {
+	local l
+	while IFS= read -r l; do
+		[[ $l =~ $re ]] && return 0
+	done <<< "$text"
+	return 1
+}
 
 # The connection the person chose lives in the profiles file (~/.config/longwire/profiles, `longwire profile`), the same one the
 # command and the menu bar read. The pane only remembers which profile it is showing.
@@ -36,7 +45,7 @@ LWP_ADDRMODES=(dhcp fixed)
 declare -g LWP_S LWP_T=-100 LWP_UP=0 LWP_SVC LWP_SVCT=-100 LWP_PHRASE_SHOWN= LWP_SOCK= LWP_NODES= LWP_NODEST=-100
 LWP_NODEA=()
 LWP_SITE=
-LWP_SELF="${LONGWIRE_SELF_VERSION:-0.5.83}"	# this file's version: the catalogue's. The engine is the package's, and a running node has its own.
+LWP_SELF="${LONGWIRE_SELF_VERSION:-0.5.84}"	# this file's version: the catalogue's. The engine is the package's, and a running node has its own.
 LWP_NOTEA=()
 LWP_NOTEST=-100
 
@@ -787,7 +796,7 @@ fn lwp_access(action) {
 		self) ret "your own password" ;;
 		never) ret "not allowed" ;;
 		user)			# "No Password, Just Me" (hibr 0.99.444): one person, not a group
-			g=$(id -un 2> /dev/null)
+			g=$(id -un 2> /dev/null)	# who this process is, from the system: $USER is only what the environment says
 			if [ "$g" = "$grp" ]; then ret "none (just you, $grp)"; else ret "none for $grp, who is not you"; fi ;;
 		group)
 			mine=
@@ -919,10 +928,10 @@ fn lwp_hasaddr(iface, addr) {
 	if [ "$addr" = dhcp ]; then			# a DHCP client of ours is running on it, or it has an IPv4 address
 		read -r pid < "${LONGWIRE_RUN:-/run/longwire}/dhcp-$iface.pid" 2> /dev/null
 		[ -n "$pid" ] && [ -d "/proc/$pid" ] && return 0
-		PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$iface" 2> /dev/null | grep -q ' inet '
+		lwp_has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$iface" 2> /dev/null)" ' inet '
 		return
 	fi
-	PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$iface" 2> /dev/null | grep -q " ${addr%/*}/"
+	lwp_has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 -o addr show dev "$iface" 2> /dev/null)" " ${addr%/*}/"
 }
 
 # Are the routes (NET/PREFIX,... via GATEWAY) on the jack already? Asked without privilege.
@@ -935,7 +944,7 @@ fn lwp_hasroutes(iface, gw, rts) {
 	have=$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show dev "$iface" 2> /dev/null)
 	read -r -a rl <<< "${rts//,/ }"
 	for r in "${rl[@]}"; do
-		printf '%s\n' "$have" | grep -q "^$r via $gw\( \|$\)" || return 1
+		lwp_has_line "$have" "^$r via $gw( |$)" || return 1
 	done
 	return 0
 }
@@ -947,15 +956,15 @@ fn lwp_haseverything(iface, gw, want) {
 	table=$(( 7700 + ${iface#lw} ))
 	rule=$(PATH=$PATH:/usr/sbin:/sbin ip -4 rule show pref 7701 2> /dev/null)
 	if [ "$want" != yes ]; then
-		printf '%s\n' "$rule" | grep -qw "lookup $table" && return 1
+		lwp_has_line "$rule" "(^|[^[:alnum:]_])lookup $table([^[:alnum:]_]|$)" && return 1
 		return 0
 	fi
-	printf '%s\n' "$rule" | grep -qw "lookup $table" || return 1
+	lwp_has_line "$rule" "(^|[^[:alnum:]_])lookup $table([^[:alnum:]_]|$)" || return 1
 	if [ -n "$gw" ]; then
-		PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null | grep -q "^default via $gw dev $iface\( \|$\)" || return 1
+		lwp_has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null)" "^default via $gw dev $iface( |$)" || return 1
 	else			# the exit gateway (docs/adr/0056)
-		PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null | grep -q "^default via 169\.254\.77\.1 dev $iface " || return 1
-		PATH=$PATH:/usr/sbin:/sbin ip -4 neigh show 169.254.77.1 dev "$iface" 2> /dev/null | grep -q "02:6c:77:65:78:74 PERMANENT" || return 1
+		lwp_has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 route show table "$table" 2> /dev/null)" "^default via 169\.254\.77\.1 dev $iface " || return 1
+		lwp_has_line "$(PATH=$PATH:/usr/sbin:/sbin ip -4 neigh show 169.254.77.1 dev "$iface" 2> /dev/null)" "02:6c:77:65:78:74 PERMANENT" || return 1
 	fi
 	return 0
 }
