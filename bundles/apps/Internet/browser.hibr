@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.59.3
+app browser "The web, in a window" 2.60
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -1239,6 +1239,250 @@ fn bw_closetab(int id, t) {
 	fi
 }
 
+# Tabs pulled about (hibr-apps #6): a tab pressed and dragged is moved when it is let go -- along its own strip, onto another Browser
+# window's strip (it joins that window), or anywhere else (it becomes a window of its own, at the pointer). The page goes with it
+# as it is -- the engine's tab is handed over, never opened again -- so what was typed, the place on the page and a sign-in stay.
+# A Clean Window's tabs go only to Clean Windows, and a Web App window's tabs stay where they are.
+
+# Whether tab t of window id may move to another window: not while a question of its is waiting, which is its window's (askk, askq2).
+fn bw_tabfree(int id, t) {
+	local e
+	local -a qq
+
+	[ "${BW[$id]["askt"]-}" = "$t" ] && [ -n "${BW[$id]["askk"]-}" ] && return 1
+	read -ra qq <<< "${BW[$id]["askq2"]-}"
+	for e in "${qq[@]}"; do
+		e=${e#*|}
+		[ "${e%%|*}" = "$t" ] && return 1
+	done
+	return 0
+}
+
+# A left press on a tab: it is chosen, as a click chooses it, and held until the button comes up (bw_tabdrop).
+fn bw_tabgrab(int id, int r, int c) {
+	local tag
+
+	[ -z "${BW[$id]["app"]-}" ] || return 1
+	tag := dt_hit "$id" "$r" "$c" || return 1
+	case $tag in tab:*) ;; *) return 1 ;; esac
+	BW[$id]["cur"]=${tag#tab:}
+	BW[$id]["sized"]=
+	BW[$id]["aed"]=
+	BW[$id]["tdr"]=${tag#tab:}
+	BW[$id]["tdr0"]="$r $c"
+	BW[$id]["tdm"]=
+	return 0
+}
+
+# The held tab followed: it is being pulled once the pointer leaves the strip or goes a tab's width along it.
+fn bw_tabdrag(int id, int r, int c) {
+	local r0 c0
+
+	read -r r0 c0 <<< "${BW[$id]["tdr0"]}"
+	if [ -z "${BW[$id]["tdm"]-}" ] && { [ "$r" != "$r0" ] || [ "$c" -gt $((c0 + 2)) ] || [ "$c" -lt $((c0 - 2)) ]; }; then
+		BW[$id]["tdm"]=1
+		bw_pulling 1
+	fi
+	return 0
+}
+
+# A tab being pulled, or no longer: every window drawn again, with its strip shown or not.
+BW_PULL=
+fn bw_pulling(on = "") {
+	local o
+
+	BW_PULL=$on
+	# only a lone tab's window changes: its strip comes or goes, and its page is a row shorter or longer
+	for o in "${!BW[@]}"; do
+		[ -n "${BW[$o]["tabs"]+x}" ] && [ -z "${BW[$o]["app"]-}" ] || continue
+		[[ ${BW[$o]["tabs"]} == *" "* ]] || BW[$o]["sized"]=
+	done
+	dt_want 0
+}
+
+# The Browser window whose tab strip is at screen row sr, column sc, other than id, of the same kind (clean or not), into WD; fails
+# for none.
+WD=
+fn bw_stripat(int id, int sr, int sc) {
+	local ids o
+	local -a il
+
+	ids := dt_ids
+	read -ra il <<< "$ids"
+	for o in "${il[@]}"; do
+		[ "$o" != "$id" ] && [ "${DT[$o]["app"]-}" = browser ] && [ -n "${BW[$o]["tabs"]+x}" ] || continue
+		[ -z "${BW[$o]["app"]-}" ] && [ "${BW[$o]["clean"]-}" = "${BW[$id]["clean"]-}" ] || continue
+		# not one on another workspace or minimised: it is not where the pointer was
+		{ dt_has dt_away && dt_away "$o"; } && continue
+		{ dt_has dt_hidden && dt_hidden "$o"; } && continue
+		[ "$sr" = $((DT[$o]["row"] + 1)) ] && [ "$sc" -gt "${DT[$o]["col"]}" ] &&
+			[ "$sc" -le $((DT[$o]["col"] + DT[$o]["w"])) ] || continue
+		WD=$o
+		return 0
+	done
+	return 1
+}
+
+# Tab t taken out of window id without closing it; the window goes when it was its last.
+fn bw_tabtake(int id, t) {
+	local out= x n=0
+
+	bw_tabs "$id"
+	for x in "${BW_TABS[@]}"; do
+		[ "$x" = "$t" ] && continue
+		out="${out:+$out }$x"
+		n=$((n + 1))
+	done
+	BW[$id]["tabs"]=$out
+	if [ "$n" = 0 ]; then
+		BW[$id]["cur"]=
+		dt_wantclose "$id"
+		return 0
+	fi
+	if [ "${BW[$id]["cur"]}" = "$t" ]; then
+		bw_tabs "$id"
+		BW[$id]["cur"]=${BW_TABS[$((n - 1))]}
+		BW[$id]["sized"]=
+	fi
+}
+
+# Tab t put in window id in the place of tab b -- before it, or after it when t was to its left in the same window, as a tab pulled
+# along a strip takes the place of the one it is let go on; at the end without one -- and made the window's current tab.
+fn bw_tabput(int id, t, b = "") {
+	local out= x put= seen=
+
+	bw_tabs "$id"
+	[ "$b" = "$t" ] && b=
+	[ -z "$b" ] && [[ " ${BW_TABS[*]} " == *" $t "* ]] && put=1 && out=${BW[$id]["tabs"]}
+	[ -n "$put" ] && BW_TABS=()
+	for x in "${BW_TABS[@]}"; do
+		if [ "$x" = "$t" ]; then
+			seen=1
+			continue
+		fi
+		if [ "$x" = "$b" ]; then
+			if [ -n "$seen" ]; then
+				out="${out:+$out }$x $t"
+			else
+				out="${out:+$out }$t $x"
+			fi
+			put=1
+			continue
+		fi
+		out="${out:+$out }$x"
+	done
+	[ -n "$put" ] || out="${out:+$out }$t"
+	BW[$id]["tabs"]=$out
+	BW[$id]["cur"]=$t
+	BW[$id]["sized"]=
+	BW[$id]["aed"]=
+}
+
+# The held tab let go at r, c of window id (which may be outside it).
+fn bw_tabdrop(int id, int r, int c) {
+	local t=${BW[$id]["tdr"]} m=${BW[$id]["tdm"]-} sr sc tag e
+
+	BW[$id]["tdr"]=
+	BW[$id]["tdm"]=
+	# not pulled: the click it was, which chose it at the press
+	[ -n "$m" ] || return 0
+	bw_pulling
+	# along its own strip: before the tab it is let go on, or at the end
+	if [ "$r" = 1 ] && [ "$c" -ge 1 ] && [ "$c" -le "${DT[$id]["w"]}" ]; then
+		tag := dt_hit "$id" 1 "$c" || tag=
+		case $tag in
+		tab:* | close:*) bw_tabput "$id" "$t" "${tag#*:}" ;;
+		esac
+		return 0
+	fi
+	# let go over its own window, off the strip: nothing (a window under it is not where it was let go)
+	[ "$r" -ge 0 ] && [ "$r" -le "${DT[$id]["h"]}" ] && [ "$c" -ge 0 ] && [ "$c" -le "${DT[$id]["w"]}" ] && return 0
+	# a tab with a question waiting stays with its window, where the question is
+	bw_tabfree "$id" "$t" || return 0
+	# the screen's row and column, as browser_mouse makes them
+	sr=$((r + DT[$id]["row"]))
+	sc=$((c + DT[$id]["col"]))
+	dt_capped "$id" && sc=$((sc - 1))
+	# onto another window's strip: it joins that window, in place of the tab it is let go on
+	if bw_stripat "$id" "$sr" "$sc"; then
+		local wc=$((sc - DT[$WD]["col"]))
+		dt_capped "$WD" && wc=$((wc + 1))
+		tag := dt_hit "$WD" 1 "$wc" || tag=
+		bw_tabtake "$id" "$t"
+		case $tag in
+		tab:* | close:*) bw_tabput "$WD" "$t" "${tag#*:}" ;;
+		*) bw_tabput "$WD" "$t" ;;
+		esac
+		dt_raise "$WD"
+		return 0
+	fi
+	# anywhere else: a window of its own, its strip under the pointer -- unless it is the window's only tab, which is already one
+	bw_tabs "$id"
+	[ "${#BW_TABS[@]}" -gt 1 ] || return 0
+	bw_tabtake "$id" "$t"
+	bw_tabwin "$id" "$t" "$sr" "$sc"
+	return 0
+}
+BW_TEAR=
+
+# Tab t of window id in a window of its own, the size of id's, its strip at screen row sr, column sc (or a little below id's corner).
+fn bw_tabwin(int id, t, int? sr = "", int? sc = "") {
+	bw_tabfree "$id" "$t" || { dt_notep normal "This tab has a question waiting: answer it first"; return 0; }
+	[ -n "$sr" ] || sr=$((DT[$id]["row"] + 2))
+	[ -n "$sc" ] || sc=$((DT[$id]["col"] + 10))
+	bw_tabtake "$id" "$t"
+	BW_TEAR="$t $sr $sc ${BW[$id]["clean"]:-0} ${DT[$id]["h"]} ${DT[$id]["w"]}"
+	BW_TEARFROM="$id $EPOCHSECONDS"
+	dt_want 1000
+	dt_launch browser "hibrtab:$t"
+}
+
+# Tab t of window id moved into window w, as its current tab, and w brought to the front.
+fn bw_tabmoveto(int id, t, int w) {
+	bw_tabfree "$id" "$t" || { dt_notep normal "This tab has a question waiting: answer it first"; return 0; }
+	[ -n "${BW[$w]["tabs"]+x}" ] || return 0
+	bw_tabtake "$id" "$t"
+	bw_tabput "$w" "$t"
+	dt_raise "$w"
+}
+
+# A window made for a pulled tab put where it was let go, at the size of the one it left: once the desktop has it.
+declare -gA BWPLACE
+BW_TEARFROM=
+bw_placetick() {
+	local id g
+	local -a v
+
+	# a window asked for a pulled tab that has not come in five seconds: the tab goes back where it was, rather than being nobody's
+	if [ -n "$BW_TEARFROM" ] && [ -n "$BW_TEAR" ]; then
+		read -ra v <<< "$BW_TEARFROM"
+		if [ $((EPOCHSECONDS - v[1])) -ge 5 ]; then
+			id=${v[0]}
+			g=${BW_TEAR%% *}
+			BW_TEAR=
+			BW_TEARFROM=
+			if [ -n "${BW[$id]["tabs"]+x}" ]; then
+				bw_tabput "$id" "$g"
+			else
+				web close "$g" 2> /dev/null
+			fi
+			dt_want 0
+		else
+			dt_want 1000
+		fi
+	fi
+	[ "${#BWPLACE[@]}" -gt 0 ] || return 0
+	for id in "${!BWPLACE[@]}"; do
+		[ -n "${DT[$id]["row"]+x}" ] || continue
+		read -ra v <<< "${BWPLACE[$id]}"
+		unset BWPLACE["$id"]
+		[ -n "${v[2]-}" ] && dt_resize "$id" "${v[2]}" "${v[3]}"
+		dt_move "$id" "${v[0]}" "${v[1]}"
+	done
+	return 0
+}
+command -v dt_ticker > /dev/null && dt_ticker bw_placetick
+
 fn browser_open(int id, arg = "") {
 	BW[$id]["tabs"]=
 	BW[$id]["cur"]=
@@ -1251,6 +1495,25 @@ fn browser_open(int id, arg = "") {
 	BW[$id]["clean"]=
 	BW[$id]["askq2"]=
 	case $arg in
+	hibrtab:*)
+		# a tab pulled out of another window (bw_tabdrop): handed over as it is, the window put where it was let go
+		local tr tc tk th tw
+		read -r _ tr tc tk th tw <<< "$BW_TEAR"
+		# not a tab being handed over (a launch that came too late, or from elsewhere): a tab of its own, as any new window
+		if [ "${BW_TEAR%% *}" != "${arg#hibrtab:}" ]; then
+			bw_newtab "$id"
+			return 0
+		fi
+		BW_TEAR=
+		BW_TEARFROM=
+		[ "$tk" = 1 ] && BW[$id]["clean"]=1
+		bw_tabput "$id" "${arg#hibrtab:}"
+		bw_watch
+		# its strip's first tab under the pointer: the window's top a row above it, its left a few columns before
+		BWPLACE[$id]="$((tr - 1 > 1 ? tr - 1 : 1)) $((tc - 6 > 0 ? tc - 6 : 0)) $th $tw"
+		dt_want 0
+		return 0
+		;;
 	webapp:*)
 		wa_open "$id" "${arg#webapp:}"
 		return 0 ;;
@@ -1508,6 +1771,8 @@ fn browser_draw(int id, int h, int w, int row, int col) {
 	# row, pt the page's first, and the page ends above the status line.
 	ar=1
 	[ "${#BW_TABS[@]}" -gt 1 ] && ar=2
+	# while a tab is being pulled every window shows its strip, a lone tab's too, so the tab can be let go on it (bw_tabdrop)
+	[ -n "$BW_PULL" ] && ar=2
 	# A web app has no address row: the page starts at the top, under a strip
 	# only when a window the page opened is a second tab.
 	if [ -n "${BW[$id]["app"]-}" ]; then
@@ -2349,6 +2614,12 @@ fn browser_mouse(int id, act, btn, int r, int c, mods = "") {
 			;;
 		esac
 	fi
+	if [ -n "${BW[$id]["tdr"]-}" ]; then
+		case $act in
+		drag) bw_tabdrag "$id" "$r" "$c"; return 0 ;;
+		release) bw_tabdrop "$id" "$r" "$c"; return 0 ;;
+		esac
+	fi
 	[ "$act" = press ] || return 0
 	bw_imecommit "$id"
 	# A press on one of the address bar's suggestions goes there; anywhere
@@ -2377,6 +2648,7 @@ fn browser_mouse(int id, act, btn, int r, int c, mods = "") {
 		return 0
 	fi
 	if [ "$btn" != right ]; then
+		[ "$btn" = left ] && bw_tabgrab "$id" "$r" "$c" && return 0
 		[ "$btn" = left ] && bw_dragstart "$id" "$r" "$c" && return 0
 		browser_click "$id" "$r" "$c" "$btn"
 		return 0
@@ -3048,6 +3320,29 @@ fn bw_sitemenu(int id) {
 	else
 		dt_dim "Engine: WebKit"
 	fi
+}
+
+# Moving the current tab, from the File menu: to a new window (when the window has more than one), or into another Browser window of the
+# same kind, named by the page it shows -- how a lone tab, which shows no strip to pull it by, joins another window.
+fn bw_movemenu(int id) {
+	local t=${BW[$id]["cur"]} o tt pre
+
+	[ -n "$t" ] && [ -z "${BW[$id]["app"]-}" ] || return 0
+	bw_tabs "$id"
+	if [ "${#BW_TABS[@]}" -gt 1 ]; then
+		dt_item "Move Tab to New Window" "" bw_tabwin "$id" "$t"
+	else
+		dt_dim "Move Tab to New Window"
+	fi
+	pre := dt_tr "Move Tab to:"
+	for o in "${!BW[@]}"; do
+		[ "$o" != "$id" ] && [ -n "${BW[$o]["tabs"]+x}" ] && [ -z "${BW[$o]["app"]-}" ] || continue
+		[ "${BW[$o]["clean"]-}" = "${BW[$id]["clean"]-}" ] || continue
+		tt=
+		[ -n "${BW[$o]["cur"]}" ] && tt := web title "${BW[$o]["cur"]}" now 2> /dev/null
+		[ -n "$tt" ] || tt="Browser"
+		dt_item "$pre ${tt:0:30}" "" bw_tabmoveto "$id" "$t" "$o"
+	done
 }
 
 # The menu of tab n, from its place in the strip.
@@ -4312,6 +4607,7 @@ browser_menus() {
 	fi
 	dt_item "New Tab" t bw_newtab "$id"
 	dt_rowaccel ctrl-t
+	bw_movemenu "$id"
 	dt_item "Open Location${GL[ellipsis]}" l bw_editaddr "$id"
 	dt_rowaccel f6
 	if bw_has pdf && [ -n "${BW[$id]["cur"]}" ]; then
