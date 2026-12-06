@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.60
+app browser "The web, in a window" 2.60.1
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -1425,16 +1425,23 @@ fn bw_tabdrop(int id, int r, int c) {
 }
 BW_TEAR=
 
-# Tab t of window id in a window of its own, the size of id's, its strip at screen row sr, column sc (or a little below id's corner).
+# Tab t of window id in a window of its own, the size of id's, its strip at screen row sr, column sc (or a little below id's corner): made with
+# its place and size (dt_new), so nothing is moved after it comes -- a request asked a frame is what the catalogue's checks hold to a few.
 fn bw_tabwin(int id, t, int? sr = "", int? sc = "") {
 	bw_tabfree "$id" "$t" || { dt_notep normal "This tab has a question waiting: answer it first"; return 0; }
 	[ -n "$sr" ] || sr=$((DT[$id]["row"] + 2))
 	[ -n "$sc" ] || sc=$((DT[$id]["col"] + 10))
 	bw_tabtake "$id" "$t"
-	BW_TEAR="$t $sr $sc ${BW[$id]["clean"]:-0} ${DT[$id]["h"]} ${DT[$id]["w"]}"
+	BW_TEAR="$t ${BW[$id]["clean"]:-0}"
 	BW_TEARFROM="$id $EPOCHSECONDS"
 	dt_want 1000
-	dt_launch browser "hibrtab:$t"
+	# its strip's first tab under the pointer: the window's top a row above it, its left a few columns before, and all of it on the screen
+	local h=${DT[$id]["h"]} w=${DT[$id]["w"]} top left
+	top=$((sr - 1 > 1 ? sr - 1 : 1))
+	left=$((sc - 6 > 0 ? sc - 6 : 0))
+	[ "$top" -gt $((DT_ROWS - h)) ] && top=$((DT_ROWS - h))
+	[ "$left" -gt $((DT_COLS - w)) ] && left=$((DT_COLS - w))
+	dt_new "Browser" "$h" "$w" "$((top > 1 ? top : 1))" "$((left > 0 ? left : 0))" browser "hibrtab:$t" > /dev/null
 }
 
 # Tab t of window id moved into window w, as its current tab, and w brought to the front.
@@ -1446,14 +1453,12 @@ fn bw_tabmoveto(int id, t, int w) {
 	dt_raise "$w"
 }
 
-# A window made for a pulled tab put where it was let go, at the size of the one it left: once the desktop has it.
-declare -gA BWPLACE
+# A window asked for a pulled tab that has not come in five seconds: the tab goes back where it was, rather than being nobody's.
 BW_TEARFROM=
-bw_placetick() {
+bw_teartick() {
 	local id g
 	local -a v
 
-	# a window asked for a pulled tab that has not come in five seconds: the tab goes back where it was, rather than being nobody's
 	if [ -n "$BW_TEARFROM" ] && [ -n "$BW_TEAR" ]; then
 		read -ra v <<< "$BW_TEARFROM"
 		if [ $((EPOCHSECONDS - v[1])) -ge 5 ]; then
@@ -1471,17 +1476,9 @@ bw_placetick() {
 			dt_want 1000
 		fi
 	fi
-	[ "${#BWPLACE[@]}" -gt 0 ] || return 0
-	for id in "${!BWPLACE[@]}"; do
-		[ -n "${DT[$id]["row"]+x}" ] || continue
-		read -ra v <<< "${BWPLACE[$id]}"
-		unset BWPLACE["$id"]
-		[ -n "${v[2]-}" ] && dt_resize "$id" "${v[2]}" "${v[3]}"
-		dt_move "$id" "${v[0]}" "${v[1]}"
-	done
 	return 0
 }
-command -v dt_ticker > /dev/null && dt_ticker bw_placetick
+command -v dt_ticker > /dev/null && dt_ticker bw_teartick
 
 fn browser_open(int id, arg = "") {
 	BW[$id]["tabs"]=
@@ -1497,8 +1494,8 @@ fn browser_open(int id, arg = "") {
 	case $arg in
 	hibrtab:*)
 		# a tab pulled out of another window (bw_tabdrop): handed over as it is, the window put where it was let go
-		local tr tc tk th tw
-		read -r _ tr tc tk th tw <<< "$BW_TEAR"
+		local tk
+		read -r _ tk <<< "$BW_TEAR"
 		# not a tab being handed over (a launch that came too late, or from elsewhere): a tab of its own, as any new window
 		if [ "${BW_TEAR%% *}" != "${arg#hibrtab:}" ]; then
 			bw_newtab "$id"
@@ -1509,9 +1506,6 @@ fn browser_open(int id, arg = "") {
 		[ "$tk" = 1 ] && BW[$id]["clean"]=1
 		bw_tabput "$id" "${arg#hibrtab:}"
 		bw_watch
-		# its strip's first tab under the pointer: the window's top a row above it, its left a few columns before
-		BWPLACE[$id]="$((tr - 1 > 1 ? tr - 1 : 1)) $((tc - 6 > 0 ? tc - 6 : 0)) $th $tw"
-		dt_want 0
 		return 0
 		;;
 	webapp:*)
