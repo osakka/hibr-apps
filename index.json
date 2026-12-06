@@ -269,15 +269,15 @@
     },
     "apps/mail": {
       "title": "Mail",
-      "version": "2.5.7",
+      "version": "2.5.8",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/mail.hibr",
-      "sha256": "22706b5477482a2fc1eb0f13b53fab0b25ae7df46558acad64ddd9aca187d586",
+      "sha256": "5203e476a2126ea9c91cf66c9e5ce545512bc2aa6e2b1072f5d552254a2c7b0c",
       "about": "Email, offline, labels and conversations as Gmail has them\n\nemail in a window, laid out as Gmail lays it out: a search bar, the labels down the side with their unread counts, the conversations in a list -- the sender, the subject and a snippet, the date -- and a conversation opened in place, each message's text drawn from its HTML by the html module, its attached pictures by the img module. Gmail's keys work: j and k move, o or enter opens, u goes back, e archives, # deletes, s stars, I and U mark read and unread, l labels, v moves, c composes, r and a reply and reply to all, f forwards, / searches, and g then i, s, t, d or a goes to the inbox, starred, sent, drafts or all mail.\n\nEverything is kept offline, per account, under ~/.local/share/hibr/mail/ACCOUNT -- msgs.db and the messages themselves -- by lib/mailsync.hibr, run in the background; a second job waits in IMAP IDLE and starts a sync the moment something arrives. What is done here is done to the copy at once and queued for the server, which the next sync brings it to. Accounts are the email module's (~/.config/hibr/mail, readable only by you), set up in Control Panel > Mail; a Google account uses an app password.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mail",
-      "hibr": "0.99.560",
+      "hibr": "0.99.578",
       "modules": "db email html img",
       "dir": "Internet",
       "parts": [
@@ -285,7 +285,7 @@
           "kind": "control-panel",
           "as": "mailset.hibr",
           "path": "bundles/control-panel/mailset.hibr",
-          "sha256": "141b605f54adea712f4fdee22294502cdccf75fb5bf0b67507a444f97e39b759"
+          "sha256": "1e486ce0196dc59794ef5e2d220cf102b3ea94fb6b483c12ccd2ae82a7aebc89"
         }
       ]
     },
@@ -433,15 +433,15 @@
     },
     "apps/archives": {
       "title": "Archives",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "kind": "apps",
       "bundle": "bundles/apps/archives.hibr",
-      "sha256": "665b97037e0c05f8783d0c5480025577bbe8fa45efc871817a3c35edf1355993",
+      "sha256": "ee836429c7b46dc5885ebb73b03baae25368db6f05b5084b5d5bdc5a128b46f7",
       "about": "Show archives as folders in Files, compress and extract them\n\nan archive in Files is a folder (Gitea #475, ADR 0053).\n\nA catalogue extension: it opens no window of its own. It registers a location, archive://FILE/path, which Files shows read-only, an opener that sends an archive there, and the verbs Compress, Extract Here and Extract To. Removed, an archive is a plain file again and Files is exactly as it was: Files names none of this.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "archives",
-      "hibr": "0.99.560",
+      "hibr": "0.99.578",
       "parts": [
         {
           "kind": "control-panel",
@@ -453,15 +453,15 @@
     },
     "apps/calendar": {
       "title": "Calendar",
-      "version": "1.9.5",
+      "version": "1.9.6",
       "kind": "apps",
       "bundle": "bundles/apps/calendar.hibr",
-      "sha256": "e24bfc476af58d76d415c34a43af7ee94c8a66f96285cc4451704b4fcaad2319",
+      "sha256": "d81d3d00af22681904e1d13c97ed38a73d500c18e1d4425ea23aad324cc61fa3",
       "about": "Your calendars, a month at a time, kept offline from CalDAV\n\nyour calendars, kept on this machine from a CalDAV server (Nextcloud, Fastmail, iCloud, Radicale, anything standard): a month at a time, each day's events in it, and the chosen day's events listed underneath; or an agenda of what is coming. The arrows choose a day, n and p (or page down and up) change month, t comes back to today, a and m switch to the agenda and back, tab moves between the month and the day's list, c makes an event on the chosen day, enter makes one there or edits the one chosen in the list, # removes it, R syncs now.\n\nThe servers are Contacts' -- Control Panel > PIM -- and lib/pimsync.hibr keeps their calendars under ~/.local/share/hibr/pim/SERVER: each event's file, and every occurrence from a year back to two years on, which this reads by date. A change made here is queued and sent at the next sync. Reminders go off whether or not a Calendar window is open: a ticker run after every frame looks for the next one and asks for the frame it is due in.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "calendar",
-      "hibr": "0.99.560",
+      "hibr": "0.99.578",
       "modules": "dav db email pim",
       "parts": [
         {
@@ -2048,15 +2048,15 @@
     },
     "mail": {
       "title": "Mail",
-      "version": "2.5.7",
+      "version": "2.5.8",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/mail.hibr",
-      "sha256": "22706b5477482a2fc1eb0f13b53fab0b25ae7df46558acad64ddd9aca187d586",
+      "sha256": "5203e476a2126ea9c91cf66c9e5ce545512bc2aa6e2b1072f5d552254a2c7b0c",
       "about": "Email, offline, labels and conversations as Gmail has them\n\nemail in a window, laid out as Gmail lays it out: a search bar, the labels down the side with their unread counts, the conversations in a list -- the sender, the subject and a snippet, the date -- and a conversation opened in place, each message's text drawn from its HTML by the html module, its attached pictures by the img module. Gmail's keys work: j and k move, o or enter opens, u goes back, e archives, # deletes, s stars, I and U mark read and unread, l labels, v moves, c composes, r and a reply and reply to all, f forwards, / searches, and g then i, s, t, d or a goes to the inbox, starred, sent, drafts or all mail.\n\nEverything is kept offline, per account, under ~/.local/share/hibr/mail/ACCOUNT -- msgs.db and the messages themselves -- by lib/mailsync.hibr, run in the background; a second job waits in IMAP IDLE and starts a sync the moment something arrives. What is done here is done to the copy at once and queued for the server, which the next sync brings it to. Accounts are the email module's (~/.config/hibr/mail, readable only by you), set up in Control Panel > Mail; a Google account uses an app password.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mail",
-      "hibr": "0.99.560",
+      "hibr": "0.99.578",
       "modules": "db email html img",
       "dir": "Internet"
     },
@@ -2162,27 +2162,27 @@
     },
     "archives": {
       "title": "Archives",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "kind": "apps",
       "bundle": "bundles/apps/archives.hibr",
-      "sha256": "665b97037e0c05f8783d0c5480025577bbe8fa45efc871817a3c35edf1355993",
+      "sha256": "ee836429c7b46dc5885ebb73b03baae25368db6f05b5084b5d5bdc5a128b46f7",
       "about": "Show archives as folders in Files, compress and extract them\n\nan archive in Files is a folder (Gitea #475, ADR 0053).\n\nA catalogue extension: it opens no window of its own. It registers a location, archive://FILE/path, which Files shows read-only, an opener that sends an archive there, and the verbs Compress, Extract Here and Extract To. Removed, an archive is a plain file again and Files is exactly as it was: Files names none of this.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "archives",
-      "hibr": "0.99.560"
+      "hibr": "0.99.578"
     },
     "calendar": {
       "title": "Calendar",
-      "version": "1.9.5",
+      "version": "1.9.6",
       "kind": "apps",
       "bundle": "bundles/apps/calendar.hibr",
-      "sha256": "e24bfc476af58d76d415c34a43af7ee94c8a66f96285cc4451704b4fcaad2319",
+      "sha256": "d81d3d00af22681904e1d13c97ed38a73d500c18e1d4425ea23aad324cc61fa3",
       "about": "Your calendars, a month at a time, kept offline from CalDAV\n\nyour calendars, kept on this machine from a CalDAV server (Nextcloud, Fastmail, iCloud, Radicale, anything standard): a month at a time, each day's events in it, and the chosen day's events listed underneath; or an agenda of what is coming. The arrows choose a day, n and p (or page down and up) change month, t comes back to today, a and m switch to the agenda and back, tab moves between the month and the day's list, c makes an event on the chosen day, enter makes one there or edits the one chosen in the list, # removes it, R syncs now.\n\nThe servers are Contacts' -- Control Panel > PIM -- and lib/pimsync.hibr keeps their calendars under ~/.local/share/hibr/pim/SERVER: each event's file, and every occurrence from a year back to two years on, which this reads by date. A change made here is queued and sent at the next sync. Reminders go off whether or not a Calendar window is open: a ticker run after every frame looks for the next one and asks for the frame it is due in.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "calendar",
-      "hibr": "0.99.560",
+      "hibr": "0.99.578",
       "modules": "dav db email pim"
     },
     "contacts": {
