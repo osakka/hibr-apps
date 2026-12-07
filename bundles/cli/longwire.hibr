@@ -7,10 +7,10 @@
 # events. See docs/CLI.md.
 
 # What the catalogue reads before it fetches this (docs/BUILD.md): the name, a description, the version, and the module it needs.
-app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.84
+app longwire "One long wire between your sites: dial a number, share a LAN" 0.5.85
 # modules: longwire
 
-SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.84}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
+SELF_VERSION=${LONGWIRE_SELF_VERSION:-0.5.85}		# this script's version: the catalogue's. The engine is the package's, and a running node has its own.
 
 LW_DIR=${LW_DIR:-$HOME/.longwire}
 LW_SEED=${LW_SEED:-$LW_DIR/seed}
@@ -194,6 +194,7 @@ announce() {
 	member-evicted)   say "·  ${e[number]} was evicted from the line" ;;
 	evicted)          say "⚠  you were evicted from line ${e[line]}" ;;
 	switchboard-silent) say "⚠  no answer from the switchboard at ${e[ep]} (UDP) for 15 s: $(sb_quiet_why "${e[host]}")" ;;
+	switchboard-moved) say "·  the switchboard's name now points at ${e[to]} (was ${e[from]}): dialling it there" ;;
 	road-changed)     case ${e[road]} in
 	                  down) say "⚠  no network: waiting quietly, nothing is sent until one is back" ;;
 	                  back) say "·  the network is back: reconnecting at once" ;;
