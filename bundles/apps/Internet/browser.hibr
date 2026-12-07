@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.60.1
+app browser "The web, in a window" 2.60.2
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -1591,6 +1591,26 @@ fn browser_resume(int id) {
 	local u cur=
 	local -a us
 
+	# A process Restart Desktop kept still holds this window's tabs in its engine and its own tables, and nothing was stashed: a restart is nothing
+	# to it (hibr's ADR 0050, `_resume` with DT_RTKEPT set), so the tabs are left as they are, and no home page is opened beside them.
+	[ -n "${DT_RTKEPT-}" ] && return 0
+	# What the old process's tabs were told and had drawn was handed over with the window (its stash), but those tabs are gone: a new engine
+	# numbers its tabs from 1 again, and a window that kept "tab 1 is in pixels mode, tab 1 is drawn" told its new tab 1 nothing: half blocks,
+	# whatever the setting, until the window was closed (some windows, not all: the ones whose new tab got the old number)
+	BW[$id]["pixels"]=
+	BW[$id]["drawn"]=
+	BW[$id]["live"]=
+	BW[$id]["rat"]=
+	BW[$id]["dkey"]=
+	BW[$id]["sec"]=
+	BW[$id]["vw"]=
+	BW[$id]["sbt"]=
+	BW[$id]["sbv"]=
+	BW[$id]["aedu"]=
+	BW[$id]["aedt"]=
+	BW[$id]["askq2"]=
+	BW[$id]["askk"]=
+	BW[$id]["askt"]=
 	read -ra us <<< "${BW[$id]["urls"]}"
 	BW[$id]["tabs"]=
 	BW[$id]["cur"]=
