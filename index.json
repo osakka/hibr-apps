@@ -269,15 +269,15 @@
     },
     "apps/mail": {
       "title": "Mail",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/mail.hibr",
-      "sha256": "5203e476a2126ea9c91cf66c9e5ce545512bc2aa6e2b1072f5d552254a2c7b0c",
+      "sha256": "931dd59903acce8d97059bdeb2fded75272c9ef0188ac23f0e04aae0d39b9973",
       "about": "Email, offline, labels and conversations as Gmail has them\n\nemail in a window, laid out as Gmail lays it out: a search bar, the labels down the side with their unread counts, the conversations in a list -- the sender, the subject and a snippet, the date -- and a conversation opened in place, each message's text drawn from its HTML by the html module, its attached pictures by the img module. Gmail's keys work: j and k move, o or enter opens, u goes back, e archives, # deletes, s stars, I and U mark read and unread, l labels, v moves, c composes, r and a reply and reply to all, f forwards, / searches, and g then i, s, t, d or a goes to the inbox, starred, sent, drafts or all mail.\n\nEverything is kept offline, per account, under ~/.local/share/hibr/mail/ACCOUNT -- msgs.db and the messages themselves -- by lib/mailsync.hibr, run in the background; a second job waits in IMAP IDLE and starts a sync the moment something arrives. What is done here is done to the copy at once and queued for the server, which the next sync brings it to. Accounts are the email module's (~/.config/hibr/mail, readable only by you), set up in Control Panel > Mail; a Google account uses an app password.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mail",
-      "hibr": "0.99.578",
+      "hibr": "0.99.600",
       "modules": "db email html img",
       "dir": "Internet",
       "parts": [
@@ -285,7 +285,7 @@
           "kind": "control-panel",
           "as": "mailset.hibr",
           "path": "bundles/control-panel/mailset.hibr",
-          "sha256": "1e486ce0196dc59794ef5e2d220cf102b3ea94fb6b483c12ccd2ae82a7aebc89"
+          "sha256": "03f613fa06d6279c64aaafacc5710465ab12a5703e7bcba119393f028da541ac"
         }
       ]
     },
@@ -549,21 +549,21 @@
     },
     "apps/vault": {
       "title": "Vault",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "kind": "apps",
       "bundle": "bundles/apps/vault.hibr",
-      "sha256": "124686093982c0e7dfb07317d35952ed5e12d1d2456520c61169af3ac77ce2ae",
+      "sha256": "5c1b0177e692bbd0e488c44a7bb5556a31e47c8f582ee78322ba30a522a7c3f7",
       "about": "The Bitwarden or Vaultwarden vault's items, found by typing\n\na desk accessory (Gitea #71): the Bitwarden or Vaultwarden vault's items, found by typing, and a password, a username or a TOTP code copied for a while. Unlocking, locking and syncing are the desktop's own (wm/vault.hibr), so the window, Control Panel > Passwords and every Terminal opened after an unlock agree on whether it is open.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "vault",
-      "hibr": "0.99.555",
+      "hibr": "0.99.600",
       "parts": [
         {
           "kind": "control-panel",
           "as": "vaultset.hibr",
           "path": "bundles/control-panel/vaultset.hibr",
-          "sha256": "20cdac9a1ba07b21ab0cea1952551e1f7c97d0a48a5bfc4194b872b920227192"
+          "sha256": "aeee4fcf868dbd6c0ff97104431aa66f959ea92f0333c36a4d43baf35badad59"
         }
       ]
     },
@@ -602,11 +602,11 @@
     },
     "system/catalogue": {
       "title": "Catalogue",
-      "version": "2.9.3",
+      "version": "2.9.4",
       "kind": "system",
       "bundle": "bundles/system/catalogue.hibr",
-      "sha256": "330afb2608500eaa0facd0588bbcc951ec91c2cb2dc0646b7f809188bb6e2334",
-      "about": "The application catalogue: browse, install, update and remove\n\nthe Catalogue window: the catalogue in a window. The `catalogue` command is the whole implementation and this is a window around it, the way the Vault accessory is a window around `vw` -- anything one can do the other can, because there is only one of them (Gitea #219).\n\nIt reads `catalogue list -j`, never the columns `catalogue` prints for a person: the command answers JSON for exactly this, so the window and the command read one answer instead of one parsing the other's layout. Parsing a layout is how a window comes to disagree with its own command.",
+      "sha256": "1f2cdf6dd0063a1d56f33ba96fb2e47c2f4bf08bbb13e077cd10ae0cd5acf6b0",
+      "about": "The application catalogue: browse, install, update and remove\n\nthe Catalogue window: the catalogue in a window. The `catalogue` command is the whole implementation and this is a window around it, the way the Vault accessory is a window around `hv` -- anything one can do the other can, because there is only one of them (Gitea #219).\n\nIt reads `catalogue list -j`, never the columns `catalogue` prints for a person: the command answers JSON for exactly this, so the window and the command read one answer instead of one parsing the other's layout. Parsing a layout is how a window comes to disagree with its own command.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "catalogue",
@@ -1626,10 +1626,10 @@
     },
     "lang/ar": {
       "title": "العربية",
-      "version": "3.99.24",
+      "version": "3.99.25",
       "kind": "lang",
       "bundle": "bundles/lang/ar.json",
-      "sha256": "3b180456d85f9e2e88d36c67f99c6abc8b99f44eb91b80746b2de0b1c55f6f15",
+      "sha256": "6df1db4f2a766f4c2b6cee82043201246a696ca256902a1a871394a84a97c9d2",
       "about": "The desktop's own words in العربية (ar): 1468 strings, read right to left.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -2048,15 +2048,15 @@
     },
     "mail": {
       "title": "Mail",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/mail.hibr",
-      "sha256": "5203e476a2126ea9c91cf66c9e5ce545512bc2aa6e2b1072f5d552254a2c7b0c",
+      "sha256": "931dd59903acce8d97059bdeb2fded75272c9ef0188ac23f0e04aae0d39b9973",
       "about": "Email, offline, labels and conversations as Gmail has them\n\nemail in a window, laid out as Gmail lays it out: a search bar, the labels down the side with their unread counts, the conversations in a list -- the sender, the subject and a snippet, the date -- and a conversation opened in place, each message's text drawn from its HTML by the html module, its attached pictures by the img module. Gmail's keys work: j and k move, o or enter opens, u goes back, e archives, # deletes, s stars, I and U mark read and unread, l labels, v moves, c composes, r and a reply and reply to all, f forwards, / searches, and g then i, s, t, d or a goes to the inbox, starred, sent, drafts or all mail.\n\nEverything is kept offline, per account, under ~/.local/share/hibr/mail/ACCOUNT -- msgs.db and the messages themselves -- by lib/mailsync.hibr, run in the background; a second job waits in IMAP IDLE and starts a sync the moment something arrives. What is done here is done to the copy at once and queued for the server, which the next sync brings it to. Accounts are the email module's (~/.config/hibr/mail, readable only by you), set up in Control Panel > Mail; a Google account uses an app password.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "mail",
-      "hibr": "0.99.578",
+      "hibr": "0.99.600",
       "modules": "db email html img",
       "dir": "Internet"
     },
@@ -2238,15 +2238,15 @@
     },
     "vault": {
       "title": "Vault",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "kind": "apps",
       "bundle": "bundles/apps/vault.hibr",
-      "sha256": "124686093982c0e7dfb07317d35952ed5e12d1d2456520c61169af3ac77ce2ae",
+      "sha256": "5c1b0177e692bbd0e488c44a7bb5556a31e47c8f582ee78322ba30a522a7c3f7",
       "about": "The Bitwarden or Vaultwarden vault's items, found by typing\n\na desk accessory (Gitea #71): the Bitwarden or Vaultwarden vault's items, found by typing, and a password, a username or a TOTP code copied for a while. Unlocking, locking and syncing are the desktop's own (wm/vault.hibr), so the window, Control Panel > Passwords and every Terminal opened after an unlock agree on whether it is open.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "vault",
-      "hibr": "0.99.555"
+      "hibr": "0.99.600"
     },
     "about": {
       "title": "About This Computer",
@@ -2262,11 +2262,11 @@
     },
     "catalogue": {
       "title": "Catalogue",
-      "version": "2.9.3",
+      "version": "2.9.4",
       "kind": "system",
       "bundle": "bundles/system/catalogue.hibr",
-      "sha256": "330afb2608500eaa0facd0588bbcc951ec91c2cb2dc0646b7f809188bb6e2334",
-      "about": "The application catalogue: browse, install, update and remove\n\nthe Catalogue window: the catalogue in a window. The `catalogue` command is the whole implementation and this is a window around it, the way the Vault accessory is a window around `vw` -- anything one can do the other can, because there is only one of them (Gitea #219).\n\nIt reads `catalogue list -j`, never the columns `catalogue` prints for a person: the command answers JSON for exactly this, so the window and the command read one answer instead of one parsing the other's layout. Parsing a layout is how a window comes to disagree with its own command.",
+      "sha256": "1f2cdf6dd0063a1d56f33ba96fb2e47c2f4bf08bbb13e077cd10ae0cd5acf6b0",
+      "about": "The application catalogue: browse, install, update and remove\n\nthe Catalogue window: the catalogue in a window. The `catalogue` command is the whole implementation and this is a window around it, the way the Vault accessory is a window around `hv` -- anything one can do the other can, because there is only one of them (Gitea #219).\n\nIt reads `catalogue list -j`, never the columns `catalogue` prints for a person: the command answers JSON for exactly this, so the window and the command read one answer instead of one parsing the other's layout. Parsing a layout is how a window comes to disagree with its own command.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "catalogue",
