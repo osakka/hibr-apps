@@ -75,7 +75,6 @@
   "Extra flags for the browser:": "خيارات إضافية للمتصفح:",
   "File": "ملف",
   "Fill Sign-In from Vault": "ملء بيانات الدخول من الخزنة",
-  "Filling from the vault needs a newer hibr (its vault's dt_vwmatch)": "يحتاج الملء من الخزنة إلى hibr أحدث (dt_vwmatch في خزنته)",
   "Filling from the vault needs the WebKit engine": "يحتاج الملء من الخزنة إلى محرك WebKit",
   "Find needs the WebKit engine: Go > Reopen in WebKit": "يحتاج البحث إلى محرك WebKit: انتقال > إعادة الفتح في WebKit",
   "Folder": "المجلد",

@@ -619,6 +619,7 @@ ENTHIBR["lib/webcfg"]=0.99.560
 ENTHIBR["apps/browser"]=0.99.560
 ENTHIBR["apps/video"]=0.99.560
 ENTHIBR["apps/browser"]=0.99.569   # Browser 2.59.3: pictures only where they reach a display (dt_imgreach, 0.99.563); its Control Panel pane runs in the Browser's process and each setting it changes comes back to it (0.99.569, #672 #673), so its toggles and Graphics (Next Start) work
+ENTHIBR["apps/browser"]=0.99.600   # Browser 2.61: the vault is hibr-vault's hv, reached through the desktop's dt_hv* calls (hibr 0.99.600, dt_vw* are gone)
 ENTHIBR["apps/video"]=0.99.563   # Video 1.11.4: pictures only where they reach a display (dt_imgreach, hibr 0.99.563)
 ENTHIBR["lib/video-youtube"]=0.99.560
 ENTHIBR["lib/video-bilibili"]=0.99.560

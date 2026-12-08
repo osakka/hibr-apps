@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.60.2
+app browser "The web, in a window" 2.61
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -68,8 +68,6 @@ command -v dt_ticker > /dev/null && dt_ticker bw_presencetick
 # window; before it, a Browser action of its own. Alt-L by default either way:
 # a terminal sends Alt-Shift-L as alt-L, which the desktop does not yet take
 # for alt-shift-l, so a Shift combination would not reach.
-command -v dt_vwfill > /dev/null ||
-	{ command -v dt_appaction > /dev/null && dt_appaction browser vaultfill "Fill Sign-In from Vault" "alt-l"; }
 
 declare -gA BW
 command -v dt_keepstate > /dev/null && dt_keepstate browser BW
@@ -2756,17 +2754,17 @@ fn bw_bgtab(int id, a) {
 }
 
 # --- the vault, for a page's sign-in form ------------------------------------------
-# The desktop's vault (hibr's vw, wm/vault.hibr) knows the person's logins; a
+# The desktop's vault (hibr-vault's hv, through the desktop's dt_hv* calls) knows the person's logins; a
 # page with a sign-in form (`web loginform`, the engine's own watch) and a
 # login for its site gets a Vault mark before its address, and the mark, the
 # key (bw_vaultkey) or the menus fill the form -- never anything on its own:
 # a fill on page load is how a compromised page's hidden form takes a
 # password. The engine fills only if the page is still on the site matched,
-# over https or a file (`web fill`). The values go from the vault (dt_vwget,
+# over https or a file (`web fill`). The values go from the vault (dt_hvget,
 # a pipe) straight to the engine, held nowhere longer than the call. The
-# matching is the vault's (dt_vwmatch: the logins whose addresses match the
+# matching is the vault's (dt_hvmatch: the logins whose addresses match the
 # site, by each one's own rule), asked once a page and a form. With several,
-# the vault's picker chooses (dt_vwpick); with the vault locked, it offers to
+# the vault's picker chooses (dt_hvpick); with the vault locked, it offers to
 # unlock first. A two-factor code goes to the clipboard after a fill, cleared
 # as the vault clears what it copies.
 declare -gA BWVM		# tab -> "address TAB status TAB count" of its last match
@@ -2783,7 +2781,7 @@ fn bw_lines(text) {
 BW_VWWIN=
 
 # The vault's word on tab t's sign-in form, asked once an address -- in a job
-# (dt_jobvars), never in a frame: matching starts a vw that decrypts the vault,
+# (dt_jobvars), never in a frame: matching starts an hv that decrypts the vault,
 # a stall in any callback. Read here from what the job left: in BW[$id]["vw"],
 # 0 a login (BW[$id]["vwn"] of them), 1 none, 2 locked, empty for no form, no
 # vault, or the job still out.
@@ -2797,14 +2795,14 @@ fn bw_vaultstate(int id, t) {
 	local u h m
 
 	BW[$id]["vw"]=
-	[ -n "$t" ] && dt_has dt_vwmatch && dt_has dt_jobvars && bw_tabhas "$t" fill || return 0
+	[ -n "$t" ] && dt_has dt_jobvars && bw_tabhas "$t" fill || return 0
 	h := web loginform "$t" 2> /dev/null || return 0
 	# no vault set up on this desktop: no mark, nothing asked (the vault's
 	# match says 2 for that as for locked; only locked is worth a mark)
 	# the vault's state is a round trip to the desktop: asked at most every three seconds, not on every pass of a draw (it changes when the person unlocks or locks it)
 	if [ $((EPOCHSECONDS - BW_VWSTAT)) -ge 3 ]; then
 		BW_VWST=
-		dt_has dt_vwstate && BW_VWST := dt_vwstate
+		BW_VWST := dt_hvstate
 		BW_VWSTAT=$EPOCHSECONDS
 	fi
 	case $BW_VWST in absent | none) return 0 ;; esac
@@ -2825,7 +2823,7 @@ fn bw_vaultstate(int id, t) {
 # The job: the vault asked, in a process of its own.
 bw_vaultjob() {
 	BWVJ_OUT=
-	if BWVJ_OUT := dt_vwmatch "$BWVJ_HOST"; then
+	if BWVJ_OUT := dt_hvmatch "$BWVJ_HOST"; then
 		BWVJ_ST=0
 	else
 		BWVJ_ST=$?
@@ -2863,22 +2861,12 @@ fn bw_vaultsafe(t) {
 # Whether key is the Fill Sign-In key: the desktop's (hibr 0.99.432 on), or
 # the Browser's own action before that.
 fn bw_vaultkeyis(key) {
-	if dt_has dt_vwfill; then
-		dt_keyis signin "$key"
-	else
-		dt_has dt_akeyis && dt_akeyis browser vaultfill "$key"
-	fi
+	dt_keyis signin "$key"
 }
 
 # The Fill Sign-In key as set now, empty for none.
 fn bw_vaultkeyof() {
-	local k=
-	if dt_has dt_vwfill; then
-		k=${DT_KEYS["signin"]-}
-	elif dt_has dt_akeyof; then
-		k := dt_akeyof browser vaultfill
-	fi
-	ret "$k"
+	ret "${DT_KEYS["signin"]-}"
 }
 
 fn bw_vaultfill(int id) {
@@ -2893,17 +2881,13 @@ fn bw_vaultfill(int id) {
 		dt_notep low "This page has no sign-in form to fill"
 		return 0
 	fi
-	if ! dt_has dt_vwmatch; then
-		dt_notep low "Filling from the vault needs a newer hibr (its vault's dt_vwmatch)"
-		return 0
-	fi
 	if ! bw_vaultsafe "$t"; then
 		dt_notep high "Not filled: this page is not on a secure connection"
 		return 0
 	fi
 	BW_VWWIN=$id
 	BW[$id]["vwhost"]=$h
-	# what the job found for this page (bw_vaultstate): never a vw here but the one read of the login itself
+	# what the job found for this page (bw_vaultstate): never an hv here but the one read of the login itself
 	m=${BWVM["$t"]#*$'\t'}
 	st=${m%%$'\t'*}
 	m=${BWVL["$t"]-}
@@ -2920,10 +2904,10 @@ fn bw_vaultfill(int id) {
 			m=${m#*$'\t'}
 			bw_vaultfillid "${m%%$'\t'*}"
 		else
-			dt_vwpick "$h" bw_vaultfillid
+			dt_hvpick "$h" bw_vaultfillid
 		fi
 		;;
-	2) dt_vwpick "$h" bw_vaultfillid ;;	# locked: the picker offers to unlock first
+	2) dt_hvpick "$h" bw_vaultfillid ;;	# locked: the picker offers to unlock first
 	*) dt_notep low "The vault has no login for %s" "$h" ;;
 	esac
 	return 0
@@ -2938,8 +2922,8 @@ fn bw_vaultfillid(item) {
 	# the site as the page said it: empty for a file, which the engine checks as it checks a host
 	[ -n "$t" ] && [ -n "${BW[$id]["vwhost"]+x}" ] || return 0
 	h=${BW[$id]["vwhost"]}
-	u := dt_vwget username "$item" || { dt_notep high "The vault could not give that login"; return 0; }
-	p := dt_vwget password "$item" || { u=; dt_notep high "The vault could not give that login"; return 0; }
+	u := dt_hvget username "$item" || { dt_notep high "The vault could not give that login"; return 0; }
+	p := dt_hvget password "$item" || { u=; dt_notep high "The vault could not give that login"; return 0; }
 	web fill "$t" "$h" "$u" "$p" 2> /dev/null
 	u=
 	p=
@@ -2947,7 +2931,7 @@ fn bw_vaultfillid(item) {
 	BW[$id]["fillat"]=$EPOCHSECONDS
 	# a two-factor code, where the login has one: put into the page's code field when it shows one (bw_otptick; asked of the vault at that moment, not now, since it is good for
 	# about thirty seconds); an engine that cannot (no `fillcode` in `web caps`) is left with the code on the clipboard for the page's next field
-	c := dt_vwget totp "$item" 2> /dev/null || c=
+	c := dt_hvget totp "$item" 2> /dev/null || c=
 	if [ -n "$c" ]; then
 		c=
 		if bw_has fillcode; then
@@ -2956,7 +2940,7 @@ fn bw_vaultfillid(item) {
 			BW[$id]["otpat"]=$EPOCHSECONDS
 			BW[$id]["otpstep"]=
 		else
-			dt_vwcopy totp "$item"
+			dt_hvcopy totp "$item"
 		fi
 	fi
 	dt_want 10
@@ -2997,7 +2981,7 @@ fn bw_otptick(int id, t) {
 		BW[$id]["otpstep"]=
 		case $r in
 		found)
-			c := dt_vwget totp "$it" 2> /dev/null || c=
+			c := dt_hvget totp "$it" 2> /dev/null || c=
 			if [ -n "$c" ] && web fillcode "$t" "${BW[$id]["otphost"]}" "$c" 2> /dev/null; then
 				BW[$id]["otpstep"]=fill
 				dt_want 100
@@ -4568,7 +4552,7 @@ fn browser_context(int? id = "") {
 	dt_item "Back" b bw_back "$id"
 	dt_item "Go Forward" f bw_fwd "$id"
 	dt_item "Reload" r bw_reload "$id"
-	[ -n "$t" ] && bw_tabhas "$t" fill && dt_has dt_vwmatch && web loginform "$t" > /dev/null 2>&1 && dt_item "Fill Sign-In from Vault" v bw_vaultfill "$id"
+	[ -n "$t" ] && bw_tabhas "$t" fill && web loginform "$t" > /dev/null 2>&1 && dt_item "Fill Sign-In from Vault" v bw_vaultfill "$id"
 	[ -n "$t" ] && [ -z "${BW[$id]["app"]-}" ] && bw_tabhas "$t" nopicture && dt_item "Reopen in WebKit" w bw_reopenwk "$id"
 	if [ -n "$t" ] && bw_tabhas "$t" mute; then
 		local am
@@ -4634,7 +4618,7 @@ browser_menus() {
 	else
 		dt_dim "Install as App${GL[ellipsis]}"
 	fi
-	if [ -n "${BW[$id]["cur"]}" ] && bw_tabhas "${BW[$id]["cur"]}" fill && dt_has dt_vwmatch; then
+	if [ -n "${BW[$id]["cur"]}" ] && bw_tabhas "${BW[$id]["cur"]}" fill; then
 		dt_item "Fill Sign-In from Vault" v bw_vaultfill "$id"
 		local vk
 		vk := bw_vaultkeyof

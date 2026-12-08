@@ -234,15 +234,15 @@
     },
     "apps/browser": {
       "title": "Browser",
-      "version": "2.60.2",
+      "version": "2.61",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "2b295734850f14200d070ee3200462fca903ce0b40d882f23725a7041ab51799",
+      "sha256": "21f917b6ae2baf31fbd94e2481e8c9db6fde0d3afae787e065f4c5017aa74953",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "browser",
-      "hibr": "0.99.569",
+      "hibr": "0.99.600",
       "modules": "web",
       "needs": "lib/webcfg",
       "dir": "Internet",
@@ -263,7 +263,7 @@
           "kind": "lang",
           "as": "browser.ar.json",
           "path": "bundles/lang/browser.ar.json",
-          "sha256": "f2db2d7e33d29d6164d3c0580b50c77ecc3e0d8da9d6a3cbd7688f901b0149a7"
+          "sha256": "5337ec2a00d3a038463b2139a87128be02e8f0be2dccfa65ca1e267a5a7f0139"
         }
       ]
     },
@@ -2033,15 +2033,15 @@
     },
     "browser": {
       "title": "Browser",
-      "version": "2.60.2",
+      "version": "2.61",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "2b295734850f14200d070ee3200462fca903ce0b40d882f23725a7041ab51799",
+      "sha256": "21f917b6ae2baf31fbd94e2481e8c9db6fde0d3afae787e065f4c5017aa74953",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "browser",
-      "hibr": "0.99.569",
+      "hibr": "0.99.600",
       "modules": "web",
       "needs": "lib/webcfg",
       "dir": "Internet"
