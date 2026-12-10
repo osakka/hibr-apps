@@ -10,6 +10,18 @@
 #   GET /v1/containers/{name}/stats   -> cix_container_*  {container=}
 #   GET /v1/volumes, /{name}/usage    -> cix_volume_*     {volume=}
 #   GET /v1/storage                   -> cix_storage_*
+# cix_container_info carries the deployment's category label
+# (network/core, services/apps; "" when a container has none).
+#
+# Builds and packages, every VML_BUILD_INTERVAL seconds (fewer reads):
+#   GET /v1/pkg/rebuilds              -> cix_pkg_rebuilds_{depth,capacity}
+#   GET /v1/pkg/drift                 -> cix_pkg_drift_{installed,behind},
+#                                        cix_pkg_drift_behind_by_image{image=}
+#   GET /v1/pkg/bad-versions          -> cix_pkg_bad_versions
+#   GET /v1/images, /{name}           -> cix_image_versions{image=},
+#                                        cix_image_current_built_seconds{image=}
+# A read that fails (a 403 for a role without packages:read) is logged
+# once, until it works again, and skipped; the rest still go out.
 # Every numeric leaf becomes a metric named after its JSON path; an array
 # element is labelled by its own name/interface/device field (or its
 # index), so a field Cix adds later appears without a change here.
@@ -27,13 +39,14 @@
 #   VM_URL         default http://127.0.0.1:8428
 #   VL_URL         default http://127.0.0.1:9428
 #   VML_INTERVAL   default 30     VML_LOG_INTERVAL  default 10
+#   VML_BUILD_INTERVAL  default 300
 #   VML_ONCE=1     one pass of each, then exit (testing)
 #
 # Needs nothing but hibr: no date, no sleep, no env -- a Cix image may
 # carry no coreutils.
 
 # What the catalogue reads before it fetches this.
-app vml-collector "Polls the Cix API into VictoriaMetrics and VictoriaLogs" 1.0.2
+app vml-collector "Polls the Cix API into VictoriaMetrics and VictoriaLogs" 1.1.0
 
 need fetch
 need sys
@@ -45,6 +58,7 @@ VM_URL=${VM_URL:-http://127.0.0.1:8428}
 VL_URL=${VL_URL:-http://127.0.0.1:9428}
 VML_INTERVAL=${VML_INTERVAL:-30}
 VML_LOG_INTERVAL=${VML_LOG_INTERVAL:-10}
+VML_BUILD_INTERVAL=${VML_BUILD_INTERVAL:-300}
 if [[ -z ${CIX_AUTH-} && -n ${CIX_AUTH_FILE-} ]]; then
 	# A file with no trailing newline still sets the value; read just
 	# answers 1 at the end of the file.
@@ -181,7 +195,7 @@ fn push_metrics() {
 
 fn metrics_pass() {
 	local -a names vols
-	local c v i n st lab up rdy pz img iv
+	local c v i n st lab up rdy pz img iv cat
 	OUT=()
 
 	try api /system/stats
@@ -200,9 +214,10 @@ fn metrics_pass() {
 			st=${DOC["containers"][$i]["status"]-}
 			img=${DOC["containers"][$i]["image"]-}
 			iv=${DOC["containers"][$i]["image_version"]-}
+			cat=${DOC["containers"][$i]["category"]-}
 			lab := lesc "$c"
-			st := lesc "$st"; img := lesc "$img"; iv := lesc "$iv"
-			OUT+=("cix_container_info{container=\"$lab\",status=\"$st\",image=\"$img\",image_version=\"$iv\"} 1")
+			st := lesc "$st"; img := lesc "$img"; iv := lesc "$iv"; cat := lesc "$cat"
+			OUT+=("cix_container_info{container=\"$lab\",status=\"$st\",image=\"$img\",image_version=\"$iv\",category=\"$cat\"} 1")
 			[[ $st == running ]] && up=1 || up=0
 			OUT+=("cix_container_running{container=\"$lab\"} $up")
 			[[ ${DOC["containers"][$i]["ready"]-} == true ]] && rdy=1 || rdy=0
@@ -240,6 +255,79 @@ fn metrics_pass() {
 	if (( ERR )); then say "$ERRMSG"; else flat .storage cix_storage; fi
 
 	OUT+=("cix_collector_series ${#OUT[@]}")
+	try push_metrics
+	(( ERR )) && say "$ERRMSG"
+	return 0
+}
+
+# A build read that failed is said once, then not again until it has
+# worked: a role without packages:read would otherwise repeat its 403
+# every pass for ever.
+declare -A FAILED
+
+# GET a build read into DOC; status 1, said once, when it fails.
+fn bread(str path) {
+	try api "$path"
+	if (( ERR )); then
+		[[ -v FAILED["$path"] ]] || say "$ERRMSG (said once; skipped until it works)"
+		FAILED["$path"]=1
+		return 1
+	fi
+	unset FAILED["$path"]
+	return 0
+}
+
+fn build_pass() {
+	local i n v im lab cur when j m
+	local -a imgs
+	local -A by
+	OUT=()
+
+	if bread /pkg/rebuilds; then
+		OUT+=("cix_pkg_rebuilds_depth ${DOC["depth"]:-0}")
+		OUT+=("cix_pkg_rebuilds_capacity ${DOC["capacity"]:-0}")
+	fi
+
+	if bread /pkg/drift; then
+		OUT+=("cix_pkg_drift_installed ${DOC["installed"]:-0}")
+		OUT+=("cix_pkg_drift_behind ${DOC["behind"]:-0}")
+		n := json len DOC .packages
+		for ((i = 0; i < n; i++)); do
+			im=${DOC["packages"][$i]["image"]-}
+			by["$im"]=$(( ${by["$im"]-0} + 1 ))
+		done
+		for im in "${!by[@]}"; do
+			lab := lesc "$im"
+			OUT+=("cix_pkg_drift_behind_by_image{image=\"$lab\"} ${by["$im"]}")
+		done
+	fi
+
+	if bread /pkg/bad-versions; then
+		n := json len DOC .bad_versions
+		OUT+=("cix_pkg_bad_versions $n")
+	fi
+
+	if bread /images; then
+		n := json len DOC .images
+		for ((i = 0; i < n; i++)); do
+			imgs+=("${DOC["images"][$i]["name"]}")
+		done
+		for im in "${imgs[@]}"; do
+			bread "/images/$im" || continue
+			lab := lesc "$im"
+			m := json len DOC .versions
+			OUT+=("cix_image_versions{image=\"$lab\"} $m")
+			cur=${DOC["current_version"]-}
+			for ((j = 0; j < m; j++)); do
+				[[ ${DOC["versions"][$j]["version"]-} == "$cur" ]] || continue
+				when=${DOC["versions"][$j]["created_at"]-}
+				[[ -n $when ]] && OUT+=("cix_image_current_built_seconds{image=\"$lab\"} $when")
+				break
+			done
+		done
+	fi
+
+	(( ${#OUT[@]} )) || return 0
 	try push_metrics
 	(( ERR )) && say "$ERRMSG"
 	return 0
@@ -316,13 +404,15 @@ fn flush_logs() {
 	return 0
 }
 
-say "starting: api=$CIX_API vm=$VM_URL vl=$VL_URL every ${VML_INTERVAL}s, logs every ${VML_LOG_INTERVAL}s"
+say "starting: api=$CIX_API vm=$VM_URL vl=$VL_URL every ${VML_INTERVAL}s, logs every ${VML_LOG_INTERVAL}s, builds every ${VML_BUILD_INTERVAL}s"
 next_m=0
 next_l=0
+next_b=0
 while :; do
 	now=${EPOCHREALTIME%.*}
 	if (( now >= next_m )); then metrics_pass; next_m=$(( now + VML_INTERVAL )); fi
 	if (( now >= next_l )); then logs_pass; next_l=$(( now + VML_LOG_INTERVAL )); fi
+	if (( now >= next_b )); then build_pass; next_b=$(( now + VML_BUILD_INTERVAL )); fi
 	[[ ${VML_ONCE-} == 1 ]] && exit 0
 	sleepms 1000
 done
