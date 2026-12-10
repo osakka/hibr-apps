@@ -46,7 +46,7 @@
 # carry no coreutils.
 
 # What the catalogue reads before it fetches this.
-app vml-collector "Polls the Cix API into VictoriaMetrics and VictoriaLogs" 1.1.0
+app vml-collector "Polls the Cix API into VictoriaMetrics and VictoriaLogs" 1.1.1
 
 need fetch
 need sys
@@ -101,6 +101,15 @@ fn api(str path) {
 	fi
 	unset DOC
 	json parse DOC <<< "${r["body"]}"
+}
+
+# A string field of DOC, or "" when it is absent, null or not a string: a
+# JSON null reads back as the text "null", which is no label value.
+fn sfield(str path) {
+	[[ $(json type DOC "$path" 2> /dev/null) == string ]] || { ret ""; return 0; }
+	local v
+	v := json get DOC "$path"
+	ret "$v"
 }
 
 # A metric name from a path: lowercase, [a-z0-9_] only.
@@ -211,10 +220,10 @@ fn metrics_pass() {
 		for ((i = 0; i < n; i++)); do
 			c=${DOC["containers"][$i]["name"]}
 			names+=("$c")
-			st=${DOC["containers"][$i]["status"]-}
-			img=${DOC["containers"][$i]["image"]-}
-			iv=${DOC["containers"][$i]["image_version"]-}
-			cat=${DOC["containers"][$i]["category"]-}
+			st := sfield ".containers[$i].status"
+			img := sfield ".containers[$i].image"
+			iv := sfield ".containers[$i].image_version"
+			cat := sfield ".containers[$i].category"
 			lab := lesc "$c"
 			st := lesc "$st"; img := lesc "$img"; iv := lesc "$iv"; cat := lesc "$cat"
 			OUT+=("cix_container_info{container=\"$lab\",status=\"$st\",image=\"$img\",image_version=\"$iv\",category=\"$cat\"} 1")

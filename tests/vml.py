@@ -22,9 +22,12 @@ FIX = {
         {"name": "dns", "status": "running", "ready": True, "paused": False,
          "image": "unbound", "image_version": "v7", "category": "network/core"},
         {"name": "old", "status": "stopped", "ready": False, "paused": False,
-         "image": "web", "image_version": "v2"}]},
+         "image": "web", "image_version": "v2"},
+        {"name": "cache", "status": "running", "ready": True, "paused": False,
+         "image": "redis", "image_version": None, "category": None}]},
     "/v1/containers/dns/stats": {"mem": {"rss": 100}},
     "/v1/containers/old/stats": {"mem": {"rss": 0}},
+    "/v1/containers/cache/stats": {"mem": {"rss": 5}},
     "/v1/volumes": {"volumes": []},
     "/v1/storage": {"storage": []},
     "/v1/system/logs?tail=2000": [],
@@ -134,6 +137,9 @@ check("cix_container_info carries the container's category",
       [l for l in PUSHED if l.startswith("cix_container_info")])
 check("a container with no category field has category=\"\"",
       'cix_container_info{container="old",status="stopped",image="web",image_version="v2",category=""} 1' in got,
+      [l for l in PUSHED if l.startswith("cix_container_info")])
+check("a null category, or any null label, is \"\" and never the text null",
+      'cix_container_info{container="cache",status="running",image="redis",image_version="",category=""} 1' in got,
       [l for l in PUSHED if l.startswith("cix_container_info")])
 check("the build and package series are exactly what the reads say",
       {l for l in PUSHED if l.startswith(("cix_pkg_", "cix_image_"))} == BUILD,
