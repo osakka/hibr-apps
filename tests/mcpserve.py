@@ -532,8 +532,15 @@ check("HTTP: a notification is 202", h.req("POST", {"jsonrpc": "2.0", "method": 
 check("HTTP: GET is 405 (no server stream in v1)", h.req("GET", sid=sid)[0] == 405)
 TWO = []
 st, ca, _ = h.init("tok-cap")
-time.sleep(1.1)
 st, cb, _ = h.init("tok-cap")
+st, cx, _ = h.init("tok-cap")
+USE = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "add", "arguments": {"a": 1, "b": 2}}}
+fresh = [h.req("POST", USE, tok="tok-cap", sid=x)[0] for x in (ca, cb)]
+check("HTTP: at --cap a session that has had no call yet is not closed for room: the next initialize is 429, "
+      "and the client that was just given one still has it",
+      st == 429 and not cx and fresh == [200, 200], (st, cx, fresh))
+time.sleep(1.1)
+h.req("POST", USE, tok="tok-cap", sid=cb)
 time.sleep(1.1)
 st, cc, _ = h.init("tok-cap")
 check("HTTP: at --cap the token's least recently used idle session is closed to make room",

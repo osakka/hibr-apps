@@ -391,7 +391,7 @@ before the result. Everything else is answered as plain JSON.
 | 405 | `GET`: there is no stream for the server to send on unasked |
 | 411, 413 | a chunked body, or one past `--max-body` |
 | 431 | more than 100 header lines |
-| 429 | the token is at its cap and every one of its sessions is in a call |
+| 429 | the token is at its cap and none of its sessions can be closed: each is in a call or has not had its first yet |
 
 `server/discover` (the 2026-07-28 revision's first request) is answered 200
 with error -32601, before any session, so a newer client falls back to
@@ -435,8 +435,13 @@ close hook runs, when:
   When it is at the cap and starts another, its least recently used session
   that is not in a call is closed to make room. Claude Code, for one, ends
   a `claude -p` run without a `DELETE`, so idle sessions would otherwise fill
-  the cap. Only when every one of the token's sessions is in a call is the
-  new one refused, with 429;
+  the cap. A session that has had no tool call yet is not closed for room
+  until it has gone 30 seconds without one: a client between its
+  `initialize` and its first call keeps the session it was just given
+  (1.0.3; before, several clients opening at once on one token closed each
+  other's new sessions, and the call then met a 404). Only when no session
+  can be closed is the new one refused, with 429, before anything has run,
+  so a client can wait and open again;
 - **the server stops**, on TERM, INT or HUP: every session is closed, close
   hooks and all. If the server is killed outright, its sessions notice
   within about 5 seconds and end themselves.

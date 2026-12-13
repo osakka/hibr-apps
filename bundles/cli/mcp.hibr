@@ -48,7 +48,9 @@
 #
 # A token's sessions number at most --cap (4): at the cap the one used
 # longest ago and not in a call is closed for the new one, and 429 comes
-# only when all are in calls. TERM, INT or HUP closes every session, close
+# only when all are in calls. A session that has had no call yet is not
+# closed for room until it has gone unused for 30 s: a client between its
+# initialize and its first call must not lose the session it was just given. TERM, INT or HUP closes every session, close
 # hooks and all. A shell error that does not fail a handler is logged, not
 # isError, as `try` does.
 #
@@ -66,7 +68,7 @@
 # The guide, with every example run: docs/mcp.md in hibr-apps.
 
 # What the catalogue reads before it fetches this.
-app mcp "Serve a script's tools to MCP clients, over stdio or HTTP, with roles" 1.0.2
+app mcp "Serve a script's tools to MCP clients, over stdio or HTTP, with roles" 1.0.3
 
 strict
 need sys 2> /dev/null
@@ -87,6 +89,9 @@ MCP_CLIENT=
 MCP_CTO=0
 MCP_IDLE=0
 MCP_CAP=4
+# A session not yet used for a call is not closed for room until it has gone
+# unused this long (s): a client between initialize and its first call keeps it.
+MCP_FRESH=30
 MCP_MAXBODY=8388608
 MCP_PATH=/mcp
 MCP_TOKENS=
@@ -116,7 +121,7 @@ MCP_SPPID=
 MCP_WPID=
 declare -ga MCP_TOOLS MCP_ORIGINS
 declare -gA MCP_ARGS MCP_MSG MCP_R MCP_PMSG MCPT MCPTD MCPTT MCPTR MCPTH MCPA MCPAT MCPAR MCPAD MCPAE MCPAMIN MCPAMAX MCPAP MCPADF MCP_HOOK
-declare -gA OS_PID OS_ROLE OS_TOK OS_TF OS_CLIENT OS_IDLE OS_BUSY OS_LAST OS_CLOSE OS_TOLD OS_READY
+declare -gA OS_PID OS_ROLE OS_TOK OS_TF OS_CLIENT OS_IDLE OS_BUSY OS_LAST OS_CLOSE OS_TOLD OS_READY OS_USED
 
 fn mcp_log(a, b = "") {
 	if [ -n "$b" ]; then
@@ -714,7 +719,7 @@ fn mcp_okill(id) {
 # Forget a session that has ended.
 fn mcp_oforget(id) {
 	rm -f "$MCP_STATE/$id.sock" "$MCP_STATE"/c."$id".*
-	unset OS_PID["$id"] OS_ROLE["$id"] OS_TOK["$id"] OS_TF["$id"] OS_CLIENT["$id"] OS_IDLE["$id"] OS_BUSY["$id"] OS_LAST["$id"] OS_CLOSE["$id"] OS_TOLD["$id"] OS_READY["$id"]
+	unset OS_PID["$id"] OS_ROLE["$id"] OS_TOK["$id"] OS_TF["$id"] OS_CLIENT["$id"] OS_IDLE["$id"] OS_BUSY["$id"] OS_LAST["$id"] OS_CLOSE["$id"] OS_TOLD["$id"] OS_READY["$id"] OS_USED["$id"]
 }
 
 # What the owner does between requests: reap, enforce deadlines, idle and revocation.
@@ -757,7 +762,7 @@ fn mcp_otick() {
 # initialize: a new session for a token, the cap applied; the answer in RET.
 fn mcp_onew() {
 	local tok=${Q["token"]-} d id old=""
-	local -i n=0
+	local -i n=0 now=${EPOCHREALTIME%.*}
 	local -A A
 
 	if [ -n "$tok" ]; then
@@ -765,6 +770,7 @@ fn mcp_onew() {
 			[ "${OS_TOK["$d"]}" = "$tok" ] && [ -z "${OS_CLOSE["$d"]}" ] || continue
 			n+=1
 			[ -z "${OS_BUSY["$d"]}" ] && [ "${OS_READY["$d"]}" = 1 ] || continue
+			[ -n "${OS_USED["$d"]-}" ] || ((now - OS_LAST["$d"] >= MCP_FRESH)) || continue
 			if [ -z "$old" ] || [ "${OS_LAST["$d"]}" -lt "${OS_LAST["$old"]}" ]; then
 				old=$d
 			fi
@@ -783,6 +789,7 @@ fn mcp_onew() {
 	OS_IDLE["$id"]=${Q["idle"]:-0}
 	[[ ${OS_IDLE["$id"]} =~ ^[0-9]{1,6}$ ]] || OS_IDLE["$id"]=0
 	OS_READY["$id"]=0
+	OS_USED["$id"]=
 	mcp_ostart "$id"
 	json parse A '{"ok":true}'
 	A["id"]=$id
@@ -822,7 +829,7 @@ fn mcp_odo() {
 		OS_LAST["$id"]=${EPOCHREALTIME%.*}
 		ret '{"ok":true}'
 		;;
-	busy) OS_BUSY["$id"]=${Q["req"]:--} ;;
+	busy) OS_BUSY["$id"]=${Q["req"]:--}; OS_USED["$id"]=1 ;;
 	idle) OS_BUSY["$id"]=; OS_LAST["$id"]=${EPOCHREALTIME%.*} ;;
 	close) mcp_oclose "$id" ;;
 	timeout)
