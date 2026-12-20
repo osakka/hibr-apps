@@ -22,7 +22,7 @@ strict
 
 # needs: lib/webcfg, lib/videocore, lib/video-bilibili, lib/video-bilibilitv, lib/video-tubi, lib/video-youtube, lib/video-*
 # replaces: apps/youtube apps/tubi apps/bilibili apps/video-library
-app video "Video Player, every site in one player" 1.11.4
+app video "Video Player, every site in one player" 1.11.5
 # part: control-panel/videoset.hibr
 # part: lang/video.ar.json
 # modules: web
@@ -1148,6 +1148,8 @@ fn vp_start(int id, int i, part = 1) {
 	VP[$id]["err"]=
 	VP[$id]["dur"]=0
 	VP[$id]["lpos"]=0
+	VP[$id]["gpos"]=0
+	VP[$id]["rpos"]=0
 	VP[$id]["tries"]=0
 	VP[$id]["bad"]=0
 	VP[$id]["chk"]=$EPOCHSECONDS
@@ -1503,7 +1505,7 @@ fn vp_page(int id, now = "") {
 # An answer the page gave, into VPP, as of AT: 1 when it is not about the title
 # playing (right after a go, the page before is still there).
 fn vp_take(int id, js, at) {
-	local p fn
+	local p fn g
 
 	[ -n "$js" ] || return 1
 	VPP=()
@@ -1543,6 +1545,11 @@ fn vp_take(int id, js, at) {
 	VP[$id]["pat"]=$at
 	VPPID=$id
 	VP[$id]["lpos"]=${VPP["t"]}
+	# The last place the video itself was: not an advert's clock, and not the 0:00 a player that has given up falls back to. Where a stop takes it up again.
+	g=${VPP["t"]%.*}
+	[ "$g" -gt 3 ] 2> /dev/null && ! vp_inad "$id" && VP[$id]["gpos"]=$g
+	# Playing on well past the last stop: that stop is behind it, and the next is a new one, not the title's refusal to play.
+	[ "$g" -gt $((${VP[$id]["rpos"]:-0} + 15)) ] 2> /dev/null && VP[$id]["tries"]=0
 	return 0
 }
 
@@ -1774,6 +1781,8 @@ fn vp_watch(int id) {
 fn vp_recover(int id, int pos) {
 	local m a n=${VP[$id]["tries"]:-0} nm t x
 
+	# A player that gave up reads 0:00: the stop was where the video last was
+	[ "$pos" -le 3 ] && [ "${VP[$id]["gpos"]:-0}" -gt 3 ] && pos=${VP[$id]["gpos"]}
 	VP[$id]["bad"]=0
 	t := vp_tries "$id"
 	if [ "$n" -ge "$t" ]; then
@@ -1783,6 +1792,7 @@ fn vp_recover(int id, int pos) {
 		return 0
 	fi
 	VP[$id]["tries"]=$((n + 1))
+	VP[$id]["rpos"]=$pos
 	m := vp_mmss "$pos"
 	printf 'video: the page stopped %s at %s; loading it again\n' "${VP[$id]["vid"]}" "$m" >&2
 	[ "$pos" -gt 0 ] && VP[$id]["resume"]=$pos
