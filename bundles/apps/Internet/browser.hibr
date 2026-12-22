@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.62
+app browser "The web, in a window" 2.63
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -68,6 +68,13 @@ command -v dt_ticker > /dev/null && dt_ticker bw_presencetick
 # window; before it, a Browser action of its own. Alt-L by default either way:
 # a terminal sends Alt-Shift-L as alt-L, which the desktop does not yet take
 # for alt-shift-l, so a Shift combination would not reach.
+
+# Zoom, as actions of the Browser: rows in Control Panel > Shortcuts, each with the keys a terminal may send for it (every spelling is a chord of its own).
+if command -v dt_appaction > /dev/null; then
+	dt_appaction browser zoomin "Zoom In" "ctrl-= ctrl-+ ctrl-shift-= ctrl-shift-+"
+	dt_appaction browser zoomout "Zoom Out" "ctrl--"
+	dt_appaction browser zoomreset "Actual Size" "ctrl-0"
+fi
 
 declare -gA BW
 command -v dt_keepstate > /dev/null && dt_keepstate browser BW
@@ -2528,11 +2535,13 @@ fn browser_key(int id, key) {
 	ctrl-w) [ -n "$t" ] && bw_closetab "$id" "$t"; return 0 ;;
 	ctrl-pagedown) bw_steptab "$id" 1; return 0 ;;
 	ctrl-pageup) bw_steptab "$id" -1; return 0 ;;
-	# Zoom, as every browser has it: Ctrl and plus (written plus, equals or shift and equals, whichever way the terminal names it), minus, 0
-	ctrl-+ | ctrl-= | ctrl-shift-+ | ctrl-shift-= | ctrl-plus) [ -n "$t" ] && bw_tabhas "$t" zoom && { bw_zoomby "$id" in; return 0; } ;;
-	ctrl-- | ctrl-_ | ctrl-shift-_ | ctrl-minus) [ -n "$t" ] && bw_tabhas "$t" zoom && { bw_zoomby "$id" out; return 0; } ;;
-	ctrl-0) [ -n "$t" ] && bw_tabhas "$t" zoom && { bw_zoomby "$id" reset; return 0; } ;;
 	esac
+	# Zoom, on the keys Control Panel > Shortcuts gives it; a tab whose engine cannot zoom leaves the key to the page
+	if [ -n "$t" ] && bw_tabhas "$t" zoom; then
+		dt_akeyis browser zoomin "$key" && { bw_zoomby "$id" in; return 0; }
+		dt_akeyis browser zoomout "$key" && { bw_zoomby "$id" out; return 0; }
+		dt_akeyis browser zoomreset "$key" && { bw_zoomby "$id" reset; return 0; }
+	fi
 	[ -n "$t" ] || return 1
 	# the address field is active: what it did not use is not for the page
 	[ "${BW[$id]["aed"]}" = 1 ] && return 1
@@ -4672,9 +4681,16 @@ browser_menus() {
 	[ -n "${BW[$id]["cur"]}" ] && zn := bw_zoomnow "${BW[$id]["cur"]}"
 	dt_menu "View"
 	if [ -n "${BW[$id]["cur"]}" ] && bw_tabhas "${BW[$id]["cur"]}" zoom; then
+		local zk
 		dt_item "Zoom In" i bw_zoomby "$id" in
+		zk := dt_akeyof browser zoomin
+		[ -n "$zk" ] && dt_rowaccel "${zk%% *}"
 		dt_item "Zoom Out" o bw_zoomby "$id" out
+		zk := dt_akeyof browser zoomout
+		[ -n "$zk" ] && dt_rowaccel "${zk%% *}"
 		dt_item "Actual Size ($zn%)" a bw_zoomby "$id" reset
+		zk := dt_akeyof browser zoomreset
+		[ -n "$zk" ] && dt_rowaccel "${zk%% *}"
 	else
 		dt_dim "Zoom In"
 		dt_dim "Zoom Out"
