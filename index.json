@@ -851,15 +851,15 @@
     },
     "control-panel/launchset": {
       "title": "Search",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/launchset.hibr",
-      "sha256": "b241a2f5ad204d9c9deb292fa5aa231f8d3fba591741a988233c655d6f9bacbd",
-      "about": "The Control Panel pane for the search the Start Menu key opens (Super+Space unless changed in Shortcuts): its box -- in the middle of a display or hanging from the hibr menu, on the display with the pointer or the main one, how wide and how tall, fitting what matches or fixed, with a shadow or none -- what it finds beside applications, how it matches and orders, what it remembers, and how a result looks. wm/launcher.hibr finds and wm/menus.hibr draws, from these (DT_SEARCH*).",
+      "sha256": "d024fae04c8d35d303fd36dc4c09b01f59dc3c59da7999af3be331c1172b8937",
+      "about": "The Control Panel pane for the search the Start Menu key opens (Super+Escape unless changed in Shortcuts): its box -- in the middle of a display or hanging from the hibr menu, on the display with the pointer or the main one, how wide and how tall, fitting what matches or fixed, with a shadow or none, solid or see-through -- what it finds beside applications, how it matches and orders, what it remembers, and how a result looks. wm/launcher.hibr finds and wm/menus.hibr draws, from these (DT_SEARCH*).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "launchset",
-      "hibr": "0.99.609"
+      "hibr": "0.99.610"
     },
     "control-panel/loginmgr": {
       "title": "Login Manager",
@@ -2478,15 +2478,15 @@
     },
     "launchset": {
       "title": "Search",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/launchset.hibr",
-      "sha256": "b241a2f5ad204d9c9deb292fa5aa231f8d3fba591741a988233c655d6f9bacbd",
-      "about": "The Control Panel pane for the search the Start Menu key opens (Super+Space unless changed in Shortcuts): its box -- in the middle of a display or hanging from the hibr menu, on the display with the pointer or the main one, how wide and how tall, fitting what matches or fixed, with a shadow or none -- what it finds beside applications, how it matches and orders, what it remembers, and how a result looks. wm/launcher.hibr finds and wm/menus.hibr draws, from these (DT_SEARCH*).",
+      "sha256": "d024fae04c8d35d303fd36dc4c09b01f59dc3c59da7999af3be331c1172b8937",
+      "about": "The Control Panel pane for the search the Start Menu key opens (Super+Escape unless changed in Shortcuts): its box -- in the middle of a display or hanging from the hibr menu, on the display with the pointer or the main one, how wide and how tall, fitting what matches or fixed, with a shadow or none, solid or see-through -- what it finds beside applications, how it matches and orders, what it remembers, and how a result looks. wm/launcher.hibr finds and wm/menus.hibr draws, from these (DT_SEARCH*).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "launchset",
-      "hibr": "0.99.609"
+      "hibr": "0.99.610"
     },
     "loginmgr": {
       "title": "Login Manager",
