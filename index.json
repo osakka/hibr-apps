@@ -849,6 +849,18 @@
       "name": "language",
       "hibr": "0.99.560"
     },
+    "control-panel/launchset": {
+      "title": "Search",
+      "version": "1.0.0",
+      "kind": "control-panel",
+      "bundle": "bundles/control-panel/launchset.hibr",
+      "sha256": "07bce0a71e52cd968ffa8827bc0b3e7593d236430604bfd6aa4a010af5f88c72",
+      "about": "The Control Panel pane for the search's look and place\n\nthe Control Panel pane for the search the Start Menu key opens (Super+Space unless changed in Shortcuts): drawn as a launcher in the middle of a display, its field on top and what matches below, or hanging from the hibr menu as it was before 0.99.608; on the display the pointer was last seen on or on the main one; and how wide and how tall it is. wm/menus.hibr draws it from these four (DT_SEARCH*).",
+      "licence": "LGPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "launchset",
+      "hibr": "0.99.608"
+    },
     "control-panel/loginmgr": {
       "title": "Login Manager",
       "version": "1.2.2",
@@ -987,11 +999,11 @@
     },
     "control-panel/shortcuts": {
       "title": "Shortcuts",
-      "version": "1.3.4",
+      "version": "1.3.5",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/shortcuts.hibr",
-      "sha256": "e12aee17e9360cce58e4325bc6a3cc3ba550742c5156cb193413223d13edf14a",
-      "about": "The Control Panel pane for every shortcut in one list: the desktop's own actions, then a launch shortcut for any app, then each app's own actions. A shortcut is the chords it is written as (ADR 0057): activating a row captures its next key as its only one; its + captures one more beside those it has; the ✕ beside a key, or delete or backspace on its row, clears them. wm/keys.hibr does all of it -- including asking before taking a key another action has, and refusing one Blit keeps for itself, which are listed last. Every key the desktop acts on is here, the menu bar's, Copy's, Cut's and Paste's included. A key two actions share, which only a settings file edited by hand can arrange, is marked ⚠ on both. Use Super Instead of Alt, and back, rewrite the list once.",
+      "sha256": "3f28024e948344a2e4bed90ead3a902c8fde3dae54fc92bc9abe05ddec9c9092",
+      "about": "The Control Panel pane for every shortcut in one list: the desktop's own actions, then a launch shortcut for any app, then each app's own actions. A shortcut is the chords it is written as (ADR 0057): activating a row captures its next key as its only one; its + captures one more beside those it has; the ✕ beside a key, or delete or backspace on its row, clears them. wm/keys.hibr does all of it -- including asking before taking a key another action has, and refusing one Blit keeps for itself, which are listed last. Every key the desktop acts on is here, the menu bar's, Copy's, Cut's and Paste's included. A key two actions share, which only a settings file edited by hand can arrange, is marked ⚠ on both. Any key may carry any modifier; each is set on its own row.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "shortcuts",
@@ -1626,11 +1638,11 @@
     },
     "lang/ar": {
       "title": "العربية",
-      "version": "3.99.25",
+      "version": "3.99.26",
       "kind": "lang",
       "bundle": "bundles/lang/ar.json",
-      "sha256": "6df1db4f2a766f4c2b6cee82043201246a696ca256902a1a871394a84a97c9d2",
-      "about": "The desktop's own words in العربية (ar): 1468 strings, read right to left.",
+      "sha256": "6f290cbaf05fef4b8be817cecf0044bd694990d5cb8b08859ed19787a1c7cbf6",
+      "about": "The desktop's own words in العربية (ar): 1470 strings, read right to left.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "ar",
@@ -2464,6 +2476,18 @@
       "name": "language",
       "hibr": "0.99.560"
     },
+    "launchset": {
+      "title": "Search",
+      "version": "1.0.0",
+      "kind": "control-panel",
+      "bundle": "bundles/control-panel/launchset.hibr",
+      "sha256": "07bce0a71e52cd968ffa8827bc0b3e7593d236430604bfd6aa4a010af5f88c72",
+      "about": "The Control Panel pane for the search's look and place\n\nthe Control Panel pane for the search the Start Menu key opens (Super+Space unless changed in Shortcuts): drawn as a launcher in the middle of a display, its field on top and what matches below, or hanging from the hibr menu as it was before 0.99.608; on the display the pointer was last seen on or on the main one; and how wide and how tall it is. wm/menus.hibr draws it from these four (DT_SEARCH*).",
+      "licence": "LGPL-3.0-or-later",
+      "author": "Omar Sakka",
+      "name": "launchset",
+      "hibr": "0.99.608"
+    },
     "loginmgr": {
       "title": "Login Manager",
       "version": "1.2.2",
@@ -2563,11 +2587,11 @@
     },
     "shortcuts": {
       "title": "Shortcuts",
-      "version": "1.3.4",
+      "version": "1.3.5",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/shortcuts.hibr",
-      "sha256": "e12aee17e9360cce58e4325bc6a3cc3ba550742c5156cb193413223d13edf14a",
-      "about": "The Control Panel pane for every shortcut in one list: the desktop's own actions, then a launch shortcut for any app, then each app's own actions. A shortcut is the chords it is written as (ADR 0057): activating a row captures its next key as its only one; its + captures one more beside those it has; the ✕ beside a key, or delete or backspace on its row, clears them. wm/keys.hibr does all of it -- including asking before taking a key another action has, and refusing one Blit keeps for itself, which are listed last. Every key the desktop acts on is here, the menu bar's, Copy's, Cut's and Paste's included. A key two actions share, which only a settings file edited by hand can arrange, is marked ⚠ on both. Use Super Instead of Alt, and back, rewrite the list once.",
+      "sha256": "3f28024e948344a2e4bed90ead3a902c8fde3dae54fc92bc9abe05ddec9c9092",
+      "about": "The Control Panel pane for every shortcut in one list: the desktop's own actions, then a launch shortcut for any app, then each app's own actions. A shortcut is the chords it is written as (ADR 0057): activating a row captures its next key as its only one; its + captures one more beside those it has; the ✕ beside a key, or delete or backspace on its row, clears them. wm/keys.hibr does all of it -- including asking before taking a key another action has, and refusing one Blit keeps for itself, which are listed last. Every key the desktop acts on is here, the menu bar's, Copy's, Cut's and Paste's included. A key two actions share, which only a settings file edited by hand can arrange, is marked ⚠ on both. Any key may carry any modifier; each is set on its own row.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "shortcuts",
