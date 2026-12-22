@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.64
+app browser "The web, in a window" 2.65
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -3361,6 +3361,7 @@ fn bw_movemenu(int id) {
 	local t=${BW[$id]["cur"]} o tt pre
 
 	[ -n "$t" ] && [ -z "${BW[$id]["app"]-}" ] || return 0
+	bw_dupeitem "$id" "$t"
 	bw_tabs "$id"
 	if [ "${#BW_TABS[@]}" -gt 1 ]; then
 		dt_item "Move Tab to New Window" "" bw_tabwin "$id" "$t"
@@ -3376,6 +3377,32 @@ fn bw_movemenu(int id) {
 		[ -n "$tt" ] || tt="Browser"
 		dt_item "$pre ${tt:0:30}" "" bw_tabmoveto "$id" "$t" "$o"
 	done
+}
+
+# Whether tab n shows a page that can be had again (a blank tab has none).
+fn bw_dupeok(n) {
+	local u
+
+	u := web url "$n" 2> /dev/null || u=
+	[ -n "$u" ] && [ "$u" != about:blank ]
+}
+
+# A tab's page again in a tab of its own, at the strip's end (the way a link opens in a new tab).
+fn bw_dupetab(int id, n) {
+	local u
+
+	bw_dupeok "$n" || return 0
+	u := web url "$n" 2> /dev/null
+	bw_newtab "$id" "$u"
+}
+
+# The menu item that does it, dim where there is no page to repeat.
+fn bw_dupeitem(int id, n) {
+	if bw_dupeok "$n"; then
+		dt_item "Duplicate Tab" "" bw_dupetab "$id" "$n"
+	else
+		dt_dim "Duplicate Tab"
+	fi
 }
 
 # The menu of tab n, from its place in the strip.
@@ -3394,6 +3421,7 @@ fn bw_tabmenu(int id, n) {
 		dt_dim "Mute Tab"
 	fi
 	dt_item "Reload Tab" r web reload "$n"
+	[ -z "${BW[$id]["app"]-}" ] && bw_dupeitem "$id" "$n"
 	[ -z "${BW[$id]["app"]-}" ] && bw_tabhas "$n" nopicture && dt_item "Reopen in WebKit" w bw_reopenwk "$id" "$n"
 	dt_sep
 	dt_item "Close Tab" c bw_closetab "$id" "$n"

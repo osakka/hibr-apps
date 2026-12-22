@@ -234,10 +234,10 @@
     },
     "apps/browser": {
       "title": "Browser",
-      "version": "2.64",
+      "version": "2.65",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "171a1653f518d12df932d17790d7257a84e01ac11e209a54c0c27ec480d7958c",
+      "sha256": "e3c786d2ad5c06a7dec171ead316262c0ac26892b28d22faf8b42ba85a5b6d0a",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -263,7 +263,7 @@
           "kind": "lang",
           "as": "browser.ar.json",
           "path": "bundles/lang/browser.ar.json",
-          "sha256": "5337ec2a00d3a038463b2139a87128be02e8f0be2dccfa65ca1e267a5a7f0139"
+          "sha256": "fc58d9933a4f72d34f1a57fa0c21c4ef9b4439624934c7843c366485024a381c"
         }
       ]
     },
@@ -2045,10 +2045,10 @@
     },
     "browser": {
       "title": "Browser",
-      "version": "2.64",
+      "version": "2.65",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/browser.hibr",
-      "sha256": "171a1653f518d12df932d17790d7257a84e01ac11e209a54c0c27ec480d7958c",
+      "sha256": "e3c786d2ad5c06a7dec171ead316262c0ac26892b28d22faf8b42ba85a5b6d0a",
       "about": "The web, in a window: a browser engine driven by the web module (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it out, in its colours, over a half-block picture of its backgrounds and images. Links are followed with a click, fields typed into, pages scrolled with the wheel or the page keys.\n\nA tab strip along the top -- a click switches, x closes, + opens another -- then back, forward, reload and the address: what is typed there is gone to as it is, with https:// put in front of a bare name, or searched for when it is not an address at all (BW_SEARCH). f6 or ctrl-l puts the keyboard in it; enter goes, escape gives it back to the page. Every other key goes to the page, except one the desktop holds.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
