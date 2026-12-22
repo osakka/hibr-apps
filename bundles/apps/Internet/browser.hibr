@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.61
+app browser "The web, in a window" 2.62
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -2020,7 +2020,7 @@ fn bw_strip(int id, t, int w) {
 
 # Back, forward, reload and the address, on row ar.
 fn bw_bar(int id, t, int w, int ar) {
-	local lab u on=0 ld= lw=0 dl= sl= sw=0 cl= cw=0 cc vl= vww=0 fgw
+	local lab u on=0 ld= lw=0 dl= sl= sw=0 cl= cw=0 cc vl= vww=0 fgw zl= zw=0 zn zp
 
 	console pen "$DT_INK" "$DT_FACE"
 	console put -p "w$id" "$ar" 1 " ${GL[larr]}  ${GL[rarr]}  ${GL[reload]}  "
@@ -2051,6 +2051,16 @@ fn bw_bar(int id, t, int w, int ar) {
 		# click in it for that field, drawn or not, so after an address was typed the bar could not be
 		# clicked (a right click, which it does not take, was the way in).  Nothing is a field here now.
 		[ "${DT_FIELD["id"]-}" = "$id" ] && DT_FIELD["rect"]=
+		# The page's zoom at the bar's end, with its minus and plus (the keys are Ctrl and plus, minus, 0): kept out of a window too narrow to give
+		# the address its room. What is reserved is counted in lw, so every label to its left gives way to it.
+		zl= zw=0
+		if [ -n "$t" ] && [ "$w" -ge 70 ] && bw_tabhas "$t" zoom; then
+			zn := bw_zoomnow "$t"
+			zl=" - ${zn}% + "
+			zw := str width "$zl"
+			zp=$((${#zn} + 1))
+			lw=$zw
+		fi
 		u=
 		[ -n "$t" ] && u := web url "$t" 2> /dev/null
 		[ "$u" = about:blank ] && u=
@@ -2058,13 +2068,13 @@ fn bw_bar(int id, t, int w, int ar) {
 		# window's bottom line, which said it before, is the page's now.
 		if [ -n "$t" ] && web loading "$t" 2> /dev/null; then
 			ld := dt_tr "Loading${GL[ellipsis]}"
-			lw := str width " $ld "
+			lw := str width " $ld "; lw=$((lw + zw))
 		fi
 		# A light-engine tab says so at the end, quietly: what it does not do
 		# (find, video) is then no surprise, and Go > Reopen in WebKit is there.
 		if [ -n "$t" ] && bw_tabhas "$t" nopicture; then
 			ld="${ld:+$ld  }light"
-			lw := str width " $ld "
+			lw := str width " $ld "; lw=$((lw + zw))
 		fi
 		# A download under way says so the same way, before it, and keeps the
 		# bar drawn while it runs.
@@ -2072,7 +2082,7 @@ fn bw_bar(int id, t, int w, int ar) {
 			dl := bw_dlsay
 			if [ -n "$dl" ]; then
 				ld="$dl${ld:+  $ld}"
-				lw := str width " $ld "
+				lw := str width " $ld "; lw=$((lw + zw))
 				dt_want 500
 			fi
 		fi
@@ -2105,7 +2115,7 @@ fn bw_bar(int id, t, int w, int ar) {
 			smk := bw_soundmark "$t"
 			if [ -n "$smk" ]; then
 				ld="${ld:+$ld  }$smk"
-				lw := str width " $ld "
+				lw := str width " $ld "; lw=$((lw + zw))
 			fi
 		fi
 		if [ -n "$t" ] && [ -n "$u" ] && bw_has security; then
@@ -2149,8 +2159,17 @@ fn bw_bar(int id, t, int w, int ar) {
 			console pen "$DT_DIM" "$DT_WELL"
 			console put -p "w$id" "$ar" $((w - lw)) " $ld "
 		fi
+		if [ "$zw" -gt 0 ]; then
+			console pen "$DT_DIM" "$DT_WELL"
+			console put -p "w$id" "$ar" $((w - zw)) "$zl"
+		fi
 	fi
 	# the label first: the first region a click is in is the one it is for
+	if [ "$on" != 1 ] && [ "${zw:-0}" -gt 0 ]; then
+		dt_wreg "$id" "$ar" $((w - zw)) 3 zoomout
+		dt_wreg "$id" "$ar" $((w - zw + 3)) "$zp" zoomreset
+		dt_wreg "$id" "$ar" $((w - 3)) 3 zoomin
+	fi
 	[ "$on" != 1 ] && [ "${cw:-0}" -gt 0 ] && dt_wreg "$id" "$ar" 11 "$cw" cap
 	[ "$on" != 1 ] && [ "${sw:-0}" -gt 0 ] && dt_wreg "$id" "$ar" $((11 + ${cw:-0})) "$sw" sec
 	[ "$on" != 1 ] && [ "${vww:-0}" -gt 0 ] && dt_wreg "$id" "$ar" $((11 + ${cw:-0} + ${sw:-0})) "$vww" vault
@@ -2509,6 +2528,10 @@ fn browser_key(int id, key) {
 	ctrl-w) [ -n "$t" ] && bw_closetab "$id" "$t"; return 0 ;;
 	ctrl-pagedown) bw_steptab "$id" 1; return 0 ;;
 	ctrl-pageup) bw_steptab "$id" -1; return 0 ;;
+	# Zoom, as every browser has it: Ctrl and plus (written plus, equals or shift and equals, whichever way the terminal names it), minus, 0
+	ctrl-+ | ctrl-= | ctrl-shift-+ | ctrl-shift-= | ctrl-plus) [ -n "$t" ] && bw_tabhas "$t" zoom && { bw_zoomby "$id" in; return 0; } ;;
+	ctrl-- | ctrl-_ | ctrl-shift-_ | ctrl-minus) [ -n "$t" ] && bw_tabhas "$t" zoom && { bw_zoomby "$id" out; return 0; } ;;
+	ctrl-0) [ -n "$t" ] && bw_tabhas "$t" zoom && { bw_zoomby "$id" reset; return 0; } ;;
 	esac
 	[ -n "$t" ] || return 1
 	# the address field is active: what it did not use is not for the page
@@ -2556,6 +2579,9 @@ fn browser_click(int id, int r, int c, btn = "") {
 		;;
 	dtsearch) browser_find "$id"; return 0 ;;
 	vault) bw_vaultfill "$id"; return 0 ;;
+	zoomout) bw_zoomby "$id" out; return 0 ;;
+	zoomin) bw_zoomby "$id" in; return 0 ;;
+	zoomreset) bw_zoomby "$id" reset; return 0 ;;
 	addr) bw_editaddr "$id"; return 0 ;;
 	link:*)
 		[ -n "$t" ] && [ -n "${BWX["$id:u${tag#link:}"]+x}" ] &&
@@ -4645,7 +4671,7 @@ browser_menus() {
 	local zn=
 	[ -n "${BW[$id]["cur"]}" ] && zn := bw_zoomnow "${BW[$id]["cur"]}"
 	dt_menu "View"
-	if [ -n "${BW[$id]["cur"]}" ]; then
+	if [ -n "${BW[$id]["cur"]}" ] && bw_tabhas "${BW[$id]["cur"]}" zoom; then
 		dt_item "Zoom In" i bw_zoomby "$id" in
 		dt_item "Zoom Out" o bw_zoomby "$id" out
 		dt_item "Actual Size ($zn%)" a bw_zoomby "$id" reset
