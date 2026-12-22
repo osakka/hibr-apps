@@ -851,10 +851,10 @@
     },
     "control-panel/launchset": {
       "title": "Search",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/launchset.hibr",
-      "sha256": "d024fae04c8d35d303fd36dc4c09b01f59dc3c59da7999af3be331c1172b8937",
+      "sha256": "3b96b360bd6f0bc43ab5b4a3b2cf681be920c2bf7d081f4c9c74f0fa69adab59",
       "about": "The Control Panel pane for the search the Start Menu key opens (Super+Escape unless changed in Shortcuts): its box -- in the middle of a display or hanging from the hibr menu, on the display with the pointer or the main one, how wide and how tall, fitting what matches or fixed, with a shadow or none, solid or see-through -- what it finds beside applications, how it matches and orders, what it remembers, and how a result looks. wm/launcher.hibr finds and wm/menus.hibr draws, from these (DT_SEARCH*).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -889,15 +889,15 @@
     },
     "control-panel/menubar": {
       "title": "Menu Bar",
-      "version": "1.3.4",
+      "version": "1.3.5",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/menubar.hibr",
-      "sha256": "7dc85f49b7594dfeae8b5da610ae0cab78d8d3a360afb308ce0a9f3fbb0167c7",
+      "sha256": "48956de561b1ec80662528f8d2f21c5c8a4a8775270f08e251273954955cbf18",
       "about": "The Control Panel pane for the menu bar: how it looks -- the gap between its items, how much of a picture shows through it, the notification icon, its shadow, bold titles and how wide a menu may grow -- and what is on it, Menu Bar Items, every item on its right ticked on or off and dragged into the order it reads in (Gitea #396). These were Appearance's own Menu Bar rows until 0.99.356; the settings are the same ones, so nothing saved moves.\n\nThe pane is called barset, not menubar: dt_menubar is the window manager's own loader, and a pane's name is the prefix its callbacks are looked up by.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "menubar",
-      "hibr": "0.99.560"
+      "hibr": "0.99.611"
     },
     "control-panel/menuedit": {
       "title": "Applications Menu",
@@ -1638,11 +1638,11 @@
     },
     "lang/ar": {
       "title": "العربية",
-      "version": "3.99.27",
+      "version": "3.99.28",
       "kind": "lang",
       "bundle": "bundles/lang/ar.json",
-      "sha256": "b16d8192d061e5ad93db4eb5d1c992830fa40f2f5b4fa21d16e171c30c753617",
-      "about": "The desktop's own words in العربية (ar): 1488 strings, read right to left.",
+      "sha256": "3077d801096e15c2c17d6e214d5822b39eeebbe6045797a0f5233dec56451209",
+      "about": "The desktop's own words in العربية (ar): 1490 strings, read right to left.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "ar",
@@ -2478,10 +2478,10 @@
     },
     "launchset": {
       "title": "Search",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/launchset.hibr",
-      "sha256": "d024fae04c8d35d303fd36dc4c09b01f59dc3c59da7999af3be331c1172b8937",
+      "sha256": "3b96b360bd6f0bc43ab5b4a3b2cf681be920c2bf7d081f4c9c74f0fa69adab59",
       "about": "The Control Panel pane for the search the Start Menu key opens (Super+Escape unless changed in Shortcuts): its box -- in the middle of a display or hanging from the hibr menu, on the display with the pointer or the main one, how wide and how tall, fitting what matches or fixed, with a shadow or none, solid or see-through -- what it finds beside applications, how it matches and orders, what it remembers, and how a result looks. wm/launcher.hibr finds and wm/menus.hibr draws, from these (DT_SEARCH*).",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -2502,15 +2502,15 @@
     },
     "menubar": {
       "title": "Menu Bar",
-      "version": "1.3.4",
+      "version": "1.3.5",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/menubar.hibr",
-      "sha256": "7dc85f49b7594dfeae8b5da610ae0cab78d8d3a360afb308ce0a9f3fbb0167c7",
+      "sha256": "48956de561b1ec80662528f8d2f21c5c8a4a8775270f08e251273954955cbf18",
       "about": "The Control Panel pane for the menu bar: how it looks -- the gap between its items, how much of a picture shows through it, the notification icon, its shadow, bold titles and how wide a menu may grow -- and what is on it, Menu Bar Items, every item on its right ticked on or off and dragged into the order it reads in (Gitea #396). These were Appearance's own Menu Bar rows until 0.99.356; the settings are the same ones, so nothing saved moves.\n\nThe pane is called barset, not menubar: dt_menubar is the window manager's own loader, and a pane's name is the prefix its callbacks are looked up by.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "menubar",
-      "hibr": "0.99.560"
+      "hibr": "0.99.611"
     },
     "menuedit": {
       "title": "Applications Menu",
