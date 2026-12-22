@@ -632,6 +632,7 @@ ENTHIBR["lib/mcpc"]=0.99.572
 ENTHIBR["control-panel/launchset"]=0.99.610   # its settings (DT_SEARCH*) and dt_srforget, which an older desktop does not have
 ENTHIBR["control-panel/menubar"]=0.99.611   # Space Above and Below Menu Items (DT_MENUTOP, DT_MENUBOT), which an older desktop does not have
 ENTHIBR["control-panel/windows"]=0.99.612   # Dim Other Windows (DT_DIMWIN), which an older desktop does not have
+ENTHIBR["control-panel/shortcuts"]=0.99.613   # Without Super, Use (DT_SUPERAS) and dt_standof, which an older desktop does not have
 # And the release whose `apps` has a `mods` kind at all, and whose shell
 # has a module directory of the person's own to put one in (ADR 0044,
 # Gitea #221). Before it there was nowhere for a module to land and `apps`
