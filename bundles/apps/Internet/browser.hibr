@@ -51,7 +51,7 @@
 strict
 
 # needs: lib/webcfg
-app browser "The web, in a window" 2.65
+app browser "The web, in a window" 2.66
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -179,6 +179,85 @@ fn bw_addr(t) {
 # This window's tabs, by the web module's numbers, into BW_TABS.
 fn bw_tabs(int id) {
 	read -ra BW_TABS <<< "${BW[$id]["tabs"]}"
+}
+
+# Pinned tabs: the window's "pins" are the tabs held at the strip's start, small, with no close box. A tab is pinned or it is not; the pinned ones
+# are always first among the tabs.
+fn bw_pinned(int id, t) {
+	[[ " ${BW[$id]["pins"]-} " == *" $t "* ]]
+}
+
+# Tab t is no longer pinned in window id (it was closed or taken out), or is now tab n: its place in the pins is given up or handed on.
+fn bw_pinforget(int id, t, n = "") {
+	local x out=
+
+	bw_pinned "$id" "$t" || return 0
+	for x in ${BW[$id]["pins"]}; do
+		if [ "$x" != "$t" ]; then
+			out="${out:+$out }$x"
+		elif [ -n "$n" ]; then
+			out="${out:+$out }$n"
+		fi
+	done
+	BW[$id]["pins"]=$out
+}
+
+# The pinned tabs ahead of the others, in the order each group has: after a tab was dropped along the strip.
+fn bw_pinsort(int id) {
+	local x pins= rest=
+
+	[ -n "${BW[$id]["pins"]-}" ] || return 0
+	bw_tabs "$id"
+	for x in "${BW_TABS[@]}"; do
+		if bw_pinned "$id" "$x"; then
+			pins="${pins:+$pins }$x"
+		else
+			rest="${rest:+$rest }$x"
+		fi
+	done
+	BW[$id]["tabs"]="$pins${rest:+${pins:+ }$rest}"
+}
+
+# Pin tab t (or let it go): it takes the place at the end of the pinned ones (unpinned: the start of the others).
+fn bw_pintab(int id, t, int on = 1) {
+	local x out= pins= rest=
+
+	bw_tabs "$id"
+	for x in "${BW_TABS[@]}"; do
+		[ "$x" = "$t" ] && continue
+		if bw_pinned "$id" "$x"; then
+			pins="${pins:+$pins }$x"
+		else
+			rest="${rest:+$rest }$x"
+		fi
+	done
+	if [ "$on" = 1 ]; then
+		pins="${pins:+$pins }$t"
+	else
+		rest="$t${rest:+ $rest}"
+	fi
+	BW[$id]["pins"]=$pins
+	BW[$id]["tabs"]="$pins${rest:+${pins:+ }$rest}"
+	BW[$id]["tsc"]=
+	BW[$id]["tcur"]=
+	BW[$id]["sized"]=
+}
+
+# Pin or unpin, whichever the tab is not yet.
+fn bw_pintoggle(int id, t) {
+	if bw_pinned "$id" "$t"; then
+		bw_pintab "$id" "$t" 0
+	else
+		bw_pintab "$id" "$t" 1
+	fi
+}
+
+fn bw_pinitem(int id, t) {
+	if bw_pinned "$id" "$t"; then
+		dt_item "Unpin Tab" "" bw_pintoggle "$id" "$t"
+	else
+		dt_item "Pin Tab" "" bw_pintoggle "$id" "$t"
+	fi
 }
 
 # The browser's pipe, watched once for every window, so a page that
@@ -1232,6 +1311,7 @@ fn bw_closetab(int id, t) {
 	[ -z "${BW[$id]["askk"]-}" ] && bw_asknext "$id"
 	web close "$t" 2> /dev/null
 	BW[$id]["tabs"]=$out
+	bw_pinforget "$id" "$t"
 	if [ "$n" = 0 ]; then
 		BW[$id]["cur"]=
 		dt_wantclose "$id"
@@ -1339,6 +1419,7 @@ fn bw_tabtake(int id, t) {
 		n=$((n + 1))
 	done
 	BW[$id]["tabs"]=$out
+	bw_pinforget "$id" "$t"
 	if [ "$n" = 0 ]; then
 		BW[$id]["cur"]=
 		dt_wantclose "$id"
@@ -1378,6 +1459,7 @@ fn bw_tabput(int id, t, b = "") {
 	done
 	[ -n "$put" ] || out="${out:+$out }$t"
 	BW[$id]["tabs"]=$out
+	bw_pinsort "$id"
 	BW[$id]["cur"]=$t
 	BW[$id]["sized"]=
 	BW[$id]["aed"]=
@@ -1585,6 +1667,7 @@ fn browser_stash(int id, dir) {
 	bw_tabs "$id"
 	for t in "${BW_TABS[@]}"; do
 		u := web url "$t" 2> /dev/null
+		bw_pinned "$id" "$t" && u="^$u"
 		[ "$t" = "${BW[$id]["cur"]}" ] && urls="${urls:+$urls }*$u" ||
 			urls="${urls:+$urls }$u"
 	done
@@ -1618,6 +1701,7 @@ fn browser_resume(int id) {
 	BW[$id]["askt"]=
 	read -ra us <<< "${BW[$id]["urls"]}"
 	BW[$id]["tabs"]=
+	BW[$id]["pins"]=
 	BW[$id]["cur"]=
 	BW[$id]["sized"]=
 	BW[$id]["app"]=${BW[$id]["wapp"]-}
@@ -1626,12 +1710,14 @@ fn browser_resume(int id) {
 	BW_FD=
 	need web 2> /dev/null || return 0
 	for u in "${us[@]}"; do
-		if [ "${u:0:1}" = "*" ]; then
+		local mark=
+		while [ "${u:0:1}" = "*" ] || [ "${u:0:1}" = "^" ]; do
+			mark="$mark${u:0:1}"
 			u=${u:1}
-			bw_newtab "$id" "$u" && cur=${BW[$id]["cur"]}
-		else
-			bw_newtab "$id" "$u"
-		fi
+		done
+		bw_newtab "$id" "$u" || continue
+		[[ $mark == *"*"* ]] && cur=${BW[$id]["cur"]}
+		[[ $mark == *"^"* ]] && BW[$id]["pins"]="${BW[$id]["pins"]:+${BW[$id]["pins"]} }${BW[$id]["cur"]}"
 	done
 	[ -n "$cur" ] && BW[$id]["cur"]=$cur
 	[ "${#us[@]}" = 0 ] && bw_newtab "$id"
@@ -1947,7 +2033,11 @@ fn bw_strip(int id, t, int w) {
 		tt=${tt:0:18}
 		sm := bw_soundmark "$n"
 		[ -n "$sm" ] && tt="$sm $tt"
-		labs[i]=" $tt ${GL[cross]} "
+		if bw_pinned "$id" "$n"; then
+			labs[i]=" ${GL[pin]} ${tt:0:8} "
+		else
+			labs[i]=" $tt ${GL[cross]} "
+		fi
 		ids[i]=$n
 		[ "$n" = "$t" ] && cur=$i
 		i=$((i + 1))
@@ -2003,8 +2093,12 @@ fn bw_strip(int id, t, int w) {
 			console pen "$DT_DIM" "$DT_WELL"
 		fi
 		console put -p "w$id" 1 "$x" "$lab"
-		dt_wreg "$id" 1 "$x" $((${#lab} - 3)) "tab:$n"
-		dt_wreg "$id" 1 $((x + ${#lab} - 2)) 1 "close:$n"
+		if bw_pinned "$id" "$n"; then
+			dt_wreg "$id" 1 "$x" $((${#lab} - 1)) "tab:$n"
+		else
+			dt_wreg "$id" 1 "$x" $((${#lab} - 3)) "tab:$n"
+			dt_wreg "$id" 1 $((x + ${#lab} - 2)) 1 "close:$n"
+		fi
 		x=$((x + ${#lab}))
 		console pen "$DT_IDLE" "$DT_WELL"
 		console put -p "w$id" 1 "$x" "$g"
@@ -3362,6 +3456,7 @@ fn bw_movemenu(int id) {
 
 	[ -n "$t" ] && [ -z "${BW[$id]["app"]-}" ] || return 0
 	bw_dupeitem "$id" "$t"
+	bw_pinitem "$id" "$t"
 	bw_tabs "$id"
 	if [ "${#BW_TABS[@]}" -gt 1 ]; then
 		dt_item "Move Tab to New Window" "" bw_tabwin "$id" "$t"
@@ -3422,6 +3517,7 @@ fn bw_tabmenu(int id, n) {
 	fi
 	dt_item "Reload Tab" r web reload "$n"
 	[ -z "${BW[$id]["app"]-}" ] && bw_dupeitem "$id" "$n"
+	[ -z "${BW[$id]["app"]-}" ] && bw_pinitem "$id" "$n"
 	[ -z "${BW[$id]["app"]-}" ] && bw_tabhas "$n" nopicture && dt_item "Reopen in WebKit" w bw_reopenwk "$id" "$n"
 	dt_sep
 	dt_item "Close Tab" c bw_closetab "$id" "$n"
@@ -3449,6 +3545,7 @@ fn bw_reopenwk(int id, which = "") {
 		out="${out:+$out }$x"
 	done
 	BW[$id]["tabs"]=$out
+	bw_pinforget "$id" "$t" "$n"
 	[ "$was" = "$t" ] && BW[$id]["cur"]=$n
 	BW[$id]["sized"]=
 	bw_sndstop "$t"
