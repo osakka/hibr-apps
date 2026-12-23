@@ -1681,7 +1681,7 @@ APTHOME=${APT_GNUPGHOME:-$HOME/.local/share/hibr-apt/gnupg}
 if GNUPGHOME=$APTHOME command gpg --list-secret-keys "$APTKEY" \
    > /dev/null 2>&1; then
 	rm -f index.json.asc
-	GNUPGHOME=$APTHOME command gpg --batch --yes --local-user "$APTKEY" \
+	GNUPGHOME=$APTHOME command gpg --batch --yes --local-user "$APTKEY!" \
 		--armor --detach-sign -o index.json.asc index.json ||
 		die "the index could not be signed"
 	printf '== signed index.json.asc with %s\n' "$APTKEY"
