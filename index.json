@@ -1048,15 +1048,15 @@
     },
     "control-panel/windows": {
       "title": "Windows",
-      "version": "1.11.7",
+      "version": "1.11.8",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/windows.hibr",
-      "sha256": "f3729315c818051399a0a4830f8c164ca84befb52069e607c28326f931c5735f",
+      "sha256": "632e0156aca65b58749fc3532cefd8f5b0983ab7e9fbd74be5ac534ae87e26b5",
       "about": "The Control Panel pane for how a window looks and where it opens\n\nthe Control Panel pane for how a window looks and where a new one goes: its frame, where its title sits, which glyphs the buttons are drawn with, the Title Bar Buttons list -- each button on or off, and on which side of the title -- Placement, what Zoom fills -- the window's own display or every display (Gitea #286) -- and how wide a tiled workspace's main window is, and what an app's windows do when its own process quits (ADR 0050). How the mouse moves, resizes and double-clicks one is the Mouse pane's. Every value here is read by the window manager; this pane only ever changes the DT_* settings, never the drawing itself.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "windows",
-      "hibr": "0.99.612"
+      "hibr": "0.99.615"
     },
     "control-panel/wiretap": {
       "title": "Wiretap",
@@ -1638,11 +1638,11 @@
     },
     "lang/ar": {
       "title": "العربية",
-      "version": "3.99.30",
+      "version": "3.99.31",
       "kind": "lang",
       "bundle": "bundles/lang/ar.json",
-      "sha256": "fb13583c03c9108a1a40b0fcd5b89e94be20e9195dc8f52ba0bf012117c67f66",
-      "about": "The desktop's own words in العربية (ar): 1493 strings, read right to left.",
+      "sha256": "e459ee8b051a0ee63cd0caf4c9d5176ad56ad5e82696022273fc40993fce0f9f",
+      "about": "The desktop's own words in العربية (ar): 1494 strings, read right to left.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "ar",
@@ -2623,15 +2623,15 @@
     },
     "windows": {
       "title": "Windows",
-      "version": "1.11.7",
+      "version": "1.11.8",
       "kind": "control-panel",
       "bundle": "bundles/control-panel/windows.hibr",
-      "sha256": "f3729315c818051399a0a4830f8c164ca84befb52069e607c28326f931c5735f",
+      "sha256": "632e0156aca65b58749fc3532cefd8f5b0983ab7e9fbd74be5ac534ae87e26b5",
       "about": "The Control Panel pane for how a window looks and where it opens\n\nthe Control Panel pane for how a window looks and where a new one goes: its frame, where its title sits, which glyphs the buttons are drawn with, the Title Bar Buttons list -- each button on or off, and on which side of the title -- Placement, what Zoom fills -- the window's own display or every display (Gitea #286) -- and how wide a tiled workspace's main window is, and what an app's windows do when its own process quits (ADR 0050). How the mouse moves, resizes and double-clicks one is the Mouse pane's. Every value here is read by the window manager; this pane only ever changes the DT_* settings, never the drawing itself.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
       "name": "windows",
-      "hibr": "0.99.612"
+      "hibr": "0.99.615"
     },
     "cursor": {
       "title": "Cursor",
