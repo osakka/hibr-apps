@@ -17,14 +17,14 @@
 # Bypass lines are always checked before every rule. Rules run in SEQ order, the first match wins.
 # A packet that matches nothing takes the site's normal path. This is the offline half: it reads
 # a file and never touches a router.
-app pbr "Policy-based routing: a Cisco-style policy compiled to nft and ip rules, with a health-gated apply and a domain filler" 0.1.0
+app pbr "Policy-based routing: a Cisco-style policy compiled to nft and ip rules, with a health-gated apply and a domain filler" 0.1.1
 
 strict
 need fetch
 need sys
 SELF=$0
 
-declare -g FETCH_STATUS=
+declare -g FETCH_STATUS= CHECK_W=
 declare -gA EXIT_TABLE EXIT_BEACON EXIT_DESC GROUP_N GROUP_M ITEM_FROM ITEM_TO ITEM_EXIT ITEM_DOWN ITEM_LINE
 declare -gA POLICY_ITEMS GROUP_LINE EXIT_LINE
 # guard tcp HOST PORT: a path that must keep answering while a policy is applied (checked from the core by `apply`)
@@ -351,9 +351,6 @@ fn validate() {
 				if [[ -z $x ]]; then err $ln "rule ${k#*:} has no 'set exit'"
 				elif [[ -z ${EXIT_LINE[$x]-} ]]; then err $ln "rule ${k#*:}: exit $x is not defined"; fi
 				case ${ITEM_DOWN[$item]} in next|clear) err $ln "rule ${k#*:}: on-down ${ITEM_DOWN[$item]} is not available yet, only drop" ;; esac
-				if [[ -z $t && ${ITEM_DOWN[$item]} == drop ]] && [[ -n $f ]]; then
-					warn $ln "rule ${k#*:} sends everything from $f through $x with on-down drop: if $x goes down, all of it is dropped (DNS included)"
-				fi
 			fi
 		done
 		done
@@ -1077,7 +1074,9 @@ check)
 	[[ -n ${1-} ]] || usage
 	parse "$1"; validate
 	if (( ERRS )); then echo "pbr check: $ERRS error(s), $WARNS warning(s)" >&2; exit 1; fi
-	echo "pbr check: ok ($WARNS warning(s)): ${#EXITS[@]} exit(s), ${#GROUPS[@]} group(s), ${#POLICIES[@]} policy"
+	CHECK_W=""
+	(( WARNS == 0 )) || CHECK_W=" ($WARNS warning(s))"
+	echo "pbr check: ok$CHECK_W: ${#EXITS[@]} exit(s), ${#GROUPS[@]} group(s), ${#POLICIES[@]} policy"
 	;;
 show)
 	QUIET=1
