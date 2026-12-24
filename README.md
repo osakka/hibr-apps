@@ -52,10 +52,8 @@ of one folder rather than a rewrite of every entry.
 | `index.json` | the catalogue: one object per entry under `entries`, keyed by `kind/name`, and the same again under `apps` keyed by name for a client older than 0.99.195 |
 | `index.html` | the same thing as a page, at <https://osakka.github.io/hibr-apps> |
 | `bundles/KIND/[DIR/]NAME.{hibr,json}` | one plain file per entry, overwritten when a new version is published — git holds every previous one. An application keeps the folder it lives in (`bundles/apps/Internet/mail.hibr`), which is what puts it back in its own submenu when it is installed |
-| `addapp` | put a file in as a bundle, reading the version the thing declares |
 | `mkindex` | rebuild `index.json` and `index.html` from what is in `bundles/` |
-| `stale` | both directions: which bundles are behind the hibr tree they were copied from, which have moved folder, which have no file there any more — and, since it only ever looked at what was published, which files in the tree were **never** published at all. A `.hibr` with no `app` line declares no version and is not a thing the catalogue can carry, so it is exempt: `control-panel/screenshots` is rows of the Desktop pane and `control-panel/wallpaper` is a dialog Appearance opens |
-| `archof.hibr` | the machine an object was built for, read from its header — shared by `addapp` and `mkindex` so one table of magic numbers decides both where a module lands and what the index says about it |
+| `archof.hibr` | the machine an object was built for, read from its header — read by `mkindex`, so one table of magic numbers decides what the index says about a module |
 
 An entry says `title`, `version`, `kind`, `bundle`, `sha256`, `about`,
 `author` and `licence`, and `parts` where it brings other files with it. An
@@ -111,7 +109,7 @@ refused by name rather than handed bytes it cannot load.
 So a module is filed under the machine it was built for —
 `bundles/mods/<arch>/NAME.so`, the architecture read from the object's
 own header (ELF's `e_machine`, Mach-O's `cputype`) rather than from
-whoever ran `addapp` — and the index names which `(arch, abi)` pairs
+whoever published it — and the index names which `(arch, abi)` pairs
 exist so a client can take the one it can load.
 
 A name is unique inside a root and nowhere else, so `clock` is both an
@@ -121,21 +119,20 @@ that means one thing is still enough on its own.
 
 ## Publish
 
-```text
-./addapp ../hibr/programs/desktop/apps/Games/snake.hibr
-./mkindex
-git add -A && git commit -m "snake 0.99.93" && git push
-```
+Nothing is published here by hand. A project lists what it publishes in its
+own `packaging/catalogue`, a file and its place under `bundles/` a line, and
+at the project's version tag the packager (hibr-distributor) takes those
+files, runs `mkindex`, signs the index and commits the result on top of what
+is here.
 
-`addapp` reads the version the thing declares, and **refuses to publish
-changed content under an unchanged version** — bump it where it is
-declared, or pass `--same` to replace what is there. Without that check a
-hand-kept version drifts and is worse than reading a git log. Give a
-version as a second argument to override it.
+A file whose content changed under an **unchanged version is refused**, and
+the whole release with it: bump the version where the file declares it.
+Without that check a hand-kept version drifts and is worse than reading a
+git log.
 
 **Commands.** A script that is run from a prompt or a service, with no window, is not an
 application and must not be on a menu. It is published as the kind `cli`, which is
-not under any desktop tree, so say so: `./addapp --kind cli path/to/command.hibr`. It
+not under any desktop tree, so its place in `packaging/catalogue` says so: `cli/NAME.hibr`. It
 installs with `catalogue install cli/NAME` into `$XDG_DATA_HOME/hibr/cli`, a folder
 the desktop never scans. It declares itself as an application does, with an `app` line
 (a name with a dash is fine) and `# modules:`. The index carries the licence from its own
@@ -155,7 +152,7 @@ Nothing in the index is written by hand. `mkindex` derives every field from
 the bundle it describes — the title from the app's own `dt_app` line, the
 prose from the file's own header comment, the kind from its registration,
 the sha256 from the bytes as they will be fetched — so the catalogue cannot
-drift from the code it offers. Run it after every `addapp`.
+drift from the code it offers.
 
 Something that brings other files with it brings them as **plain files of
 their own**, and the index says which parts belong to which entry — each
@@ -166,7 +163,7 @@ all. There are no tarballs here: a `.tar.gz` carrying an `app.json` was a
 container for a manifest of files, which is what the index already is, and
 a binary nothing can diff.
 
-`addapp` reads the parts from the source — a script declares them in its
+`mkindex` reads the parts from the source — a script declares them in its
 header (`# part: control-panel/mailset.hibr`), and a theme cannot, having
 no comments, so its picture is read out of the theme's own `image` field.
 A part that is itself installable lands where its own publish would put it,
@@ -177,7 +174,7 @@ Panel pane both install it, and `catalogue remove` leaves it alone until the las
 of them has gone.
 
 This repository lives at `itdlabs/hibr-apps` and mirrors itself to GitHub,
-where Pages serves it. Push to the first one only.
+where Pages serves it. The packager alone writes to `bundles/` and the index.
 
 ## What you are trusting
 
