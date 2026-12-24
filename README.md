@@ -65,6 +65,14 @@ the file, and the release it last changed in is a plausible-looking guess
 rather than an answer — `catalogue info` saying "needs hibr any" is the honest
 version of not knowing.
 
+**A script says three more things in its header**, one line each: its
+licence, `# SPDX-License-Identifier: MIT`, which a new entry must have; who
+wrote it, `# author: Pat Doe`; and the oldest hibr it works with,
+`# hibr: 0.99.620`. With hibr's tree beside this one `mkindex` works the last
+out from the desktop functions the entry calls, and takes the later of the
+two. Without it, as where hibr-distributor publishes, an entry as it was
+published keeps its number and a new or changed one must say it.
+
 **`version` is the thing's own**, declared where it says what it is: an app
 and a Control Panel pane on their `app` line, a theme, a colour scheme or a
 language in their own `version` field. It used to be the hibr release the

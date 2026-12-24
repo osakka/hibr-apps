@@ -668,10 +668,11 @@ fi
 
 # The floors the published index holds now: a new index may raise one and
 # never lower it, which would let an entry install where it cannot run.
-declare -A PREVHIBR
+declare -A PREVHIBR PREVSHA
 if [ -r "$HERE/index.json" ]; then
 	json parse PIX < "$HERE/index.json"
 	for k in "${!PIX["entries"][@]}"; do
+		PREVSHA["$k"]=${PIX["entries"]["$k"]["sha256"]:--}
 		[ -n "${PIX["entries"]["$k"]["hibr"]-}" ] && PREVHIBR["$k"]=${PIX["entries"]["$k"]["hibr"]}
 	done
 	unset PIX
@@ -1092,6 +1093,9 @@ fn aboutof(path) {
 			continue
 		fi
 		case $l in
+		# what a program reads there, not the person
+		"# SPDX-License-Identifier:"* | "# author:"* | "# hibr:"* | \
+			"# part:"* | "# modules:"* | "# needs:"*) ;;
 		"#")
 			[ -z "$par" ] && continue
 			out="$out${out:+
@@ -1129,9 +1133,11 @@ fn dataof(path, kind, name) {
 	local -A j
 
 	D_TITLE=$name
-	D_ABOUT=
+	D_ABOUT= D_LIC= D_AUTHOR=
 	json parse j < "$path" 2> /dev/null ||
 		die "$kind/$name: $path does not parse as JSON"
+	D_LIC=${j["licence"]-}
+	D_AUTHOR=${j["author"]-}
 	case $kind in
 	lang)
 		[ -n "${j["name"]-}" ] && D_TITLE=${j["name"]}
@@ -1166,23 +1172,27 @@ fn htesc(s) {
 	ret "$t"
 }
 
-# The licence a script declares in its own header (`# SPDX-License-Identifier: GPL-3.0-or-later`), or hibr's own when it
-# declares none: a catalogue that carries somebody else's script should not call it LGPL.
-fn licof(path) {
+# What a script says in its own header (`# KEY: value`), or nothing.
+#   SPDX-License-Identifier  its licence
+#   author                   who wrote it
+#   hibr                     the oldest hibr it works with
+fn headline(path, key) {
 	local l
 
 	while read -r l; do
 		case $l in
-		"# SPDX-License-Identifier:"*)
+		"# $key:"*)
 			l=${l#*:}
 			l=${l# }
-			[ -n "$l" ] && { ret "$l"; return 0; } ;;
+			ret "$l"
+			return 0 ;;
 		"#"* | "") ;;
 		*) break ;;
 		esac
 	done < "$path"
-	ret "LGPL-3.0-or-later"
+	ret ""
 }
+
 
 # What a kind is called on the page, in the order the desktop presents them.
 fn kindname(k) {
@@ -1344,7 +1354,7 @@ builds for several machines has mkindex run on each of them."
 		# no comments to hold either, so its words come from the
 		# fields it already carries (Gitea #224); and a module says
 		# it in the descriptor read above.
-		lic="LGPL-3.0-or-later"
+		lic="LGPL-3.0-or-later" author="Omar Sakka" floor=
 		if isnative "$kind"; then
 			:
 		elif isdata "$kind"; then
@@ -1352,10 +1362,23 @@ builds for several machines has mkindex run on each of them."
 			title=$D_TITLE
 			about=$D_ABOUT
 			sum=${about%%$'\n'*}
+			lic=${D_LIC:-$lic} author=${D_AUTHOR:-$author}
 		else
 			title := titleof "$src" "$name"
 			about := aboutof "$src"
-			lic := licof "$src"
+			# An entry published before keeps what was said of it; a
+			# new one says its own licence, so nobody's script is
+			# called LGPL without a word from them.
+			w := headline "$src" SPDX-License-Identifier
+			[ -n "$w" ] || [ -n "${PREVSHA["$kind/$name"]-}" ] ||
+				die "$kind/$name: it does not say its licence -- add a line '# SPDX-License-Identifier: ...' to its header"
+			lic=${w:-$lic}
+			w := headline "$src" author
+			[ -n "$w" ] || [ -n "${PREVSHA["$kind/$name"]-}" ] || author=
+			author=${w:-$author}
+			floor := headline "$src" hibr
+			[ -z "$floor" ] || [[ $floor =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
+				die "$kind/$name: '# hibr: $floor' is no release -- write it like 0.99.620"
 			if sum := appline "$src"; [ -n "$sum" ]; then
 				# Almost every file says the same sentence
 				# twice -- once on its `app` line and once
@@ -1454,7 +1477,7 @@ builds for several machines has mkindex run on each of them."
 			sha256) v=$sha ;;
 			about) v=$about ;;
 			licence) v=$lic ;;
-			author) v="Omar Sakka" ;;
+			author) v=$author ;;
 			name) v=$name ;;
 			hibr) v=; isdata "$kind" && v=$DATAHIBR
 			      [ -n "$pl0" ] && v=$PARTSHIBR
@@ -1464,6 +1487,16 @@ builds for several machines has mkindex run on each of them."
 			      [[ $nd0 != *"*"* ]] || v := verlater "$v" "$GLOBNEEDSHIBR"
 			      [ -n "${DERIVED["$id"]-}" ] &&
 				      v := verlater "$v" "${DERIVED["$id"]}"
+			      v := verlater "$v" "$floor"
+			      # With no hibr tree beside this one the floors cannot be
+			      # worked out: an entry as it was published keeps its
+			      # floor, and a new or changed script says its own.
+			      if [ "${#DERIVED[@]}" = 0 ]; then
+				      [ -n "$floor" ] || isdata "$kind" || isnative "$kind" ||
+					      [ "$sha" = "${PREVSHA["$id"]-}" ] ||
+					      die "$id: it does not say the oldest hibr it works with -- add a line '# hibr: 0.99.620' to its header"
+				      v := verlater "$v" "${PREVHIBR["$id"]-}"
+			      fi
 			      if [ -n "${PREVHIBR["$id"]-}" ]; then
 				      w := verlater "$v" "${PREVHIBR["$id"]}"
 				      [ "$w" = "$v" ] ||
