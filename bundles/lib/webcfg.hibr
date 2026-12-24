@@ -12,7 +12,9 @@
 
 strict
 
-app webcfg "The web engine's start-up settings, for the Browser and the video apps" 1.0
+# hibr: 0.99.560
+# author: Omar Sakka
+app webcfg "The web engine's start-up settings, for the Browser and the video apps" 1.0.1
 
 WEBCFG_LIBDONE=1
 WC_API=1

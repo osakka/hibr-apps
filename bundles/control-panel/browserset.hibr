@@ -1,4 +1,5 @@
 #!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
 #
 # browserset -- the Control Panel pane for the Browser (Gitea #276): the
 # home page and the search, how a page is drawn, what each tab is told --
@@ -27,7 +28,7 @@
 
 strict
 
-app browserset "The Control Panel pane for the Browser" 1.19
+app browserset "The Control Panel pane for the Browser" 1.19.1
 command -v cp_pane > /dev/null && cp_pane browserset "Browser" "◎" app
 command -v dt_app > /dev/null &&
 	dt_app bwfield "Browser Setting" 8 64 "" "" fixed hidden

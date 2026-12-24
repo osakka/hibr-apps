@@ -1,4 +1,5 @@
 #!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
 #
 # browser -- the web, in a window: a browser engine driven by the web module
 # (a headless Chromium, or WPE WebKit from hibr-browser), each page drawn as cells -- its text where the browser laid it
@@ -50,8 +51,10 @@
 
 strict
 
+# hibr: 0.99.613
+# author: Omar Sakka
 # needs: lib/webcfg
-app browser "The web, in a window" 2.67
+app browser "The web, in a window" 2.68
 # modules: web
 # part: control-panel/browserset.hibr
 # part: control-panel/webapps.hibr
@@ -3266,6 +3269,22 @@ fn bw_mute(int id, n) {
 		web set "$n" mute on 2> /dev/null
 	fi
 	dt_want 10
+}
+
+# Whether this window is playing: status 0 while a page in it makes sound that is heard (a video with its sound on, music), told to the
+# desktop, which keeps a window that is not in front undimmed and the screen saver off while it plays. A page that only animates, or a
+# video with no sound or muted, says no: the engine tells of sound, not of moving pictures.
+fn browser_awake(int id) {
+	local t a
+
+	dt_hidden "$id" && return 1
+	bw_tabs "$id"
+	for t in "${BW_TABS[@]}"; do
+		bw_tabhas "$t" mute || continue
+		a := web audible "$t" 2> /dev/null || continue
+		[ "$a" = "1 0" ] && return 0
+	done
+	return 1
 }
 
 # The mark of tab n's sound: playing, muted, or nothing.

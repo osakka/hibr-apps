@@ -1,4 +1,5 @@
 #!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
 #
 # webapps -- the Control Panel pane for web apps (Gitea #377): the sites made apps
 # with the Browser's File > Install as App, each an entry under Applications > Web
@@ -14,7 +15,7 @@
 
 strict
 
-app webapps "The Control Panel pane for web apps" 1.1
+app webapps "The Control Panel pane for web apps" 1.1.1
 command -v cp_pane > /dev/null && cp_pane webapps "Web Apps" "◎" app
 command -v dt_app > /dev/null &&
 	dt_app wafield "Web App" 15 70 "" "" fixed hidden
