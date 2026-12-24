@@ -643,7 +643,7 @@ MODSHIBR=0.99.191
 
 # Each entry's floor as hibr's app interface contract says it (ADR 0050):
 # the newest release among the desktop functions it and its parts call,
-# from the calls table's since column (tools/appcalls.py --floors). An
+# from the calls table's since column (tools/floors.hibr). An
 # entry's floor is the later of this and its ENTHIBR line, which is kept
 # for what the contract cannot see -- a widget's file, a module's verb.
 # No hibr tree beside this one means no derived floors, and says so.
@@ -652,27 +652,30 @@ MODSHIBR=0.99.191
 # this derivation replaced are gone from ENTHIBR.
 TREE=${HIBR_TREE:-$HERE/../hibr}
 declare -A DERIVED
-if [ -r "$TREE/tools/appcalls.py" ]; then
-	FLOORSOUT=$(HIBR_APPS="$HERE" python3 "$TREE/tools/appcalls.py" --floors 2>&1) ||
-		{ printf 'mkindex: tools/appcalls.py --floors failed:\n%s\n' "${FLOORSOUT: -600}" >&2; exit 1; }
+if [ -r "$TREE/tools/floors.hibr" ]; then
+	FLOORSOUT=$("$HIBR" "$TREE/tools/floors.hibr" "$HERE/bundles" 2>&1) ||
+		{ printf 'mkindex: tools/floors.hibr failed:\n%s\n' "${FLOORSOUT: -600}" >&2; exit 1; }
 	while IFS=$'\t' read -r k v; do
 		[[ $k == */* ]] && [[ $v =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
-			{ printf 'mkindex: --floors said something that is no floor: %s\n' "$k $v" >&2; exit 1; }
+			{ printf 'mkindex: floors.hibr said something that is no floor: %s\n' "$k $v" >&2; exit 1; }
 		DERIVED["$k"]=$v
 	done <<< "$FLOORSOUT"
 	[ "${#DERIVED[@]}" -gt 0 ] ||
-		{ printf 'mkindex: tools/appcalls.py --floors gave no floor at all\n' >&2; exit 1; }
+		{ printf 'mkindex: tools/floors.hibr gave no floor at all\n' >&2; exit 1; }
 else
 	printf 'mkindex: no hibr tree at %s; floors are only the ones written here\n' "$TREE" >&2
 fi
 
 # The floors the published index holds now: a new index may raise one and
 # never lower it, which would let an entry install where it cannot run.
-declare -A PREVHIBR PREVSHA
+declare -A PREVHIBR PREVSHA PREVPARTS
 if [ -r "$HERE/index.json" ]; then
 	json parse PIX < "$HERE/index.json"
 	for k in "${!PIX["entries"][@]}"; do
 		PREVSHA["$k"]=${PIX["entries"]["$k"]["sha256"]:--}
+		for i in "${!PIX["entries"]["$k"]["parts"][@]}"; do
+			PREVPARTS["$k"]="${PREVPARTS["$k"]-} ${PIX["entries"]["$k"]["parts"]["$i"]["sha256"]}"
+		done
 		[ -n "${PIX["entries"]["$k"]["hibr"]-}" ] && PREVHIBR["$k"]=${PIX["entries"]["$k"]["hibr"]}
 	done
 	unset PIX
@@ -1496,6 +1499,18 @@ builds for several machines has mkindex run on each of them."
 					      [ "$sha" = "${PREVSHA["$id"]-}" ] ||
 					      die "$id: it does not say the oldest hibr it works with -- add a line '# hibr: 0.99.620' to its header"
 				      v := verlater "$v" "${PREVHIBR["$id"]-}"
+			      fi
+			      # And one that is as it was published, its parts too,
+			      # keeps its number: a newer interface table is no
+			      # change of the entry's, whose version has not moved.
+			      if [ -n "${PREVHIBR["$id"]-}" ] && [ "$sha" = "${PREVSHA["$id"]-}" ]; then
+				      w=
+				      for pw in $pl0; do
+					      t := shaof "$HERE/bundles/$pw"
+					      w="$w $t"
+				      done
+				      [ "$w" = "${PREVPARTS["$id"]-}" ] &&
+					      v := verlater "${PREVHIBR["$id"]}" "${ENTHIBR["$id"]-}"
 			      fi
 			      if [ -n "${PREVHIBR["$id"]-}" ]; then
 				      w := verlater "$v" "${PREVHIBR["$id"]}"
