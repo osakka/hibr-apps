@@ -11,8 +11,8 @@
 # its header comment -- the same words the desktop's About box derives
 # from -- and the sha256 is of the bundle as it will be fetched.
 #
-# The **kind** is the folder the bundle sits in, which `addapp` took from
-# the scan root the source lived in. It is not guessed from what the file
+# The **kind** is the folder the bundle sits in, which the
+# project's `packaging/catalogue` names. It is not guessed from what the file
 # registers: an application and one of the desktop's own `system/` apps
 # both register with `dt_app`, so nothing inside the file can tell them
 # apart.
@@ -814,7 +814,7 @@ fn modof(path) {
 # ELF is read as linux: hibr builds on Linux and macOS, and macOS is
 # Mach-O, so the two magics tell them apart. A third ELF platform would
 # need the EI_OSABI byte as well, and there is no bundle for one.
-# archof lives in archof.hibr, which addapp reads too.
+# archof lives in archof.hibr.
 . "$HERE/archof.hibr"
 
 # Whether a file in a kind's folder is an entry of its own, or a **part** of
@@ -838,8 +838,8 @@ fn isentry(kind, path) {
 	# goes, not who it belongs to.
 	[ -z "${CLAIMED["${path#"$HERE/bundles/"}"]+x}" ] || return 1
 	# A file that says `# platform:` in its header is part of the
-	# desktop and never an entry (hibr ADR 0046) -- dropped here as well
-	# as refused by addapp, so a bundle published before the rule cannot
+	# desktop and never an entry (hibr ADR 0046) -- dropped here, so
+	# a bundle published before the rule cannot
 	# linger in the index.
 	[ "$e" = .hibr ] || return 0
 	while IFS= read -r l; do
@@ -902,7 +902,7 @@ fn readable(bundle, name, kind) {
 }
 
 # What an entry brings with it, as `kind/file` words. Read from the bundle
-# itself, exactly as `addapp` reads it from the source, so nothing is kept
+# itself, so nothing is kept
 # in step by hand: a script says `# part: control-panel/mailset.hibr` in
 # its own header, and a theme cannot -- JSON has no comments -- so its
 # picture is read from its own `image` field.
@@ -1016,8 +1016,8 @@ fn replacesof(path, kind) {
 	ret "$out"
 }
 
-# The folder a bundle sits in *inside* its kind, which `addapp` took from
-# where the thing lives in hibr's own tree: `bundles/apps/Internet/mail.hibr`
+# The folder a bundle sits in *inside* its kind, which
+# `packaging/catalogue` names: `bundles/apps/Internet/mail.hibr`
 # gives `Internet`, and `catalogue install` then places it as
 # `apps/Internet/mail.hibr` so `dt_apps` gives it the submenu a shipped
 # desktop has (Gitea #233). Derived from the path exactly as the kind is,

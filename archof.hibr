@@ -1,7 +1,6 @@
 # archof -- the machine an object was built for, from its own header.
 #
-# Read by both `addapp`, which files a module under it, and `mkindex`,
-# which records it. One copy because it is a table of magic numbers that
+# Read by `mkindex`, which records it. One copy because it is a table of magic numbers that
 # decides where a file lands and which client may load it: two copies
 # are two that can disagree, and the disagreement would be silent.
 
