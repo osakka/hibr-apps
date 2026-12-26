@@ -7,12 +7,12 @@
 # docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
 #
 # INTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to
-# MXC_API, now 2 to 6. What a change moves, and when, is the rule of the ADR
+# MXC_API, now 2 to 7. What a change moves, and when, is the rule of the ADR
 # above (rule 2). A user checks its number when it opens the library, and
 # refuses when the library does not speak the one it was written for:
 #
 #   . lib/mxc.hibr || exit 1
-#   mxc_require 6 || { echo "$MXC_ERR" >&2; exit 1; }
+#   mxc_require 7 || { echo "$MXC_ERR" >&2; exit 1; }
 #
 # MXC_OLDEST and MXC_API are set once, together, below, and mxc_require reads
 # the same two: there is no other list. A program written for a number not
@@ -34,6 +34,7 @@
 # each room and where the account has read to, as a sync says it). Nothing that 4
 # had changed.
 # 6 adds mxc_tag, mxc_untag and mxc_account_data. See their signatures below.
+# 7 adds mxc_presence and mxc_set_presence.
 #
 # It reaches the shell, `fetch` and `json`, and nothing else: no store, no
 # setting, no name of a program that uses it. It keeps nothing between calls,
@@ -68,6 +69,12 @@
 #   mxc_login SERVER CA USER PASSWORD DEVICE   a map: access_token, user_id, device_id
 #   mxc_whoami SERVER CA TOKEN            a map: user_id, device_id
 #   mxc_logout SERVER CA TOKEN            ends this session only, not the user's others
+#   mxc_presence SERVER CA TOKEN USER     map: presence and status_msg (empty if absent)
+#   mxc_set_presence SERVER CA TOKEN USER STATE [LINE]
+#                                         online, unavailable or offline. Clears the
+#                                         line if omitted. Verifies by GET. Status 2
+#                                         for refusal or unconfirmed state. Even a
+#                                         match cannot prove visibility to others.
 #   mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON]]]
 #                                         listens once and returns, with the answer as
 #                                         JSON text. The caller reads next_batch from
@@ -200,7 +207,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.6.1
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.7.0
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -215,7 +222,7 @@ MXC_LIBDONE=1
 # json is part of the shell itself: nothing to load, as in hibr's own libraries.
 need fetch || return 1
 
-MXC_API=6
+MXC_API=7
 MXC_OLDEST=2
 MXC_ERR=
 MXC_ST=0
@@ -512,6 +519,60 @@ fn mxc_logout_all(server, ca, tok) {
 	mxc_want mxc_logout_all "a token" "$tok" "" || return
 	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/logout/all" '{}' || return
 	return 0
+}
+
+fn mxc_presence_state(state) {
+	case $state in online|unavailable|offline) return 0 ;; esac
+	return 1
+}
+
+fn mxc_presence_path(tok, user) {
+	local e
+	if [ -z "$tok" ] || [[ $user != @*:* ]] || ! mxc_clean_field "$user"; then
+		mxc_fail 1 "mxc: presence needs a token and a user ID"
+		return 1
+	fi
+	e := mxc_enc "$user" || return
+	ret "$MXC_V3/presence/$e/status"
+}
+
+fn mxc_presence(server, ca, tok, user) {
+	local path out
+	local -A answer result
+	path := mxc_presence_path "$tok" "$user" || return
+	out := mxc_req GET "$server" "$ca" "$tok" "$path" || return
+	json parse answer "$out" || return 3
+	if ! mxc_presence_state "${answer["presence"]-}"; then
+		mxc_fail 3 "mxc: the server answered no valid presence"
+		return 3
+	fi
+	result["presence"]=${answer["presence"]}
+	result["status_msg"] := mxc_clean "${answer["status_msg"]-}"
+	out := json emit result
+	json parse RET "$out"
+	ret -k
+}
+
+fn mxc_set_presence(server, ca, tok, user, state, line = "") {
+	local path body out
+	local -A request got
+	if ! mxc_presence_state "$state"; then
+		mxc_fail 1 "mxc: presence must be online, unavailable or offline"
+		return 1
+	fi
+	path := mxc_presence_path "$tok" "$user" || return
+	line := mxc_clean "$line"
+	request["presence"]=$state
+	request["status_msg"]=$line
+	body := json emit request || return 1
+	out := mxc_req PUT "$server" "$ca" "$tok" "$path" "$body" || return
+	# Some servers acknowledge a write while presence is disabled.
+	got := mxc_presence "$server" "$ca" "$tok" "$user" || return
+	if [ "${got["presence"]}" != "$state" ] || [ "${got["status_msg"]-}" != "$line" ]; then
+		mxc_fail 2 "mxc: the server did not confirm your status. Presence may be switched off."
+		return 2
+	fi
+	ret ""
 }
 
 # mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON]]]: listen once. With

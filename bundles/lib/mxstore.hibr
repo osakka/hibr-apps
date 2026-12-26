@@ -13,6 +13,7 @@
 #              on a command line, in the store or in a log. The password is
 #              never kept.
 #   since      where the last sync came to (what mxc_sync gave as next_batch)
+#   presence   last known states by user ID, replaced atomically on changes
 #   msgs.db    a row a message, or a row a piece of one (see below)
 #   rooms.db   a row a room: its number, id, display name, encryption flag, the
 #              position to page back from, and whether its whole history is here
@@ -100,6 +101,9 @@
 # Calls (a store is opened first; one process holds one store at a time):
 #   mxs_signin DIR SERVER CA USER PASSWORD DEVICE  sign in and keep the account
 #   mxs_sync_once DIR       lock, pull what is new, keep it, flush, save since
+#   mxs_presence_load DIR   read once for all rooms, even with the store closed.
+#                           MXS_PRESENCE[USER][presence status_msg]. Missing means
+#                           unknown. A silent server can leave old states here.
 #   mxs_open DIR / mxs_close                     open the store; close it
 #   mxs_pull / mxs_save_since DIR NEXT       the two halves of a sync, apart
 #   mxs_room RID            the room's name, enc, prev and back, in MXS_INFO
@@ -227,7 +231,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.6.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.7.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -244,7 +248,7 @@ need db || return 1
 need bytes || return 1
 need pim || return 1
 . "${BASH_SOURCE%/*}/mxc.hibr" || return 1
-mxc_require 6 || { MXS_ERR=$MXC_ERR; return 1; }
+mxc_require 7 || { MXS_ERR=$MXC_ERR; return 1; }
 
 # The two numbers: how wide a message's text column is, in bytes (4096 at most),
 # and how far back a piece reaches into the one before, in characters.
@@ -517,6 +521,37 @@ fn mxs_signin(dir, server, ca, user, pass, device) {
 		printf 'server=%s\nca=%s\nuser=%s\ndevice=%s\ntoken=%s\n' "$server" "$ca" "${r["user_id"]-$user}" "${r["device_id"]-}" "${r["access_token"]}" > "$dir/account.tmp"
 	) || { mxs_fail "mxstore: the account could not be written"; return 1; }
 	chmod 600 "$dir/account.tmp" && mv "$dir/account.tmp" "$dir/account" || { mxs_fail "mxstore: the account could not be kept"; return 1; }
+}
+
+declare -gA MXS_PRESENCE
+
+# Use the same checks on the snapshot and on incremental events.
+fn mxs_presence_keep(uid, state, line) {
+	[[ $uid == @*:* ]] && mxc_clean_field "$uid" && mxc_presence_state "$state" || return 1
+	line := mxs_plain "$line"
+	if [ "${MXS_PRESENCE["$uid"]["presence"]-}" = "$state" ] &&
+		[ "${MXS_PRESENCE["$uid"]["status_msg"]-}" = "$line" ]; then return 1; fi
+	MXS_PRESENCE["$uid"]["presence"]=$state
+	MXS_PRESENCE["$uid"]["status_msg"]=$line
+	return 0
+}
+
+fn mxs_presence_load(dir) {
+	local uid
+	local -A saved
+	MXS_PRESENCE=()
+	[ -s "$dir/presence" ] || return 0
+	json parse saved "$(<"$dir/presence")" || { mxs_fail "mxstore: unreadable presence"; return 1; }
+	for uid in "${!saved[@]}"; do
+		mxs_presence_keep "$uid" "${saved["$uid"]["presence"]-}" "${saved["$uid"]["status_msg"]-}" || :
+	done
+	return 0
+}
+
+fn mxs_presence_save(dir) {
+	local doc
+	doc := json emit MXS_PRESENCE && printf '%s\n' "$doc" > "$dir/presence.tmp" &&
+		mv "$dir/presence.tmp" "$dir/presence" || { mxs_fail "mxstore: presence could not be kept"; return 1; }
 }
 
 # One snapshot under the sync lock. Keep Matrix tag objects whole so
@@ -1197,6 +1232,7 @@ fn mxs_title(rid) {
 fn mxs_pull() {
 	local raw since= st id rid t v src i k type out uid nm due=0 cv cap ev av
 	local seed= data key status titles chats tag_data tags_dirty=0
+	local presence_loaded=0 presence_dirty=0
 	local -i room sender n cnt min ts rcnt rmin
 	local -A rooms J E L RX want MB FM changed
 
@@ -1237,6 +1273,19 @@ fn mxs_pull() {
 		rooms := mxc_rooms "$data" || { mxs_fail "$MXC_ERR"; return 1; }
 		J=()
 		json parse J "$data" || return 1
+		# Reuse the parsed sync. No snapshot access on a quiet sync.
+		for i in "${!J["presence"]["events"][@]}"; do
+			[ "${J["presence"]["events"]["$i"]["type"]-}" = m.presence ] || continue
+			if [ "$presence_loaded" = 0 ]; then
+				mxs_presence_load "$MXS_DIR" || return 1
+				presence_loaded=1
+			fi
+			if mxs_presence_keep "${J["presence"]["events"]["$i"]["sender"]-}" \
+				"${J["presence"]["events"]["$i"]["content"]["presence"]-}" \
+				"${J["presence"]["events"]["$i"]["content"]["status_msg"]-}"; then
+				presence_dirty=1
+			fi
+		done
 		for i in "${!J["account_data"]["events"][@]}"; do
 			[ "${J["account_data"]["events"]["$i"]["type"]-}" = "$MXS_CATEGORY_TYPE" ] || continue
 			[ "$(json type J["account_data"]["events"]["$i"] .content)" = object ] || continue
@@ -1501,6 +1550,7 @@ fn mxs_pull() {
 		MXS_TAGS["seeded"]=1
 		mxs_tags_save "$MXS_DIR" || return 1
 	fi
+	if [ "$presence_dirty" = 1 ]; then mxs_presence_save "$MXS_DIR" || return 1; fi
 	command rm -f "$MXS_DIR/names-due"
 }
 
