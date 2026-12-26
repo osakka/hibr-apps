@@ -993,6 +993,33 @@ fn needsof(path, kind) {
 	ret "$out"
 }
 
+# A library of this catalogue a script loads and does not say it needs, as
+# `. "${BASH_SOURCE%/*}/mxc.hibr"` with no `# needs: lib/mxc`: installed by
+# itself it would come without it, and fail on the person's machine. Empty when
+# everything is said; `needs` is what needsof read.
+fn unsaid(path, kind, needs) {
+	local l n
+
+	case $kind in
+	themes | colours | lang | mods | bundles) ret ""; return 0 ;;
+	esac
+	needs=" ${needs//,/ } "
+	while read -r l; do
+		case $l in
+		"#"*) continue ;;
+		*"/"*".hibr\""*) ;;
+		*) continue ;;
+		esac
+		n=${l%%".hibr\""*}
+		n=${n##*/}
+		[ "${path##*/}" != "$n.hibr" ] && [ -f "$HERE/bundles/lib/$n.hibr" ] || continue
+		case $needs in *" lib/$n "*) continue ;; esac
+		ret "$n"
+		return 0
+	done < "$path"
+	ret ""
+}
+
 # What an entry replaces, from its own `# replaces:` lines: entries the
 # person may have installed that this one takes the place of (the single
 # Video app for YouTube, Tubi and Bilibili). `catalogue update` from hibr
@@ -1348,6 +1375,9 @@ builds for several machines has mkindex run on each of them."
 			pl0 := partsof "$src" "$kind"
 			ml0 := modsof "$src" "$kind"
 			nd0 := needsof "$src" "$kind"
+			un0 := unsaid "$src" "$kind" "$nd0"
+			[ -z "$un0" ] ||
+				die "$kind/$name: it loads lib/$un0 and does not say so -- add the line \"# needs: lib/$un0\" to its header"
 			rp0 := replacesof "$src" "$kind"
 			ver := verof "$src" "$kind" ||
 				die "$kind/$name: it declares no version -- an app says so on its \`app\` line, a theme in its own \"version\""
