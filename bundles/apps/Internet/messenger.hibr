@@ -53,6 +53,22 @@
 # hit in a thread opens the room with the thread unfolded, at the hit. A thread's
 # messages are not mixed into the room: the store leaves them out of the room's reader.
 #
+# Unread and who is writing (ticket 5173). The window syncs every MSG_EVERY seconds while it
+# is open (a short round that does not wait), so what is new comes within a few seconds. A
+# room with messages unread is in bold, with how many at the right end of its name; the
+# account's read position is the server's (a receipt), so reading on another device clears
+# it here and reading here clears it there. A room opens where the person stopped: at the
+# first unread message, with a plain line above it that says where the new ones begin; one
+# with nothing unread opens at its newest. The open room is said to be read when its newest
+# message is in view and the window is in front (an encrypted room has none). One row under
+# the conversation says who is writing there ("Bo is writing…"), and is empty when nobody
+# is; the person's own writing in the box is said to the room once, and taken back when they
+# send, leave the box or the room. A new message in a room that is not the one open and in
+# front is one notification of the desktop's own, a room at a time, and not for the person's
+# own messages nor the first time the rooms are read; a click on one brings the window to the
+# front, in front already or not, and opens the room it spoke of (msg_noteopen). No key is taken for any of it: a room is chosen as always, by
+# up and down, or by a click on it.
+#
 # The search (/): one field, and whatever is typed is read by the library
 # (mxs_read) into readings: a person, a room, a time or a word, each shown above
 # the hits and each to be dropped (the number of a reading, or a click on it; again
@@ -65,7 +81,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.3.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.4.0
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -89,8 +105,19 @@ declare -gA MGQ
 declare -gA MGH
 declare -ga MGT
 
-# Seconds between one sync and the next.
-MSG_EVERY=60
+# Seconds between one sync and the next while the window is open: a short round, so that
+# new messages, what is unread and who is writing come within a few seconds. Each round is
+# one sync that does not wait (the store's lock is held no longer than before, and a send
+# waits for it no longer), so a send is not made worse by it. HUITRIX_EVERY sets another
+# number, as HUITRIX_NOW sets the day, for a test.
+MSG_EVERY=5
+# How many seconds after it said that the person is writing it says so again (the server
+# forgets it after 30): once, and again before then, never on every key.
+MSG_TYPING_AGAIN=25
+# How many seconds a read receipt that failed waits before it is tried again.
+MSG_READ_WAIT=15
+# How many characters of a message a notification shows.
+MSG_NOTE_MAX=80
 # A window narrower than this many columns shows the hits as small conversations
 # (way B of the search); the one place that says where narrow begins.
 MSG_NARROW=80
@@ -112,6 +139,9 @@ MSG_REPLY=
 MSG_THREAD=
 MSG_TARGET=
 MSG_EMOJI=
+# What the read and typing jobs are given: the event read up to, and 1 or 0 for writing.
+MSG_EID=
+MSG_ON=
 # What the file jobs are given (the same: a job has its own copy). MSG_URI is the file's
 # address, MSG_FNAME its name as a stranger wrote it (only its extension is used, to name a
 # kept copy), MSG_SAVE the path the person chose, MSG_FILE the file to send, MSG_PW and
@@ -139,6 +169,9 @@ fn msg_dir() { ret "${XDG_DATA_HOME:-$HOME/.local/share}/hibr/huitrix/main"; }
 
 # The time now, in seconds. HUITRIX_NOW fixes it, so that a test has its own day.
 fn msg_now() { ret "${HUITRIX_NOW:-$EPOCHSECONDS}"; }
+
+# Seconds between one sync and the next.
+fn msg_every() { ret "${HUITRIX_EVERY:-$MSG_EVERY}"; }
 
 # TEXT on one line, cut to N characters (with an ellipsis) and padded to N.
 fn msg_fit(t, int n) {
@@ -417,14 +450,15 @@ fn msg_chosen(id = "", path = "", type = "") {
 
 # --- the sync ---------------------------------------------------------------
 
-fn msg_sync(int id) {
+# QUIET: the round of the clock, which does not say "Syncing…" every few seconds.
+fn msg_sync(int id, quiet = "") {
 	[ -n "${MG[$id]["mode"]-}" ] || return 0
 	if dt_jobrunning sync "$id" > /dev/null; then
 		return 0
 	fi
 	MG[$id]["last"]=$EPOCHSECONDS
 	if dt_job sync "$id" msg_synced mxs_sync_job "${MG[$id]["dir"]}"; then
-		MG[$id]["status"]="Syncing…"
+		[ -n "$quiet" ] || MG[$id]["status"]="Syncing…"
 	else
 		MG[$id]["status"]="The sync could not be started"
 	fi
@@ -455,14 +489,32 @@ fn msg_synced(int n, int st) {
 	dt_want 0
 }
 
-# Every MSG_EVERY seconds, and asks for the frame that will be due.
+# Every msg_every seconds, and asks for the frame that will be due. Each time it also
+# does what is due of the live things (msg_live).
 fn msg_tick(int id) {
+	local ev w
+
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
-	if (( EPOCHSECONDS - ${MG[$id]["last"]:-0} >= MSG_EVERY )); then
-		msg_sync "$id"
+	ev := msg_every
+	if (( EPOCHSECONDS - ${MG[$id]["last"]:-0} >= ev )); then
+		msg_sync "$id" quiet
 	fi
-	dt_want $(( (MSG_EVERY - (EPOCHSECONDS - ${MG[$id]["last"]:-0})) * 1000 + 500 ))
+	msg_live "$id"
+	w=$(( (ev - (EPOCHSECONDS - ${MG[$id]["last"]:-0})) * 1000 + 500 ))
+	(( w >= 500 )) || w=500
+	dt_want "$w"
 	return 0
+}
+
+# What is due of the live things: who is writing is forgotten when nothing more is heard,
+# the person's own "is writing" is taken back when they are not writing, the open room is
+# said to be read, and the room a notification spoke of opens once the window is in front.
+fn msg_live(int id) {
+	local lim=${MG[$id]["twuntil"]:-0}
+
+	if [ -n "${MG[$id]["tw"]-}" ] && (( lim > 0 && EPOCHSECONDS > lim )); then MG[$id]["tw"]=; fi
+	msg_tyoff "$id"
+	msg_markread "$id"
 }
 
 # --- reading the store ------------------------------------------------------
@@ -479,18 +531,83 @@ fn msg_load(int id) {
 	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
 	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 0
 	mxs_open "$d" || return 0
+	if mxs_me "$d"; then MG[$id]["me"]=$MXS_ME; fi
 	mxs_rooms
 	for ((i = 0; i < MXS_NR; i++)); do
-		for f in rid name enc ts who body; do
+		for f in rid name enc ts who body eid from unread firstu rpe; do
 			MGR[$id][$i]["$f"]=${MXS_ROOMS[$i]["$f"]}
 		done
 		if [ -n "$want" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$want" ]; then found=$i; fi
 	done
 	MG[$id]["n"]=$MXS_NR
 	MG[$id]["sel"]=$found
+	# the room that is open for the first time (or again, after another) opens where
+	# the person stopped reading
+	if (( MXS_NR > 0 )) && [ "${MG[$id]["furid"]-}" != "${MGR[$id][$found]["rid"]}" ]; then msg_arrive "$id"; fi
 	if (( MXS_NR > 0 )); then msg_readroom "$id"; fi
 	mxs_close
+	msg_notify "$id"
 	return 0
+}
+
+# The room chosen is opened where the person stopped reading: the first message that is
+# unread is remembered (fu), and the conversation is to be brought to it once (ufocus). A
+# room that is open already stays as it is.
+fn msg_arrive(int id) {
+	local sel=${MG[$id]["sel"]:-0}
+
+	MG[$id]["furid"]=${MGR[$id][$sel]["rid"]-}
+	MG[$id]["fu"]=${MGR[$id][$sel]["firstu"]-}
+	MG[$id]["ufocus"]=
+	[ -z "${MG[$id]["fu"]}" ] || MG[$id]["ufocus"]=1
+}
+
+# A new message in a room that is not the one open and in front gives one notification of
+# the desktop's own: who wrote, in which room, and the beginning of the words, each as plain
+# text. The newest message of each room is remembered, so that one sync with many messages
+# gives one notification a room; the person's own messages give none, nor does the first
+# time the rooms are read (the baseline, nbase). A click on it opens the room it spoke of
+# (msg_noteopen).
+fn msg_notify(int id) {
+	local i rid eid from nm who body open=${MG[$id]["rid"]-} me=${MG[$id]["me"]-} base=${MG[$id]["nbase"]-} front=1
+
+	[ -z "${DT_FOCUS-}" ] || [ "$DT_FOCUS" = "$id" ] || front=
+	for ((i = 0; i < ${MG[$id]["n"]:-0}; i++)); do
+		rid=${MGR[$id][$i]["rid"]}
+		eid=${MGR[$id][$i]["eid"]-}
+		[ -n "$eid" ] || continue
+		from=${MGR[$id][$i]["from"]-}
+		if [ -n "$base" ] && [ "${MG[$id]["ne:$rid"]-}" != "$eid" ] && [ "$from" != "$me" ] && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
+			if [ "$rid" != "$open" ] || [ -z "$front" ]; then
+				nm=${MGR[$id][$i]["name"]}
+				[ -n "$nm" ] || nm="Unnamed room"
+				nm := mxs_plain "$nm"
+				who := mxs_plain "${MGR[$id][$i]["who"]}"
+				body := mxs_plain "${MGR[$id][$i]["body"]}"
+				(( ${#body} <= MSG_NOTE_MAX )) || body="${body:0:$((MSG_NOTE_MAX - 1))}…"
+				if command -v dt_notifyfrom > /dev/null; then
+					# a click on it calls msg_noteopen in this app, with the window and the room
+					dt_notifyfrom "Messenger" "$who in $nm: $body" msg_noteopen "$id" "$rid"
+				fi
+			fi
+		fi
+		MG[$id]["ne:$rid"]=$eid
+	done
+	MG[$id]["nbase"]=1
+}
+
+# A click on a notification (the desktop calls this in the app, with what msg_notify gave
+# it): the window comes to the front, whether it was in front or not, and the room the
+# notification spoke of opens.
+fn msg_noteopen(id = "", rid = "") {
+	local i
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	dt_raise "$id"
+	for ((i = 0; i < ${MG[$id]["n"]:-0}; i++)); do
+		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then msg_pick "$id" "$i"; break; fi
+	done
+	dt_want 0
 }
 
 # The chosen room's newest messages into MGM, the store being open; or, when the room
@@ -502,7 +619,10 @@ fn msg_readroom(int id) {
 	MG[$id]["rid"]=$rid
 	unset MGM["$id"]
 	MG[$id]["nm"]=0
+	MG[$id]["tw"]=
+	MG[$id]["twuntil"]=0
 	[ "${MGR[$id][$sel]["enc"]}" != 1 ] || return 0
+	msg_typingline "$id" "$rid"
 	if [ -n "${MG[$id]["pin"]-}" ]; then
 		# a hit in a thread is read around the thread's first message, which the room
 		# has, and not around the hit, which the room leaves out
@@ -515,6 +635,36 @@ fn msg_readroom(int id) {
 		mxs_last "$rid" 100
 	fi
 	msg_keep "$id"
+}
+
+# Who is writing in the room, the store being open, as the one line the room shows above
+# the box (tw), and the second after which it no longer counts (twuntil). The names are the
+# ones the room shows, and made plain text by the store (a name is a stranger's text);
+# more than two people are "several people".
+fn msg_typingline(int id, rid) {
+	local a b
+
+	mxs_typers "$rid" "$EPOCHSECONDS"
+	MG[$id]["twuntil"]=$MXS_TYPEUNTIL
+	case $MXS_NTYPE in
+	0) MG[$id]["tw"]= ;;
+	1)
+		a := msg_cut "${MXS_TYPERS[0]}" 24
+		MG[$id]["tw"]="$a is writing…"
+		;;
+	2)
+		a := msg_cut "${MXS_TYPERS[0]}" 24
+		b := msg_cut "${MXS_TYPERS[1]}" 24
+		MG[$id]["tw"]="$a and $b are writing…"
+		;;
+	*) MG[$id]["tw"]="several people are writing…" ;;
+	esac
+}
+
+# TEXT cut to N characters at most, with an ellipsis when it was longer.
+fn msg_cut(t, int n) {
+	(( ${#t} <= n )) || t="${t:0:$((n - 1))}…"
+	ret "$t"
 }
 
 # MXS_MSGS into MGM, the store being open: who, when, the text and its number.
@@ -747,6 +897,7 @@ fn msg_pick(int id, int i) {
 	MG[$id]["off"]=0
 	MG[$id]["pick"]=
 	MG[$id]["typing"]=
+	if [ "${MG[$id]["furid"]-}" != "${MGR[$id][$i]["rid"]}" ]; then msg_arrive "$id"; fi
 	MG[$id]["pin"]=
 	MG[$id]["pinan"]=
 	MG[$id]["thread"]=
@@ -763,13 +914,15 @@ fn msg_pick(int id, int i) {
 # header (who and when) or a body line, wrapped to RW characters. The lines of the
 # message that was opened from a hit (pin) are marked p, and plo and phi say which.
 fn msg_layout(int id, int rw) {
-	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf
+	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf fu=${MG[$id]["fu"]-}
 	local n=${MG[$id]["nm"]:-0}
 	local -a parts btxt bkind
 
 	unset MGL["$id"]
 	MG[$id]["plo"]=
 	MG[$id]["phi"]=
+	# the line that says where the new messages begin, when the room has them
+	MG[$id]["ulo"]=
 	# the lines of the open thread and of its first message, for bringing it into view
 	MG[$id]["tlo"]=
 	MG[$id]["thi"]=
@@ -877,6 +1030,17 @@ fn msg_layout(int id, int rw) {
 		if [ -n "$pin" ] && [ "${MGM[$id][$j]["n"]-}" = "$pin" ]; then
 			MG[$id]["plo"]=$lo
 			MG[$id]["phi"]=$((k - 1))
+		fi
+		# above the first message that was unread when the room was opened: one plain line
+		# that says where the new ones begin (it is above it, so one line more than its own)
+		if [ -n "$fu" ] && [ -z "$ind" ] && [ "${MGM[$id][$j]["eid"]}" = "$fu" ]; then
+			MGL[$id][$k]["t"]="── New messages ──"
+			MGL[$id][$k]["m"]=
+			MGL[$id][$k]["k"]=N
+			MGL[$id][$k]["p"]=
+			MGL[$id][$k]["i"]=
+			MG[$id]["ulo"]=$k
+			k=$((k + 1))
 		fi
 	done
 	MG[$id]["nl"]=$k
@@ -1301,6 +1465,14 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 		fi
 		MG[$id]["tfocus"]=
 	fi
+	# a room opened with messages unread is brought to the line that says where they
+	# begin, once, at the top (a room with none is at its newest message)
+	if (( rep )) && [ -n "${MG[$id]["ufocus"]-}" ]; then
+		if [ -n "${MG[$id]["ulo"]-}" ] && [ -z "${MG[$id]["pin"]-}" ]; then
+			off=$(( ${MG[$id]["ulo"]} - vm + 1 ))
+		fi
+		MG[$id]["ufocus"]=
+	fi
 	(( off <= nl - vm )) || off=$((nl - vm))
 	(( off >= 0 )) || off=0
 	MG[$id]["off"]=$off
@@ -1356,6 +1528,8 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 				console pen "$DT_DIM" "$DT_FACE"
 			elif [ "$kd" = R ] || [ "$kd" = T ]; then
 				console pen "$DT_ACTIVE" "$DT_FACE"
+			elif [ "$kd" = N ]; then
+				console pen "$DT_ACTIVE" "$DT_FACE" bold
 			elif [ "$kd" = F ]; then
 				console pen "$DT_SELINK" "$DT_WELL"
 				t=" $t "
@@ -1381,7 +1555,7 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 }
 
 fn msg_drawrooms(int id, int h, int w) {
-	local lw=$((w / 3)) x0 rw n sel top vis i r t l2 nm hint st pk bot typ txt cur thr bw
+	local lw=$((w / 3)) x0 rw n sel top vis i r t l2 nm hint st pk bot typ txt cur thr bw u badge tw
 
 	(( lw >= 20 )) || lw=20
 	(( lw <= 34 )) || lw=34
@@ -1417,15 +1591,29 @@ fn msg_drawrooms(int id, int h, int w) {
 		else
 			l2="${MGR[$id][$i]["who"]}: ${MGR[$id][$i]["body"]}"
 		fi
+		# a room with messages unread is in bold, with how many at the right end of its
+		# name (a number, so that it does not depend on the colour); one read is not bold
+		u=${MGR[$id][$i]["unread"]:-0}
+		badge=
+		if (( u > 0 )) && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
+			badge=" $u "
+			(( u < 100 )) || badge=" 99+ "
+		fi
 		if [ "$i" = "$sel" ]; then
 			console pen "$DT_SELINK" "$DT_ACTIVE" bold
 		elif [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
 			console pen "$DT_DIM" "$DT_FACE"
-		else
+		elif [ -n "$badge" ]; then
 			console pen "$DT_INK" "$DT_FACE" bold
+		else
+			console pen "$DT_INK" "$DT_FACE"
 		fi
-		t := msg_fit " $nm" "$lw"
+		t := msg_fit " $nm" $((lw - ${#badge}))
 		console put -p "w$id" "$r" 0 "$t"
+		if [ -n "$badge" ]; then
+			if [ "$i" != "$sel" ]; then console pen "$DT_ACTIVE" "$DT_FACE" bold; fi
+			console put -p "w$id" "$r" $((lw - ${#badge})) "$badge"
+		fi
 		if [ "$i" != "$sel" ]; then console pen "$DT_DIM" "$DT_FACE"; fi
 		t := msg_fit "  $l2" "$lw"
 		console put -p "w$id" "$((r + 1))" 0 "$t"
@@ -1458,7 +1646,16 @@ fn msg_drawrooms(int id, int h, int w) {
 			bot=$((h - 3))
 			[ -z "$thr" ] || bot=$((h - 4))
 			[ -z "$pk" ] || bot=$((h - 5))
+			# while somebody is writing in the room, the row under the conversation says who
+			# (the conversation is one row shorter then)
+			tw=${MG[$id]["tw"]-}
+			[ -z "$tw" ] || bot=$((bot - 1))
 			msg_drawconv "$id" 1 "$bot" "$x0" "$rw" "$nm" 0 1
+			if [ -n "$tw" ]; then
+				console pen "$DT_DIM" "$DT_FACE"
+				t := msg_fit "$tw" "$rw"
+				console put -p "w$id" $((bot + 1)) "$x0" "$t"
+			fi
 
 			# the foot: what is being answered, and the box
 			if [ -n "$pk" ] && { [ -z "$thr" ] || [ -n "${MGM[$id][$pk]["ind"]}" ]; }; then
@@ -2333,7 +2530,110 @@ fn msg_boxkey(int id, key) {
 	res := dt_textkey "${MG[$id]["compose"]}" "${MG[$id]["composecur"]}" "$key" || return 0
 	MG[$id]["compose"]=${res% *}
 	MG[$id]["composecur"]=${res##* }
+	msg_tyon "$id"
 	return 0
+}
+
+# --- who is writing, and what is read ---------------------------------------
+#
+# The person's own writing is said to the room once when they begin and again before the
+# server forgets it (MSG_TYPING_AGAIN), never on every key, and taken back when they send,
+# leave the box or leave the room (msg_tyoff, on the clock of msg_tick). Both are jobs, one
+# at a time, as the sends are; the token is read from the account file by the job.
+
+# Start the job KIND (typing or read) for ROOM: 0 when it began, 1 when one is running.
+fn msg_livejob(int id, kind, rid, what) {
+	if dt_jobrunning "$kind" "$id" > /dev/null; then return 1; fi
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_RID=$rid
+	if [ "$kind" = typing ]; then
+		MSG_ON=$what
+		dt_job typing "$id" msg_typed msg_typejob || return 1
+	else
+		MSG_EID=$what
+		dt_job read "$id" msg_readdone msg_readjob || return 1
+	fi
+	return 0
+}
+
+# The box has text in it: say so, once.
+fn msg_tyon(int id) {
+	local rid=${MG[$id]["rid"]-}
+
+	[ -n "${MG[$id]["compose"]}" ] || return 0
+	[ -n "$rid" ] || return 0
+	if [ "${MG[$id]["tyrid"]-}" = "$rid" ] && (( EPOCHSECONDS - ${MG[$id]["tyat"]:-0} < MSG_TYPING_AGAIN )); then return 0; fi
+	msg_livejob "$id" typing "$rid" 1 || return 0
+	MG[$id]["tyrid"]=$rid
+	MG[$id]["tyat"]=$EPOCHSECONDS
+}
+
+# Not writing any more (the box is left, empty, or another room is open): take it back.
+fn msg_tyoff(int id) {
+	local rid=${MG[$id]["tyrid"]-}
+
+	[ -n "$rid" ] || return 0
+	if [ -n "${MG[$id]["typing"]-}" ] && [ "${MG[$id]["rid"]-}" = "$rid" ] && [ -n "${MG[$id]["compose"]}" ]; then return 0; fi
+	msg_livejob "$id" typing "$rid" 0 || return 0
+	MG[$id]["tyrid"]=
+	MG[$id]["tyat"]=0
+}
+
+# The job's side: it has its own copy of the variables.
+fn msg_typejob() {
+	mxs_typing_job "$MSG_DIR" "$MSG_RID" "$MSG_ON"
+}
+
+# Nothing to show of it: a refusal costs nothing but that the others do not see it.
+fn msg_typed(int n, int st) {
+	return 0
+}
+
+# The open room has its newest message in view, the window is in front, and the server does
+# not know it is read: say it, as a job. A receipt that failed is tried again after
+# MSG_READ_WAIT seconds. The room was opened where the person stopped, so a room with many
+# unread messages is read when they have scrolled to its newest, and not before.
+fn msg_markread(int id) {
+	local sel=${MG[$id]["sel"]:-0} rid eid
+
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	(( ${MG[$id]["n"]:-0} > 0 )) || return 0
+	[ "${MGR[$id][$sel]["enc"]-}" != 1 ] || return 0
+	[ -z "${DT_FOCUS-}" ] || [ "$DT_FOCUS" = "$id" ] || return 0
+	[ -z "${MG[$id]["pin"]-}" ] || return 0
+	(( ${MG[$id]["off"]:-0} == 0 )) || return 0
+	if msg_sq_showing "$id"; then return 0; fi
+	rid=${MGR[$id][$sel]["rid"]}
+	eid=${MGR[$id][$sel]["eid"]-}
+	[ -n "$eid" ] || return 0
+	[ "${MGR[$id][$sel]["from"]-}" != "${MG[$id]["me"]-}" ] || return 0
+	[ "${MGR[$id][$sel]["rpe"]-}" != "$eid" ] || return 0
+	[ "${MG[$id]["rdsent:$rid"]-}" != "$eid" ] || return 0
+	(( EPOCHSECONDS - ${MG[$id]["rdwait"]:-0} >= MSG_READ_WAIT )) || return 0
+	msg_livejob "$id" read "$rid" "$eid" || return 0
+	MG[$id]["rdrid"]=$rid
+	MG[$id]["rdeid"]=$eid
+}
+
+# The job's side: it has its own copy of the variables.
+fn msg_readjob() {
+	mxs_markread_job "$MSG_DIR" "$MSG_RID" "$MSG_EID"
+}
+
+# The receipt is sent: the rooms are read again, and the room shows read.
+fn msg_readdone(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	case $l in
+	read*)
+		MG[$id]["rdsent:${MG[$id]["rdrid"]-}"]=${MG[$id]["rdeid"]-}
+		msg_load "$id"
+		;;
+	*) MG[$id]["rdwait"]=$EPOCHSECONDS ;;
+	esac
+	dt_want 0
 }
 
 # Send what is in the box, as a job, as the answer to the chosen message when one

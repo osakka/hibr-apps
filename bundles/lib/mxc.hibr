@@ -7,12 +7,12 @@
 # docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
 #
 # INTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to
-# MXC_API, now 2 to 4. What a change moves, and when, is the rule of the ADR
+# MXC_API, now 2 to 5. What a change moves, and when, is the rule of the ADR
 # above (rule 2). A user checks its number when it opens the library, and
 # refuses when the library does not speak the one it was written for:
 #
 #   . lib/mxc.hibr || exit 1
-#   mxc_require 4 || { echo "$MXC_ERR" >&2; exit 1; }
+#   mxc_require 5 || { echo "$MXC_ERR" >&2; exit 1; }
 #
 # MXC_OLDEST and MXC_API are set once, together, below, and mxc_require reads
 # the same two: there is no other list. A program written for a number not
@@ -30,6 +30,9 @@
 # mxc_mediafile and mxc_fetch (fetch and keep what an mxc:// address names),
 # mxc_sendfile and mxc_filemsg (a file as a message, and read back). Nothing
 # that 3 had changed.
+# What 5 changed over 4: one read call was added, mxc_ephemeral (who is writing in
+# each room and where the account has read to, as a sync says it). Nothing that 4
+# had changed.
 #
 # It reaches the shell, `fetch` and `json`, and nothing else: no store, no
 # setting, no name of a program that uses it. It keeps nothing between calls,
@@ -78,6 +81,18 @@
 #                                         user in). It is what THIS sync says: a later
 #                                         sync says only what changed, so the caller
 #                                         merges, and keeps encrypted once true.
+#   mxc_ephemeral SYNC_TEXT [USER]        what that sync says of who is writing and of
+#                                         where USER has read to, as a map by room id
+#                                         (only the rooms that say one of them): typing
+#                                         (the user ids now writing, tab between, empty
+#                                         when none: it is there whenever the sync says
+#                                         who is writing, and absent when it says
+#                                         nothing of it, which is not "nobody"), and,
+#                                         when USER is given and has a read receipt in
+#                                         the sync, read (the event id) and readts (the
+#                                         receipt's time in milliseconds, 0 when it has
+#                                         none). Like mxc_rooms it is what THIS sync
+#                                         says, so the caller keeps what it needs.
 #   mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT]]
 #                                         one page of a room's older messages, newest
 #                                         first, as JSON text: chunk, start and end.
@@ -182,7 +197,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.4.2
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.5.0
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -197,7 +212,7 @@ MXC_LIBDONE=1
 # json is part of the shell itself: nothing to load, as in hibr's own libraries.
 need fetch || return 1
 
-MXC_API=4
+MXC_API=5
 MXC_OLDEST=2
 MXC_ERR=
 MXC_ST=0
@@ -605,6 +620,72 @@ fn mxc_rooms(text) {
 	fi
 	out := json emit RM
 	json parse RET "$out"
+	ret -k
+}
+
+# mxc_ephemeral SYNC_TEXT [USER]: what a sync's answer says, in each joined room's
+# ephemeral events, of who is writing (m.typing: the whole list as it is now, so a
+# room that says it says it all) and, for USER, where they have read to (m.receipt,
+# m.read). A user id with a control character in it is left out. See the header.
+fn mxc_ephemeral(text, user = "") {
+	local id i v t k u eid ts any=0
+	local -A J E RM
+
+	json parse J "$text" 2> /dev/null || { mxc_fail 1 "mxc_ephemeral: the text is not JSON"; return 1; }
+	t := json type J .rooms.join 2> /dev/null || t=
+	if [ "$t" != object ]; then
+		json parse RET '{}'
+		ret -k
+	fi
+	for id in "${!J["rooms"]["join"][@]}"; do
+		t := json type J["rooms"]["join"]["$id"]["ephemeral"] .events 2> /dev/null || t=
+		[ "$t" = array ] || continue
+		for i in "${!J["rooms"]["join"]["$id"]["ephemeral"]["events"][@]}"; do
+			json get J["rooms"]["join"]["$id"]["ephemeral"]["events"]["$i"] . v
+			E=()
+			json parse E "$v" 2> /dev/null || continue
+			case ${E["type"]-} in
+			m.typing)
+				v=
+				t := json type E["content"] .user_ids 2> /dev/null || t=
+				if [ "$t" = array ]; then
+					for k in "${!E["content"]["user_ids"][@]}"; do
+						u=${E["content"]["user_ids"]["$k"]-}
+						[ -n "$u" ] || continue
+						[[ $u != *[[:cntrl:]]* ]] || continue
+						v+="${v:+$'\t'}$u"
+					done
+				fi
+				RM["$id"]["typing"]=$v
+				any=1
+				;;
+			m.receipt)
+				[ -n "$user" ] || continue
+				for eid in "${!E["content"][@]}"; do
+					for t in "${!E["content"]["$eid"][@]}"; do
+						[ "$t" = m.read ] || continue
+						for k in "${!E["content"]["$eid"]["$t"][@]}"; do
+							[ "$k" = "$user" ] || continue
+							ts := mxc_ms "${E["content"]["$eid"]["$t"]["$k"]["ts"]-}" 0
+							# the newest receipt of the user in this sync is the one that stands
+							if [ -z "${RM["$id"]["readts"]+x}" ] || (( ts >= ${RM["$id"]["readts"]} )); then
+								RM["$id"]["read"]=$eid
+								RM["$id"]["readts"]=$ts
+								any=1
+							fi
+						done
+					done
+				done
+				;;
+			esac
+		done
+	done
+	if [ "$any" = 0 ]; then
+		json parse RET '{}'
+		ret -k
+	fi
+	v := json emit RM
+	json parse RET "$v"
 	ret -k
 }
 

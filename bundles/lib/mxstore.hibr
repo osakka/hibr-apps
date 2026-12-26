@@ -44,6 +44,15 @@
 #              character: a name is a stranger's text), and a caption after it, so that the
 #              search finds a file by the words of its name. The readers give each file
 #              message its uri, name, size, type, w and h in MXS_MSGS (see mxs_range).
+#   typing     who is writing: a line a person, ROOM TAB USER TAB SECONDS (the time it was
+#              heard, in seconds). A sync that says who is writing in a room says all of
+#              them, so it replaces the room's lines. Written whole, by the sync, and
+#              moved into place: a reader never sees half of it. It is no table: it
+#              changes every few seconds and says nothing the store must keep.
+#   reads      where the account has read to: a line a room, ROOM TAB EVENT TAB MS (the
+#              time of the receipt). It is the server's position: a sync that brings the
+#              account's own receipt (from this device or another) replaces the room's
+#              line, and so does mxs_markread. Written as typing is.
 #   lock/      made by the sync that holds the store; only it writes
 #
 # Rows of msgs.db: n (a number that only grows, the message's), room and sender
@@ -86,9 +95,32 @@
 #                           [i][n sender ts kind eid reply body]
 #   mxs_rooms               every room with what was said last, the room with the
 #                           newest message first, in MXS_ROOMS (MXS_NR of them):
-#                           [i][rid name enc ts who body]. An encrypted room, or
-#                           one with no message, has ts 0 and no who or body, and
-#                           comes after the others, by name.
+#                           [i][rid name enc ts who body eid from unread firstu rpe].
+#                           An encrypted room, or one with no message, has ts 0 and no
+#                           who or body, and comes after the others, by name. eid and
+#                           from are the newest message's event id and sender (a user
+#                           id); unread is how many messages others wrote after where
+#                           the account has read to (see mxs_unread), firstu the event
+#                           id of the first of them and rpe the event id the account
+#                           has read to (all empty or 0 when not known).
+#   mxs_unread RID          the same for one room: MXS_UNREAD, MXS_FIRSTU and MXS_RPE.
+#                           0 when the account has no read position there, the room is
+#                           encrypted, or the account itself wrote the newest message.
+#                           It counts the room's newest MXS_UNREAD_MAX messages at most
+#                           (the room's reader leaves a thread's messages out, so they
+#                           are not counted). A position that is no message of the room
+#                           (a reaction, say) is read by its time instead.
+#   mxs_typers RID NOW      who is writing in a room now, as names to draw: MXS_NTYPE of
+#                           them in MXS_TYPERS (plain text, one line each; the account
+#                           itself is never one), and MXS_TYPEUNTIL, the second after
+#                           which what was heard no longer counts. NOW is the time now,
+#                           in seconds: what was heard more than MXS_TYPING_TTL seconds
+#                           before is forgotten, as when a server never says it stopped.
+#   mxs_markread DIR RID EID   say the room is read up to the event, and keep it (MXS_KEPT
+#                           as for mxs_send); mxs_markread_job says it as a job does
+#                           ("read", "read later" or "error STATUS WHY")
+#   mxs_typing DIR RID ON   say the account is writing in the room (ON 1) or has stopped
+#                           (ON 0); mxs_typing_job as a job ("typed" or "error STATUS WHY")
 #   mxs_who UID             the name the person goes by, or the id when none
 #   mxs_sync_job DIR        mxs_sync_once as a job says it: one line, "synced" or
 #                           "error STATUS WHY", and the same status
@@ -170,7 +202,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.3.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.4.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -187,7 +219,7 @@ need db || return 1
 need bytes || return 1
 need pim || return 1
 . "${BASH_SOURCE%/*}/mxc.hibr" || return 1
-mxc_require 3 || { MXS_ERR=$MXC_ERR; return 1; }
+mxc_require 5 || { MXS_ERR=$MXC_ERR; return 1; }
 
 # The two numbers: how wide a message's text column is, in bytes (4096 at most),
 # and how far back a piece reaches into the one before, in characters.
@@ -273,6 +305,18 @@ MXS_CUT=0
 MXS_ROWS=0
 declare -gA MXS_ROOMS
 MXS_NR=0
+# How long after it was heard "is writing" still counts when the server has not said that
+# the person stopped (a server says it after 30 seconds: this is a little longer), the
+# most messages mxs_unread counts, and what mxs_typers, mxs_unread and mxs_readpos say.
+MXS_TYPING_TTL=40
+MXS_UNREAD_MAX=100
+MXS_NTYPE=0
+MXS_TYPEUNTIL=0
+MXS_UNREAD=0
+MXS_FIRSTU=
+MXS_RPE=
+MXS_RPT=0
+declare -ga MXS_TYPERS
 
 fn mxs_fail(why) {
 	MXS_ERR=$why
@@ -718,10 +762,57 @@ fn mxs_rseen(int room, int ts) {
 	done
 }
 
+# mxs_setlines FILE ROOM LINES: FILE (lines that begin with a room id and a tab) with the
+# lines of ROOM taken out and LINES (each ended by a line break, or none) put in, written
+# whole and moved into place, so that a reader never sees half of it. The two files that
+# say who is writing and where the account has read to are made so, here only.
+fn mxs_setlines(f, room, add) {
+	local line k out=
+
+	if [ -f "$f" ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			k=${line%%$'\t'*}
+			if [ "$k" != "$room" ]; then out+=$line$'\n'; fi
+		done < "$f"
+	fi
+	out+=$add
+	printf '%s' "$out" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+# mxs_hear RAW: what the sync RAW says of who is writing (the room's whole list, so the
+# room's lines are replaced) and of where the account has read to (its own receipt), kept
+# in the account's folder (see the header). The account itself is not one who is writing.
+# A room id or an event id with a control character in it is left out: the files are
+# lines.
+fn mxs_hear(raw) {
+	local rid add u r
+	local -a us
+	local -A EP
+
+	EP := mxc_ephemeral "$raw" "$MXS_USER" || { mxs_fail "$MXC_ERR"; return 1; }
+	for rid in "${!EP[@]}"; do
+		[[ $rid != *[[:cntrl:]]* ]] || continue
+		if [ -n "${EP["$rid"]["typing"]+x}" ]; then
+			add=
+			us=()
+			IFS=$'\t' read -ra us <<< "${EP["$rid"]["typing"]}" || :
+			for u in "${us[@]}"; do
+				if [ "$u" = "$MXS_USER" ]; then continue; fi
+				add+="$rid"$'\t'"$u"$'\t'"$EPOCHSECONDS"$'\n'
+			done
+			mxs_setlines "$MXS_DIR/typing" "$rid" "$add" || { mxs_fail "mxstore: who is writing could not be kept"; return 1; }
+		fi
+		r=${EP["$rid"]["read"]-}
+		if [ -n "$r" ] && [[ $r != *[[:cntrl:]]* ]]; then
+			mxs_setlines "$MXS_DIR/reads" "$rid" "$rid"$'\t'"$r"$'\t'"${EP["$rid"]["readts"]-0}"$'\n' || { mxs_fail "mxstore: where the account has read to could not be kept"; return 1; }
+		fi
+	done
+}
+
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
-	local raw since= st id rid t v src i k type name out uid nm due=0 cv cap
+	local raw since= st id rid t v src i k type name out uid nm due=0 cv cap ev
 	local -i room sender n cnt min ts rcnt rmin
 	local -A S rooms J E L RX want MB FM
 
@@ -751,14 +842,24 @@ fn mxs_pull() {
 		return "$st"
 	fi
 	json parse J "$raw"
-	# People's names: one call a room the sync names (a change of name is an
-	# event in each room the person is in, so the room is named), and every room
+	# who is writing, and where the account has read to
+	mxs_hear "$raw" || return 1
+	# People's names: one call a room the sync names with events in it (a change of
+	# name is an event in each room the person is in, so the room is named; a room
+	# that is named only for who is writing in it is not), and every room
 	# the store knows when the names are due. The first name seen for a person
 	# is the one kept, and none is kept only when no room gives one; a room the
 	# server refuses is passed over.
 	MXS_NEWNAME=()
 	for rid in "${!rooms[@]}"; do
-		if [ "${rooms["$rid"]["membership"]-join}" = join ]; then want["$rid"]=1; fi
+		[ "${rooms["$rid"]["membership"]-join}" = join ] || continue
+		ev=0
+		for src in state timeline; do
+			t := json type J["rooms"]["join"]["$rid"]["$src"] .events 2> /dev/null || t=
+			[ "$t" = array ] || continue
+			for i in "${!J["rooms"]["join"]["$rid"]["$src"]["events"][@]}"; do ev=1; break; done
+		done
+		if [ "$ev" = 1 ]; then want["$rid"]=1; fi
 	done
 	if (( due )); then
 		for rid in "${!MXS_RID[@]}"; do want["$rid"]=1; done
@@ -955,22 +1056,26 @@ fn mxs_room(rid) {
 	MXS_INFO["back"]=${r[0]["back"]}
 }
 
-# mxs_who UID: the name the person goes by, in RET; the id when they have none.
+# mxs_who UID: the name the person goes by, in RET; the id when they have none. A name is
+# a stranger's text: it is one line, with no control character (mxs_plain), wherever it is
+# drawn.
 fn mxs_who(uid) {
 	local nm=${MXS_NAME["$uid"]-}
 
 	[ -n "$nm" ] || nm=$uid
+	nm=${nm//[[:cntrl:]]/ }
 	ret "$nm"
 }
 
 # mxs_rooms: see the list of calls above. One query for each room's newest message
 # (mxs_last), never a read of the messages whole; rooms are few.
 fn mxs_rooms() {
-	local rid nm enc sender body who f
-	local -i ts n=0 p q
+	local rid nm enc sender body who f me= eid from firstu rpe
+	local -i ts n=0 p q unread
 
 	MXS_ROOMS=()
 	MXS_NR=0
+	if mxs_me "$MXS_DIR"; then me=$MXS_ME; fi
 	for rid in "${!MXS_RID[@]}"; do
 		mxs_room "$rid" || continue
 		nm=${MXS_INFO["name"]}
@@ -978,13 +1083,30 @@ fn mxs_rooms() {
 		ts=0
 		who=
 		body=
+		eid=
+		from=
+		unread=0
+		firstu=
+		rpe=
 		if [ "$enc" != 1 ]; then
 			mxs_last "$rid" 1
 			if (( MXS_NM > 0 )); then
 				ts=${MXS_MSGS[0]["ts"]}
 				sender=${MXS_MSGS[0]["sender"]}
 				body=${MXS_MSGS[0]["body"]}
+				eid=${MXS_MSGS[0]["eid"]}
+				from=$sender
 				who := mxs_who "$sender"
+				# the newest message is the account's own, or the one it has read to: nothing
+				# is unread, and the room's messages are not read once more to count
+				if mxs_readpos "$rid"; then
+					rpe=$MXS_RPE
+					if [ "$eid" != "$rpe" ] && [ "$from" != "$me" ]; then
+						mxs_unread "$rid"
+						unread=$MXS_UNREAD
+						firstu=$MXS_FIRSTU
+					fi
+				fi
 			fi
 		fi
 		# where it goes: after every room with a newer message, and after those with
@@ -996,7 +1118,7 @@ fn mxs_rooms() {
 			p=$((p + 1))
 		done
 		for ((q = n; q > p; q--)); do
-			for f in rid name enc ts who body; do
+			for f in rid name enc ts who body eid from unread firstu rpe; do
 				MXS_ROOMS["$q"]["$f"]=${MXS_ROOMS["$((q - 1))"]["$f"]}
 			done
 		done
@@ -1006,9 +1128,156 @@ fn mxs_rooms() {
 		MXS_ROOMS["$p"]["ts"]=$ts
 		MXS_ROOMS["$p"]["who"]=$who
 		MXS_ROOMS["$p"]["body"]=$body
+		MXS_ROOMS["$p"]["eid"]=$eid
+		MXS_ROOMS["$p"]["from"]=$from
+		MXS_ROOMS["$p"]["unread"]=$unread
+		MXS_ROOMS["$p"]["firstu"]=$firstu
+		MXS_ROOMS["$p"]["rpe"]=$rpe
 		n=$((n + 1))
 	done
 	MXS_NR=$n
+}
+
+# mxs_readpos RID: where the account has read to in the room, from the file `reads`: the
+# event id in MXS_RPE and the receipt's time in milliseconds in MXS_RPT. 1 when the account
+# has no position there. The store need not be open, but MXS_DIR is the account's folder
+# (mxs_open sets it).
+fn mxs_readpos(rid) {
+	local line k rest
+
+	MXS_RPE=
+	MXS_RPT=0
+	[ -f "$MXS_DIR/reads" ] || return 1
+	while IFS= read -r line || [ -n "$line" ]; do
+		k=${line%%$'\t'*}
+		if [ "$k" != "$rid" ]; then continue; fi
+		rest=${line#*$'\t'}
+		MXS_RPE=${rest%%$'\t'*}
+		MXS_RPT=${rest#*$'\t'}
+		[[ $MXS_RPT =~ ^[0-9]{1,16}$ ]] || MXS_RPT=0
+	done < "$MXS_DIR/reads"
+	[ -n "$MXS_RPE" ]
+}
+
+# mxs_unread RID: see the list of calls above. Newest first: the messages after the one the
+# account has read to (or, when that is no message of the room, after the receipt's time),
+# not counting those the account wrote; it stops at the account's own message, for one who
+# has written there has read what came before.
+fn mxs_unread(rid) {
+	local me found=0
+	local -i j c=0 first=-1
+
+	MXS_UNREAD=0
+	MXS_FIRSTU=
+	mxs_readpos "$rid" || return 0
+	[ "${MXS_ENC["$rid"]-0}" != 1 ] || return 0
+	mxs_me "$MXS_DIR" || return 0
+	me=$MXS_ME
+	mxs_last "$rid" "$MXS_UNREAD_MAX" || return 0
+	for ((j = 0; j < MXS_NM; j++)); do
+		if [ "${MXS_MSGS[$j]["eid"]}" = "$MXS_RPE" ]; then found=1; break; fi
+	done
+	for ((j = 0; j < MXS_NM; j++)); do
+		if (( found )); then
+			if [ "${MXS_MSGS[$j]["eid"]}" = "$MXS_RPE" ]; then break; fi
+		else
+			if (( ${MXS_MSGS[$j]["ts"]} <= MXS_RPT )); then break; fi
+		fi
+		if [ "${MXS_MSGS[$j]["sender"]}" = "$me" ]; then break; fi
+		c=$((c + 1))
+		first=$j
+	done
+	MXS_UNREAD=$c
+	if (( first >= 0 )); then MXS_FIRSTU=${MXS_MSGS[$first]["eid"]}; fi
+}
+
+# mxs_typers RID NOW: see the list of calls above. A name is a stranger's text, so it is
+# made plain (one line, no control character) here, where it is read.
+fn mxs_typers(rid, int now) {
+	local line k rest u t
+	local -i st nx=0
+
+	MXS_TYPERS=()
+	MXS_NTYPE=0
+	MXS_TYPEUNTIL=0
+	[ -f "$MXS_DIR/typing" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		k=${line%%$'\t'*}
+		if [ "$k" != "$rid" ]; then continue; fi
+		rest=${line#*$'\t'}
+		u=${rest%%$'\t'*}
+		t=${rest#*$'\t'}
+		[[ $t =~ ^[0-9]{1,16}$ ]] || continue
+		st=$t
+		if (( now - st > MXS_TYPING_TTL )); then continue; fi
+		if [ "$u" = "${MXS_ME-}" ]; then continue; fi
+		u := mxs_who "$u"
+		u := mxs_plain "$u"
+		MXS_TYPERS[$MXS_NTYPE]=$u
+		MXS_NTYPE=$((MXS_NTYPE + 1))
+		if (( nx == 0 || st + MXS_TYPING_TTL < nx )); then nx=$((st + MXS_TYPING_TTL)); fi
+	done < "$MXS_DIR/typing"
+	MXS_TYPEUNTIL=$nx
+}
+
+# mxs_markread DIR RID EID: see the list of calls above. The receipt goes to the server
+# first; then the account's position is kept in the store's folder under the same lock as
+# the sync's (waiting for it as mxs_send does), so that the room shows read at once and not
+# only when the sync brings the receipt back. The token is read from the account file
+# here, and is never an argument.
+fn mxs_markread(dir, rid, eid) {
+	local st=0 got=0 i
+
+	MXS_KEPT=0
+	mxs_account_read "$dir" || return 1
+	mxc_read "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$eid" || st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	for ((i = 0; i < 20; i++)); do
+		if mxs_lock "$dir"; then got=1; break; fi
+		sleep 0.5
+	done
+	(( got )) || return 0
+	if mxs_setlines "$dir/reads" "$rid" "$rid"$'\t'"$eid"$'\t'"$(( EPOCHSECONDS * 1000 ))"$'\n'; then MXS_KEPT=1; fi
+	mxs_unlock "$dir"
+	return 0
+}
+
+# mxs_markread_job DIR RID EID: mxs_markread as a job says it, as mxs_send_job does.
+fn mxs_markread_job(dir, rid, eid) {
+	local st=0
+
+	mxs_markread "$dir" "$rid" "$eid" || st=$?
+	if [ "$st" != 0 ]; then
+		echo "error $st $MXS_ERR"
+	elif [ "$MXS_KEPT" = 1 ]; then
+		echo "read"
+	else
+		echo "read later"
+	fi
+	return "$st"
+}
+
+# mxs_typing DIR RID ON: see the list of calls above. The server forgets it after 30
+# seconds, so a caller that is still writing says it again before then.
+fn mxs_typing(dir, rid, on) {
+	local st=0
+
+	mxs_account_read "$dir" || return 1
+	mxc_typing "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$MXS_USER" "$on" || st=$?
+	if [ "$st" != 0 ]; then mxs_fail "$MXC_ERR"; fi
+	return "$st"
+}
+
+# mxs_typing_job DIR RID ON: mxs_typing as a job says it: one line, "typed" or "error STATUS WHY".
+fn mxs_typing_job(dir, rid, on) {
+	local st=0
+
+	mxs_typing "$dir" "$rid" "$on" || st=$?
+	if [ "$st" != 0 ]; then echo "error $st $MXS_ERR"; else echo "typed"; fi
+	return "$st"
 }
 
 # mxs_sync_job DIR: one sync, said in one line on standard output, for a job (the
