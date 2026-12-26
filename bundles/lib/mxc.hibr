@@ -7,12 +7,12 @@
 # docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
 #
 # INTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to
-# MXC_API, now 2 to 3. What a change moves, and when, is the rule of the ADR
+# MXC_API, now 2 to 4. What a change moves, and when, is the rule of the ADR
 # above (rule 2). A user checks its number when it opens the library, and
 # refuses when the library does not speak the one it was written for:
 #
 #   . lib/mxc.hibr || exit 1
-#   mxc_require 3 || { echo "$MXC_ERR" >&2; exit 1; }
+#   mxc_require 4 || { echo "$MXC_ERR" >&2; exit 1; }
 #
 # MXC_OLDEST and MXC_API are set once, together, below, and mxc_require reads
 # the same two: there is no other list. A program written for a number not
@@ -26,6 +26,10 @@
 # What 3 changed over 2: two read calls were added, mxc_members (a room's
 # joined members) and mxc_state (one state event of a room). Nothing that 2
 # had changed.
+# What 4 changed over 3: four calls were added for files and pictures,
+# mxc_mediafile and mxc_fetch (fetch and keep what an mxc:// address names),
+# mxc_sendfile and mxc_filemsg (a file as a message, and read back). Nothing
+# that 3 had changed.
 #
 # It reaches the shell, `fetch` and `json`, and nothing else: no store, no
 # setting, no name of a program that uses it. It keeps nothing between calls,
@@ -40,7 +44,8 @@
 #
 # Nothing prints. Every call answers with a status, and on failure says why in
 # MXC_ERR (words, never a token), the server's error code in MXC_CODE, the
-# HTTP status in MXC_HTTP (empty when none came), and for a rate limit the wait
+# HTTP status in MXC_HTTP (empty when none came), the type the server said its
+# answer is in MXC_TYPE (empty when none), and for a rate limit the wait
 # the server asked for, in milliseconds, in MXC_RETRY. When the secure connection
 # failed for the server's certificate (the status is 3, no answer came), MXC_CODE is
 # CERTIFICATE, which no Matrix server says (theirs begin M_): the caller may offer
@@ -127,6 +132,41 @@
 #   mxc_upload SERVER CA TOKEN FILE MIME    puts a file on the media server. A map:
 #                                         content_uri.
 #   mxc_avatar SERVER CA TOKEN USER URI   sets the picture to URI (a content_uri)
+#   mxc_sendfile SERVER CA TOKEN ROOM KEY URI NAME SIZE MIME [WIDTH HEIGHT]
+#                                         says a file as a message: URI is what mxc_upload
+#                                         gave, NAME the file's name, SIZE its bytes, MIME
+#                                         its type. It is an m.image for image/*, an
+#                                         m.audio, an m.video, else an m.file; WIDTH and
+#                                         HEIGHT (both or neither) are an image's. KEY is
+#                                         as for mxc_say. A map: event_id.
+#   mxc_filemsg CONTENT_JSON              reads back what a file message says, from the
+#                                         event's content (a JSON object, as mxc_messages
+#                                         or a sync has it): a map with msgtype, name,
+#                                         uri, type and, where the message has them, size,
+#                                         w and h (numbers). Status 1 for a content that
+#                                         is no file message. Nothing is asked of the
+#                                         server.
+#   mxc_mediafile URI [WIDTH HEIGHT [METHOD]]
+#                                         a name for a kept copy of what URI names, in
+#                                         RET: one file name of letters, digits and
+#                                         . _ + - only, made from the address and the
+#                                         size, never from anything a server or a sender
+#                                         said. The caller puts it in a folder of its own.
+#   mxc_fetch SERVER CA TOKEN URI FILE [WIDTH HEIGHT [METHOD]]
+#                                         fetches what URI (mxc://server/id) names into
+#                                         FILE, whole, or as a small picture WIDTH by
+#                                         HEIGHT (both or neither; METHOD scale, the
+#                                         default, or crop). FILE is the caller's path,
+#                                         and the only place anything is written: the
+#                                         name a server or a sender gives it is not
+#                                         used. FILE is written whole or not at all. When
+#                                         FILE is there already it is kept: nothing is
+#                                         asked of the server. A map: file, kept (true
+#                                         when nothing was asked) and type (the server's
+#                                         word for it, empty when kept). It may take a
+#                                         while: a caller that must not wait runs it as a
+#                                         job, as the window's jobs are, and several of
+#                                         them may run at once.
 #   mxc_logout_all SERVER CA TOKEN        ends every session of the user, this one too.
 #                                         Not mxc_logout, which ends this one only.
 #
@@ -140,7 +180,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages and writing" 0.3.0
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.4.1
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -155,12 +195,13 @@ MXC_LIBDONE=1
 # json is part of the shell itself: nothing to load, as in hibr's own libraries.
 need fetch || return 1
 
-MXC_API=3
+MXC_API=4
 MXC_OLDEST=2
 MXC_ERR=
 MXC_ST=0
 MXC_CODE=
 MXC_HTTP=
+MXC_TYPE=
 MXC_RETRY=
 MXC_V3=/_matrix/client/v3
 MXC_MEDIA=/_matrix/media/v3
@@ -237,18 +278,21 @@ fn mxc_enc(v) {
 	ret "$out"
 }
 
-# mxc_req METHOD SERVER CA TOKEN PATH [BODY [SECONDS [FILE [MIME]]]]: one
+# mxc_req METHOD SERVER CA TOKEN PATH [BODY [SECONDS [FILE [MIME [OUT]]]]]: one
 # request. The answer's JSON text in RET, or a failure as the header says. A
-# POST or PUT carries BODY (JSON), or the contents of FILE as MIME. The request
+# POST or PUT carries BODY (JSON), or the contents of FILE as MIME. With OUT
+# the answer's body is written to that file as it is (not JSON, not in RET),
+# and a failure's own JSON is read from it. The request
 # is never sent twice by this library: whether to ask again is the caller's.
-fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "application/json") {
-	local c
+fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "application/json", out = "") {
+	local c rb
 	local -a opt
 	local -A R J
 	local -x HIBR_TLS_CAFILE=${ca:-${HIBR_TLS_CAFILE-}}
 
 	MXC_CODE=
 	MXC_HTTP=
+	MXC_TYPE=
 	MXC_RETRY=
 	case $server in
 	http://* | https://*) ;;
@@ -266,6 +310,7 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 	elif [ "$m" = POST ] || [ "$m" = PUT ]; then
 		opt+=(-H "Content-Type: application/json" -d "$body")
 	fi
+	[ -z "$out" ] || opt+=(-o "$out")
 	R := fetch "$m" "${server%/}$path" -i "${opt[@]}" 2> /dev/null || :
 	c=${R["status"]-0}
 	if [ "$c" = 0 ]; then
@@ -276,7 +321,13 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 		return 3
 	fi
 	MXC_HTTP=$c
-	json parse J "${R["body"]-}" 2> /dev/null || J=()
+	MXC_TYPE=${R["headers"]["content-type"]-}
+	rb=${R["body"]-}
+	if [ -n "$out" ]; then
+		rb=
+		[ "$c" -lt 300 ] || [ ! -r "$out" ] || rb=$(<"$out") 2> /dev/null || rb=
+	fi
+	json parse J "$rb" 2> /dev/null || J=()
 	if [ "$c" -ge 300 ]; then
 		MXC_CODE=${J["errcode"]-}
 		MXC_RETRY=${J["retry_after_ms"]-}
@@ -290,6 +341,9 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 		fi
 		mxc_fail 2 "mxc: the server refused ($c ${MXC_CODE}): ${J["error"]-}"
 		return 2
+	fi
+	if [ -n "$out" ]; then
+		ret ""
 	fi
 	if [ "$(json type J . 2> /dev/null)" != object ]; then
 		mxc_fail 3 "mxc: the answer is not a JSON object"
@@ -816,4 +870,210 @@ fn mxc_avatar(server, ca, tok, user, uri) {
 	u := mxc_enc "$user" || return
 	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/profile/$u/avatar_url" "$body" || return
 	return 0
+}
+
+# mxc_mxc CALL URI: URI (mxc://server/id) checked, and answered as server/id in
+# RET. A server's name is letters, digits, . and - with an optional port, and an
+# id is letters, digits, _ and -: nothing that is a path (no / beyond the one, no
+# .. and no %) passes, whatever the sender wrote.
+fn mxc_mxc(call, uri) {
+	local re='^mxc://([A-Za-z0-9][A-Za-z0-9.-]*)(:[0-9]{1,5})?/([A-Za-z0-9_-]{1,255})$'
+
+	if ! [[ $uri =~ $re ]] || [[ ${BASH_REMATCH[1]} == *..* ]]; then
+		mxc_fail 1 "$call: the address is mxc://SERVER/ID, with a server's name and an id of letters, digits, _ and -"
+		return 1
+	fi
+	ret "${BASH_REMATCH[1]}${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
+}
+
+# mxc_thumbq CALL WIDTH HEIGHT METHOD: the query of a small picture in RET, or
+# empty when no size is asked for (the whole file).
+fn mxc_thumbq(call, w, h, method) {
+	if [ -z "$w" ] && [ -z "$h" ]; then
+		ret ""
+	fi
+	if ! [[ $w =~ ^[1-9][0-9]{0,3}$ ]] || ! [[ $h =~ ^[1-9][0-9]{0,3}$ ]]; then
+		mxc_fail 1 "$call: the width and the height of a small picture are both given, numbers from 1 to 9999"
+		return 1
+	fi
+	if [ "$method" != scale ] && [ "$method" != crop ]; then
+		mxc_fail 1 "$call: the method of a small picture is scale or crop"
+		return 1
+	fi
+	ret "width=$w&height=$h&method=$method"
+}
+
+# mxc_mediafile URI [WIDTH HEIGHT [METHOD]]: the name of the kept copy of what
+# URI names, whole or as a small picture, in RET: SERVER_ID, with a : in the
+# server's name written +, and for a small picture .WIDTHxHEIGHT-METHOD after.
+# A server's name has no _ and an id no ., so two addresses never share a name.
+fn mxc_mediafile(uri, width = "", height = "", method = "scale") {
+	local m q name
+
+	m := mxc_mxc mxc_mediafile "$uri" || return
+	q := mxc_thumbq mxc_mediafile "$width" "$height" "$method" || return
+	name=${m%%/*}
+	name="${name/:/+}_${m#*/}"
+	[ -z "$q" ] || name+=".${width}x${height}-$method"
+	ret "$name"
+}
+
+# mxc_fetch SERVER CA TOKEN URI FILE [WIDTH HEIGHT [METHOD]]: what URI names,
+# into FILE. It is written beside FILE first and moved into place whole, so FILE
+# is never half a file, and a failure leaves none. FILE there already (even an empty one) is
+# kept as it is and nothing is asked of the server.
+# (A file is there or it is not; its size says nothing.) Only FILE is written: no name that
+# came from the server or a sender is a path.
+fn mxc_fetch(server, ca, tok, uri, file, width = "", height = "", method = "scale") {
+	local m q path dir part out
+	local -i s
+	local -A Q
+
+	mxc_want mxc_fetch "a token" "$tok" "" || return
+	m := mxc_mxc mxc_fetch "$uri" || return
+	q := mxc_thumbq mxc_fetch "$width" "$height" "$method" || return
+	dir=.
+	[[ $file != */* ]] || dir=${file%/*}
+	[ -n "$dir" ] || dir=/
+	if [ -z "$file" ] || [ -d "$file" ] || ! [ -d "$dir" ] || ! [ -w "$dir" ]; then
+		mxc_fail 1 "mxc_fetch: the file is a place in a folder that is there and can be written"
+		return 1
+	fi
+	MXC_TYPE=
+	json parse Q '{"kept":true}'
+	if ! [ -f "$file" ]; then
+		json parse Q '{"kept":false}'
+		path="$MXC_MEDIA/download/$m"
+		[ -z "$q" ] || path="$MXC_MEDIA/thumbnail/$m?$q"
+		part="$file.part$$"
+		rm -f "$part"
+		s=0
+		out := mxc_req GET "$server" "$ca" "$tok" "$path" "" 120 "" "" "$part" || s=$?
+		if [ "$s" -ne 0 ]; then
+			rm -f "$part"
+			return "$s"
+		fi
+		# an empty file is a file: only a missing one is a failure
+		if ! [ -f "$part" ]; then
+			mxc_fail 3 "mxc_fetch: nothing was written"
+			return 3
+		fi
+		if ! mv -f "$part" "$file"; then
+			rm -f "$part"
+			mxc_fail 3 "mxc_fetch: the file could not be written"
+			return 3
+		fi
+	fi
+	json set Q .file "$file" -s
+	json set Q .type "$MXC_TYPE" -s
+	out := json emit Q
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_sendfile SERVER CA TOKEN ROOM KEY URI NAME SIZE MIME [WIDTH HEIGHT]: say
+# a file that mxc_upload put on the media server. The name is only text; the
+# size and the type are the caller's, as the specification has them in info.
+fn mxc_sendfile(server, ca, tok, room, key, uri, name, size, mime, width = "", height = "") {
+	local e k out body kind sz=\"@@size@@\" wz=\"@@w@@\" hz=\"@@h@@\"
+	local -A Q A
+
+	mxc_want mxc_sendfile "a token" "$tok" "" || return
+	mxc_want mxc_sendfile "a room" "$room" '!' || return
+	mxc_key mxc_sendfile "$key" || return
+	mxc_want mxc_sendfile "the file's address" "$uri" 'mxc://' || return
+	if [ -z "$name" ] || [[ $name == *[[:cntrl:]]* ]]; then
+		mxc_fail 1 "mxc_sendfile: the file's name is needed, in one line"
+		return 1
+	fi
+	if ! [[ $size =~ ^[0-9]{1,15}$ ]]; then
+		mxc_fail 1 "mxc_sendfile: the size is a number of bytes"
+		return 1
+	fi
+	if ! [[ $mime =~ ^[a-z]+/[A-Za-z0-9.+-]+$ ]]; then
+		mxc_fail 1 "mxc_sendfile: the type is a MIME type such as image/png"
+		return 1
+	fi
+	if [ -n "$width$height" ]; then
+		if ! [[ $width =~ ^[1-9][0-9]{0,4}$ ]] || ! [[ $height =~ ^[1-9][0-9]{0,4}$ ]]; then
+			mxc_fail 1 "mxc_sendfile: the width and the height are both given, numbers"
+			return 1
+		fi
+	fi
+	case $mime in
+	image/*) kind=m.image ;;
+	audio/*) kind=m.audio ;;
+	video/*) kind=m.video ;;
+	*) kind=m.file ;;
+	esac
+	Q["msgtype"]=$kind
+	Q["body"]=$name
+	Q["filename"]=$name
+	Q["url"]=$uri
+	Q["info"]["mimetype"]=$mime
+	Q["info"]["size"]="@@size@@"
+	if [ -n "$width" ]; then
+		Q["info"]["w"]="@@w@@"
+		Q["info"]["h"]="@@h@@"
+	fi
+	body := json emit Q
+	body=${body//"$sz"/$size}
+	body=${body//"$wz"/$width}
+	body=${body//"$hz"/$height}
+	e := mxc_enc "$room" || return
+	k := mxc_enc "$key" || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/send/m.room.message/$k" "$body" || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["event_id"]-}" ]; then
+		mxc_fail 3 "mxc_sendfile: the server answered no event id"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_filemsg CONTENT_JSON: what a file message's content says, as a map: msgtype,
+# name (filename, else body), uri, type, and size, w and h as numbers where there
+# are some. It asks nothing of the server. A message that is no file, or has no
+# mxc:// address (an encrypted file does not), is a usage mistake, 1.
+fn mxc_filemsg(content) {
+	local t k v out
+	local -A C Q
+
+	json parse C "$content" 2> /dev/null || C=()
+	t := json type C . 2> /dev/null || t=
+	if [ "$t" != object ]; then
+		mxc_fail 1 "mxc_filemsg: the content is a JSON object"
+		return 1
+	fi
+	case ${C["msgtype"]-} in
+	m.file | m.image | m.audio | m.video) ;;
+	*) mxc_fail 1 "mxc_filemsg: this is no file message"; return 1 ;;
+	esac
+	if [[ ${C["url"]-} != mxc://* ]]; then
+		mxc_fail 1 "mxc_filemsg: this file message has no mxc:// address"
+		return 1
+	fi
+	v=${C["filename"]-}
+	[ -n "$v" ] || v=${C["body"]-}
+	Q["msgtype"]=${C["msgtype"]}
+	Q["name"]=$v
+	Q["uri"]=${C["url"]}
+	Q["type"]=${C["info"]["mimetype"]-}
+	for k in size w h; do
+		v=${C["info"]["$k"]-}
+		if [[ $v =~ ^[0-9]{1,15}$ ]]; then
+			Q["$k"]="@@$k@@"
+		fi
+	done
+	out := json emit Q
+	for k in size w h; do
+		v=${C["info"]["$k"]-}
+		if [[ $v =~ ^[0-9]{1,15}$ ]]; then
+			t=\"@@$k@@\"
+			out=${out//"$t"/$v}
+		fi
+	done
+	json parse RET "$out"
+	ret -k
 }
