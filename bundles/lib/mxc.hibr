@@ -1,0 +1,813 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.626
+# mxc -- the one Matrix library of huitrix: the read side and the write side. A
+# library (kind `lib`) for scripts; written from the Matrix client-server
+# specification, to the interface of
+# docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
+#
+# INTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to
+# MXC_API, now 2 to 3. What a change moves, and when, is the rule of the ADR
+# above (rule 2). A user checks its number when it opens the library, and
+# refuses when the library does not speak the one it was written for:
+#
+#   . lib/mxc.hibr || exit 1
+#   mxc_require 3 || { echo "$MXC_ERR" >&2; exit 1; }
+#
+# MXC_OLDEST and MXC_API are set once, together, below, and mxc_require reads
+# the same two: there is no other list. A program written for a number not
+# spoken is refused with words, and moves on by reading this header.
+# 1 is no longer spoken: 2 changed mxc_rooms, whose answer now holds invited and
+# left rooms too, each with its membership, where 1 knew joined rooms only; a
+# program written for 1 would take an invitation for a room it is in.
+# What 2 changed over 1: the write calls below were added, and mxc_rooms now
+# says of every room its membership (join, invite or leave) and, for an
+# invitation, who invited.
+# What 3 changed over 2: two read calls were added, mxc_members (a room's
+# joined members) and mxc_state (one state event of a room). Nothing that 2
+# had changed.
+#
+# It reaches the shell, `fetch` and `json`, and nothing else: no store, no
+# setting, no name of a program that uses it. It keeps nothing between calls,
+# so one process may hold many sessions.
+#
+# Every call takes the same three things first, from the caller:
+#   SERVER  the server's address, http(s)://host[:port], no path
+#   CA      a file of certificates to trust for it, or "" for the system's
+#   TOKEN   the session's access token ("" only where there is none yet)
+# Names are whole and the caller's: a user is @name:server, a room !id:server,
+# an event $id, and the device's name is the caller's too.
+#
+# Nothing prints. Every call answers with a status, and on failure says why in
+# MXC_ERR (words, never a token), the server's error code in MXC_CODE, the
+# HTTP status in MXC_HTTP (empty when none came), and for a rate limit the wait
+# the server asked for, in milliseconds, in MXC_RETRY:
+#   0  it worked; the answer is in RET (`x := mxc_whoami ...`)
+#   1  a usage mistake: nothing was sent
+#   2  no: the server refused, and asking again as it is will not change that
+#   3  try again: no answer, a server error, a rate limit, or an answer that
+#      is not what Matrix says
+#   4  the session has ended: the token is no longer good (401)
+#
+# The calls (a map result is bound as `r := call`, with JSON types kept):
+#   mxc_require N                         is this interface N?
+#   mxc_login SERVER CA USER PASSWORD DEVICE   a map: access_token, user_id, device_id
+#   mxc_whoami SERVER CA TOKEN            a map: user_id, device_id
+#   mxc_logout SERVER CA TOKEN            ends this session only, not the user's others
+#   mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON]]]
+#                                         listens once and returns, with the answer as
+#                                         JSON text. The caller reads next_batch from
+#                                         it, and keeps it, after it has kept what was
+#                                         heard, to pass as SINCE the next time.
+#   mxc_rooms SYNC_TEXT                   what that sync says of each room, as a map by
+#                                         room id: membership (join, invite or leave),
+#                                         name, members (user -> its membership), last
+#                                         (event_id, sender, ts, msgtype, body),
+#                                         prev_batch, encrypted (true or false), and
+#                                         for an invitation invited_by (who asked the
+#                                         user in). It is what THIS sync says: a later
+#                                         sync says only what changed, so the caller
+#                                         merges, and keeps encrypted once true.
+#   mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT]]
+#                                         one page of a room's older messages, newest
+#                                         first, as JSON text: chunk, start and end.
+#                                         Pass end as FROM for the next page; no end
+#                                         means the start of the room.
+#   mxc_members SERVER CA TOKEN ROOM      the members who have joined ROOM, as JSON text:
+#                                         {"joined": {user: {display_name, avatar_url}}},
+#                                         as the server says it (a name or a picture the
+#                                         user has not set may be null or missing).
+#   mxc_state SERVER CA TOKEN ROOM TYPE [STATE_KEY]
+#                                         the one state event of ROOM of type TYPE (such
+#                                         as m.room.name) with STATE_KEY ("" by default,
+#                                         the usual one), as JSON text: its content, a
+#                                         JSON object, as the server says it. A state
+#                                         event the room does not have is a refusal (2,
+#                                         MXC_CODE M_NOT_FOUND).
+#
+# The write side. Every send takes KEY, the caller's own key for that one
+# message (letters, digits . _ ~ -, 64 at most): it is the transaction id of the
+# specification, so sending the same KEY again to the same room is the same
+# message, not a second. The library never sends a request twice by itself: a
+# caller that got 3 (no answer) asks again with the SAME key, and is safe.
+#   mxc_say SERVER CA TOKEN ROOM KEY TEXT [HTML [REPLY_TO [THREAD]]]
+#                                         says TEXT (m.text); with HTML, that too as the
+#                                         formatted body. REPLY_TO (an event id) makes
+#                                         it a reply. THREAD (the thread's first event)
+#                                         makes it a message in that thread. They are
+#                                         different things: a reply is one message
+#                                         answered, a thread is a conversation, and
+#                                         both may be given. A map: event_id.
+#   mxc_quote WHO QUOTED TEXT             TEXT with QUOTED before it as `> ` lines (the
+#                                         way a reply shows what it answers), in RET;
+#                                         the caller passes it as TEXT of mxc_say.
+#   mxc_react SERVER CA TOKEN ROOM KEY EVENT EMOJI
+#                                         reacts to EVENT with EMOJI. A map: event_id.
+#   mxc_typing SERVER CA TOKEN ROOM USER [ON [MS]]
+#                                         "is writing" (ON 1, the default) or stopped
+#                                         (ON 0). The server forgets it after MS
+#                                         milliseconds (30000 by default): a caller
+#                                         that is still writing says it again before.
+#   mxc_read SERVER CA TOKEN ROOM EVENT   marks the room read up to EVENT
+#   mxc_join SERVER CA TOKEN ROOM_OR_ALIAS  joins. A map: room_id.
+#   mxc_invite SERVER CA TOKEN ROOM USER  asks USER in. A map: already (true when
+#                                         the server answered 403: the user is there
+#                                         already, which is not a failure; MXC_CODE
+#                                         keeps what the server said).
+#   mxc_kick SERVER CA TOKEN ROOM USER [REASON]   takes USER out of the room
+#   mxc_create SERVER CA TOKEN CONTENT_JSON  makes a room from the content the
+#                                         caller gives, a JSON object as the
+#                                         specification's createRoom has it (name,
+#                                         topic, invite, preset, is_direct ...). A
+#                                         map: room_id.
+#   mxc_setname SERVER CA TOKEN USER NAME   sets the display name
+#   mxc_upload SERVER CA TOKEN FILE MIME    puts a file on the media server. A map:
+#                                         content_uri.
+#   mxc_avatar SERVER CA TOKEN USER URI   sets the picture to URI (a content_uri)
+#   mxc_logout_all SERVER CA TOKEN        ends every session of the user, this one too.
+#                                         Not mxc_logout, which ends this one only.
+#
+# Not in it: encrypted rooms, and anything that is a screen.
+#
+# Built on fetch and json: it runs no program. hibr 0.99.624 or later.
+
+[ -z "${MXC_LIBDONE-}" ] || return 0
+
+# The catalogue reads this library's name and version from its app line; the
+# script that sources it keeps its own app name, description and version.
+declare -ga MXC_APPWAS
+MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages and writing" 0.2.1
+if [ -n "${MXC_APPWAS[3]}" ]; then
+	APP_NAME=${MXC_APPWAS[0]}
+	APP_DESC=${MXC_APPWAS[1]}
+	APP_VER=${MXC_APPWAS[2]}
+else
+	unset APP_NAME APP_DESC APP_VER
+fi
+unset MXC_APPWAS
+
+MXC_LIBDONE=1
+
+# json is part of the shell itself: nothing to load, as in hibr's own libraries.
+need fetch || return 1
+
+MXC_API=3
+MXC_OLDEST=2
+MXC_ERR=
+MXC_ST=0
+MXC_CODE=
+MXC_HTTP=
+MXC_RETRY=
+MXC_V3=/_matrix/client/v3
+MXC_MEDIA=/_matrix/media/v3
+
+# The one way a failure is said: status s in MXC_ST, words in MXC_ERR. It
+# answers 0 so that a caller under set -e is not stopped in here; whoever
+# calls it returns the status itself.
+fn mxc_fail(int s, why) {
+	MXC_ERR=$why
+	MXC_ST=$s
+	return 0
+}
+
+# mxc_require N: 0 when this library speaks interface N (MXC_OLDEST to MXC_API),
+# else 1 and MXC_ERR says which it speaks. The user of the library prints it
+# and stops.
+fn mxc_require(n) {
+	if [[ $n =~ ^[0-9]+$ ]] && (( n >= MXC_OLDEST && n <= MXC_API )); then
+		return 0
+	fi
+	if [[ $n =~ ^[0-9]+$ ]] && (( n < MXC_OLDEST )); then
+		mxc_fail 1 "mxc: the program was written for interface $n of the Matrix library, which is no longer spoken; this is interface $MXC_API and it speaks $MXC_OLDEST to $MXC_API"
+		return 1
+	fi
+	mxc_fail 1 "mxc: the program was written for interface $n of the Matrix library, and this is interface $MXC_API, which speaks $MXC_OLDEST to $MXC_API"
+	return 1
+}
+
+# mxc_want CALL WHAT VALUE FIRST: 0 when VALUE is there and begins with FIRST
+# (any beginning when FIRST is empty); else a usage mistake, 1.
+fn mxc_want(call, what, v, first) {
+	if [ -z "$v" ] || [[ $v != "$first"* ]]; then
+		if [ -z "$first" ]; then
+			mxc_fail 1 "$call: $what is needed"
+		else
+			mxc_fail 1 "$call: $what is needed, and begins with $first"
+		fi
+		return 1
+	fi
+	return 0
+}
+
+# mxc_key CALL KEY: 0 when KEY is a key the library takes, else a usage mistake.
+fn mxc_key(call, key) {
+	if ! [[ $key =~ ^[A-Za-z0-9._~-]{1,64}$ ]]; then
+		mxc_fail 1 "$call: the key is 1 to 64 letters, digits or . _ ~ -"
+		return 1
+	fi
+	return 0
+}
+
+# mxc_enc TEXT: TEXT made safe as one piece of a path or a query, in RET.
+# ASCII only: a name or a token with anything else is refused (status 1).
+fn mxc_enc(v) {
+	local out= c h
+	local -i i n code
+
+	n=${#v}
+	for ((i = 0; i < n; i++)); do
+		c=${v:i:1}
+		case $c in
+		[A-Za-z0-9._~-]) out+=$c ;;
+		*)
+			printf -v code '%d' "'$c"
+			if (( code < 32 || code > 126 )); then
+				mxc_fail 1 "mxc: a name or a position holds a character that is not printable ASCII"
+				return 1
+			fi
+			printf -v h '%%%02X' "$code"
+			out+=$h
+			;;
+		esac
+	done
+	ret "$out"
+}
+
+# mxc_req METHOD SERVER CA TOKEN PATH [BODY [SECONDS [FILE [MIME]]]]: one
+# request. The answer's JSON text in RET, or a failure as the header says. A
+# POST or PUT carries BODY (JSON), or the contents of FILE as MIME. The request
+# is never sent twice by this library: whether to ask again is the caller's.
+fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "application/json") {
+	local c
+	local -a opt
+	local -A R J
+	local -x HIBR_TLS_CAFILE=${ca:-${HIBR_TLS_CAFILE-}}
+
+	MXC_CODE=
+	MXC_HTTP=
+	MXC_RETRY=
+	case $server in
+	http://* | https://*) ;;
+	*) mxc_fail 1 "mxc: the server must be an http or https address"; return 1 ;;
+	esac
+	[ -z "$ca" ] || [ -r "$ca" ] || { mxc_fail 1 "mxc: the CA file cannot be read"; return 1; }
+	if [[ $tok == *[[:space:]]* ]] || [[ $tok == *[[:cntrl:]]* ]]; then
+		mxc_fail 1 "mxc: the token must be one word"
+		return 1
+	fi
+	opt=(-H "Accept: application/json" -t "$to")
+	[ -z "$tok" ] || opt+=(-H "Authorization: Bearer $tok")
+	if [ -n "$file" ]; then
+		opt+=(-H "Content-Type: $mime" -f "$file")
+	elif [ "$m" = POST ] || [ "$m" = PUT ]; then
+		opt+=(-H "Content-Type: application/json" -d "$body")
+	fi
+	R := fetch "$m" "${server%/}$path" -i "${opt[@]}" 2> /dev/null || :
+	c=${R["status"]-0}
+	if [ "$c" = 0 ]; then
+		mxc_fail 3 "mxc: no answer from the server${R["error"]:+: ${R["error"]}}"
+		return 3
+	fi
+	MXC_HTTP=$c
+	json parse J "${R["body"]-}" 2> /dev/null || J=()
+	if [ "$c" -ge 300 ]; then
+		MXC_CODE=${J["errcode"]-}
+		MXC_RETRY=${J["retry_after_ms"]-}
+		if [ "$c" = 401 ] || [ "$MXC_CODE" = M_UNKNOWN_TOKEN ]; then
+			mxc_fail 4 "mxc: the session has ended (the token is no longer good)"
+			return 4
+		fi
+		if [ "$c" = 429 ] || [ "$c" -ge 500 ]; then
+			mxc_fail 3 "mxc: the server could not do it now ($c ${MXC_CODE}): ${J["error"]-}"
+			return 3
+		fi
+		mxc_fail 2 "mxc: the server refused ($c ${MXC_CODE}): ${J["error"]-}"
+		return 2
+	fi
+	if [ "$(json type J . 2> /dev/null)" != object ]; then
+		mxc_fail 3 "mxc: the answer is not a JSON object"
+		return 3
+	fi
+	ret "${R["body"]}"
+}
+
+# mxc_login SERVER CA USER PASSWORD DEVICE: sign in by password. A map with
+# access_token, user_id and device_id. DEVICE is the name this session shows
+# under in the person's device list.
+fn mxc_login(server, ca, user, pass, device) {
+	local out body
+	local -A Q A
+
+	if [ -z "$user" ] || [ -z "$pass" ]; then
+		mxc_fail 1 "mxc_login: a user and a password are needed"
+		return 1
+	fi
+	json parse Q '{"type":"m.login.password","identifier":{"type":"m.id.user"}}'
+	json set Q .identifier.user "$user" -s
+	json set Q .password "$pass" -s
+	[ -z "$device" ] || json set Q .initial_device_display_name "$device" -s
+	body := json emit Q
+	out := mxc_req POST "$server" "$ca" "" "$MXC_V3/login" "$body" || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["access_token"]-}" ]; then
+		mxc_fail 3 "mxc_login: the server answered no access token"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_whoami SERVER CA TOKEN: a map with user_id and device_id.
+fn mxc_whoami(server, ca, tok) {
+	local out
+
+	if [ -z "$tok" ]; then
+		mxc_fail 1 "mxc_whoami: a token is needed"
+		return 1
+	fi
+	out := mxc_req GET "$server" "$ca" "$tok" "$MXC_V3/account/whoami" || return
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_logout SERVER CA TOKEN: end this session on the server. Not the user's
+# other sessions. 4 (already ended) is an answer the caller may take as done.
+fn mxc_logout(server, ca, tok) {
+	local out
+
+	if [ -z "$tok" ]; then
+		mxc_fail 1 "mxc_logout: a token is needed"
+		return 1
+	fi
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/logout" '{}' || return
+	return 0
+}
+
+# mxc_logout_all SERVER CA TOKEN: end every session of the user on the server,
+# this one too (logout/all). Kept apart from mxc_logout so that nobody ends the
+# phone's session by meaning only this one. 4 is an answer to take as done.
+fn mxc_logout_all(server, ca, tok) {
+	local out
+
+	mxc_want mxc_logout_all "a token" "$tok" "" || return
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/logout/all" '{}' || return
+	return 0
+}
+
+# mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON]]]: listen once. With
+# no SINCE it is the whole picture; with it, what came after. It waits at most
+# WAIT_MS (0: answers at once) and returns; the sync answer is JSON text in
+# RET. The library keeps no position: the caller keeps next_batch.
+fn mxc_sync(server, ca, tok, since = "", wait = 0, filter = "") {
+	local path out e
+	local -A S
+
+	if [ -z "$tok" ]; then
+		mxc_fail 1 "mxc_sync: a token is needed"
+		return 1
+	fi
+	if ! [[ $wait =~ ^[0-9]{1,6}$ ]]; then
+		mxc_fail 1 "mxc_sync: the wait is a number of milliseconds"
+		return 1
+	fi
+	path="$MXC_V3/sync?timeout=$wait"
+	if [ -n "$since" ]; then
+		e := mxc_enc "$since" || return
+		path+="&since=$e"
+	fi
+	if [ -n "$filter" ]; then
+		e := mxc_enc "$filter" || return
+		path+="&filter=$e"
+	fi
+	out := mxc_req GET "$server" "$ca" "$tok" "$path" "" $((wait / 1000 + 30)) || return
+	json parse S "$out" 2> /dev/null || S=()
+	if [ -z "${S["next_batch"]-}" ]; then
+		mxc_fail 3 "mxc_sync: the answer holds no next_batch"
+		return 3
+	fi
+	ret "$out"
+}
+
+# mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT]]: one page of ROOM's older
+# messages, as JSON text.
+fn mxc_messages(server, ca, tok, room, from = "", limit = 50) {
+	local path out e
+
+	if [ -z "$tok" ] || [ -z "$room" ]; then
+		mxc_fail 1 "mxc_messages: a token and a room are needed"
+		return 1
+	fi
+	if ! [[ $limit =~ ^[0-9]{1,4}$ ]]; then
+		mxc_fail 1 "mxc_messages: the limit is a number"
+		return 1
+	fi
+	e := mxc_enc "$room" || return
+	path="$MXC_V3/rooms/$e/messages?dir=b&limit=$limit"
+	if [ -n "$from" ]; then
+		e := mxc_enc "$from" || return
+		path+="&from=$e"
+	fi
+	out := mxc_req GET "$server" "$ca" "$tok" "$path" || return
+	ret "$out"
+}
+
+# mxc_members SERVER CA TOKEN ROOM: the members who have joined ROOM, as JSON
+# text (an object with `joined`).
+fn mxc_members(server, ca, tok, room) {
+	local out e
+	local -A M
+
+	if [ -z "$tok" ] || [ -z "$room" ]; then
+		mxc_fail 1 "mxc_members: a token and a room are needed"
+		return 1
+	fi
+	e := mxc_enc "$room" || return
+	out := mxc_req GET "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/joined_members" || return
+	json parse M "$out" 2> /dev/null || M=()
+	if [ "$(json type M .joined 2> /dev/null)" != object ]; then
+		mxc_fail 3 "mxc_members: the answer holds no joined members"
+		return 3
+	fi
+	ret "$out"
+}
+
+# mxc_state SERVER CA TOKEN ROOM TYPE [STATE_KEY]: the content of the state
+# event of ROOM with TYPE and STATE_KEY, as JSON text.
+fn mxc_state(server, ca, tok, room, type, key = "") {
+	local path out e
+
+	if [ -z "$tok" ] || [ -z "$room" ] || [ -z "$type" ]; then
+		mxc_fail 1 "mxc_state: a token, a room and an event type are needed"
+		return 1
+	fi
+	e := mxc_enc "$room" || return
+	path="$MXC_V3/rooms/$e/state/"
+	e := mxc_enc "$type" || return
+	path+=$e
+	if [ -n "$key" ]; then
+		e := mxc_enc "$key" || return
+		path+="/$e"
+	fi
+	out := mxc_req GET "$server" "$ca" "$tok" "$path" || return
+	ret "$out"
+}
+
+# mxc_rooms SYNC_TEXT: what a sync's answer says of each room: those the user
+# has joined, those it is invited to, and those it has left.
+fn mxc_rooms(text) {
+	local sec id src i t v type out
+	local -i n
+	local -A J RM E
+
+	json parse J "$text" 2> /dev/null || { mxc_fail 1 "mxc_rooms: the text is not JSON"; return 1; }
+	n=0
+	for sec in join invite leave; do
+		t := json type J ".rooms.$sec" 2> /dev/null || t=
+		[ "$t" = object ] || continue
+		for id in "${!J["rooms"]["$sec"][@]}"; do
+			n=$((n + 1))
+			RM["$id"]["encrypted"]=false
+			RM["$id"]["membership"]=$sec
+			v=${J["rooms"]["$sec"]["$id"]["timeline"]["prev_batch"]-}
+			[ -z "$v" ] || RM["$id"]["prev_batch"]=$v
+			# an invitation has its stripped state under invite_state
+			for src in state timeline invite_state; do
+				t := json type J["rooms"]["$sec"]["$id"]["$src"] .events 2> /dev/null || t=
+				[ "$t" = array ] || continue
+				for i in "${!J["rooms"]["$sec"]["$id"]["$src"]["events"][@]}"; do
+					json get J["rooms"]["$sec"]["$id"]["$src"]["events"]["$i"] . v
+					E=()
+					json parse E "$v" 2> /dev/null || continue
+					type=${E["type"]-}
+					case $type in
+					m.room.name)
+						RM["$id"]["name"]=${E["content"]["name"]-}
+						;;
+					m.room.member)
+						[ -z "${E["state_key"]-}" ] || RM["$id"]["members"]["${E["state_key"]}"]=${E["content"]["membership"]-}
+						# the one invited is the user, and the sender asked them in
+						if [ "$sec" = invite ] && [ "${E["content"]["membership"]-}" = invite ]; then
+							RM["$id"]["invited_by"]=${E["sender"]-}
+						fi
+						;;
+					m.room.encryption | m.room.encrypted)
+						RM["$id"]["encrypted"]=true
+						;;
+					m.room.message)
+						# A correction is the same message, not a new one.
+						[ "$src" = timeline ] || continue
+						[ "${E["content"]["m.relates_to"]["rel_type"]-}" != m.replace ] || continue
+						RM["$id"]["last"]["event_id"]=${E["event_id"]-}
+						RM["$id"]["last"]["sender"]=${E["sender"]-}
+						RM["$id"]["last"]["ts"]=${E["origin_server_ts"]-}
+						RM["$id"]["last"]["msgtype"]=${E["content"]["msgtype"]-}
+						RM["$id"]["last"]["body"]=${E["content"]["body"]-}
+						;;
+					esac
+				done
+			done
+		done
+	done
+	if [ "$n" -eq 0 ]; then
+		json parse RET '{}'
+		ret -k
+	fi
+	out := json emit RM
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_quote WHO QUOTED TEXT: TEXT with QUOTED before it, each line of QUOTED
+# after a `> `, the first with WHO in angle brackets, then an empty line. It
+# answers in RET and sends nothing; the caller gives it to mxc_say as the text.
+fn mxc_quote(who, quoted, text) {
+	local out= line
+	local -i first=1
+
+	if [ -z "$quoted" ] || [ -z "$text" ]; then
+		mxc_fail 1 "mxc_quote: what is quoted and the text are needed"
+		return 1
+	fi
+	while IFS= read -r line || [ -n "$line" ]; do
+		if (( first )); then
+			out+="> <$who> $line"
+			first=0
+		else
+			out+=$'\n'"> $line"
+		fi
+	done <<< "$quoted"
+	ret "$out"$'\n\n'"$text"
+}
+
+# mxc_say SERVER CA TOKEN ROOM KEY TEXT [HTML [REPLY_TO [THREAD]]]: say TEXT in
+# ROOM as m.text. A map with event_id. KEY makes it one message however often
+# it is sent. REPLY_TO is the event answered (m.in_reply_to); THREAD is the
+# first event of the thread it belongs to (m.thread). With a THREAD and no
+# REPLY_TO the message answers the thread's first event as the specification's
+# fallback for clients without threads (is_falling_back true); with both it
+# answers REPLY_TO inside the thread (false).
+fn mxc_say(server, ca, tok, room, key, text, html = "", reply = "", thread = "") {
+	local e k out body ft=\"@@true@@\" ff=\"@@false@@\"
+	local -A Q A
+
+	mxc_want mxc_say "a token" "$tok" "" || return
+	mxc_want mxc_say "a room" "$room" '!' || return
+	mxc_key mxc_say "$key" || return
+	if [ -z "$text" ]; then
+		mxc_fail 1 "mxc_say: the text is needed"
+		return 1
+	fi
+	[ -z "$reply" ] || mxc_want mxc_say "the event answered" "$reply" '$' || return
+	[ -z "$thread" ] || mxc_want mxc_say "the thread's first event" "$thread" '$' || return
+	Q["msgtype"]=m.text
+	Q["body"]=$text
+	if [ -n "$html" ]; then
+		Q["format"]=org.matrix.custom.html
+		Q["formatted_body"]=$html
+	fi
+	if [ -n "$thread" ]; then
+		Q["m.relates_to"]["rel_type"]=m.thread
+		Q["m.relates_to"]["event_id"]=$thread
+		if [ -z "$reply" ]; then
+			Q["m.relates_to"]["is_falling_back"]="@@true@@"
+			reply=$thread
+		else
+			Q["m.relates_to"]["is_falling_back"]="@@false@@"
+		fi
+	fi
+	if [ -n "$reply" ]; then
+		Q["m.relates_to"]["m.in_reply_to"]["event_id"]=$reply
+	fi
+	body := json emit Q
+	body=${body//"$ft"/true}
+	body=${body//"$ff"/false}
+	e := mxc_enc "$room" || return
+	k := mxc_enc "$key" || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/send/m.room.message/$k" "$body" || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["event_id"]-}" ]; then
+		mxc_fail 3 "mxc_say: the server answered no event id"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_react SERVER CA TOKEN ROOM KEY EVENT EMOJI: react to EVENT with EMOJI
+# (an m.annotation). A map with event_id. KEY works as it does for mxc_say.
+fn mxc_react(server, ca, tok, room, key, event, emoji) {
+	local e k out body
+	local -A Q A
+
+	mxc_want mxc_react "a token" "$tok" "" || return
+	mxc_want mxc_react "a room" "$room" '!' || return
+	mxc_want mxc_react "the event" "$event" '$' || return
+	mxc_want mxc_react "the reaction" "$emoji" "" || return
+	mxc_key mxc_react "$key" || return
+	Q["m.relates_to"]["rel_type"]=m.annotation
+	Q["m.relates_to"]["event_id"]=$event
+	Q["m.relates_to"]["key"]=$emoji
+	body := json emit Q
+	e := mxc_enc "$room" || return
+	k := mxc_enc "$key" || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/send/m.reaction/$k" "$body" || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["event_id"]-}" ]; then
+		mxc_fail 3 "mxc_react: the server answered no event id"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_typing SERVER CA TOKEN ROOM USER [ON [MS]]: USER is writing in ROOM (ON
+# 1) or has stopped (ON 0). The server forgets "is writing" after MS
+# milliseconds, so a caller that is still writing says it again before then.
+fn mxc_typing(server, ca, tok, room, user, on = 1, ms = 30000) {
+	local e u out body
+
+	mxc_want mxc_typing "a token" "$tok" "" || return
+	mxc_want mxc_typing "a room" "$room" '!' || return
+	mxc_want mxc_typing "a user" "$user" '@' || return
+	if [ "$on" != 0 ] && [ "$on" != 1 ]; then
+		mxc_fail 1 "mxc_typing: ON is 1 or 0"
+		return 1
+	fi
+	if ! [[ $ms =~ ^[0-9]{1,6}$ ]]; then
+		mxc_fail 1 "mxc_typing: the time is a number of milliseconds"
+		return 1
+	fi
+	if [ "$on" = 1 ]; then
+		body="{\"typing\":true,\"timeout\":$ms}"
+	else
+		body='{"typing":false}'
+	fi
+	e := mxc_enc "$room" || return
+	u := mxc_enc "$user" || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/typing/$u" "$body" || return
+	return 0
+}
+
+# mxc_read SERVER CA TOKEN ROOM EVENT: mark ROOM read up to EVENT (an m.read
+# receipt).
+fn mxc_read(server, ca, tok, room, event) {
+	local e v out
+
+	mxc_want mxc_read "a token" "$tok" "" || return
+	mxc_want mxc_read "a room" "$room" '!' || return
+	mxc_want mxc_read "the event" "$event" '$' || return
+	e := mxc_enc "$room" || return
+	v := mxc_enc "$event" || return
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/receipt/m.read/$v" '{}' || return
+	return 0
+}
+
+# mxc_join SERVER CA TOKEN ROOM_OR_ALIAS: join a room by its id or its alias.
+# A map with room_id.
+fn mxc_join(server, ca, tok, room) {
+	local e out
+	local -A A
+
+	mxc_want mxc_join "a token" "$tok" "" || return
+	if [ -z "$room" ] || { [[ $room != '!'* ]] && [[ $room != '#'* ]]; }; then
+		mxc_fail 1 "mxc_join: a room id or an alias is needed"
+		return 1
+	fi
+	e := mxc_enc "$room" || return
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/join/$e" '{}' || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["room_id"]-}" ]; then
+		mxc_fail 3 "mxc_join: the server answered no room id"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_invite SERVER CA TOKEN ROOM USER: ask USER into ROOM. A map with already:
+# true when the server answered 403, which a real server does for a user who is
+# in the room (or invited) already -- that is not a failure. Any other refusal
+# is one, as for every call.
+fn mxc_invite(server, ca, tok, room, user) {
+	local e out body
+	local -i s
+	local -A Q
+
+	mxc_want mxc_invite "a token" "$tok" "" || return
+	mxc_want mxc_invite "a room" "$room" '!' || return
+	mxc_want mxc_invite "a user" "$user" '@' || return
+	Q["user_id"]=$user
+	body := json emit Q
+	e := mxc_enc "$room" || return
+	s=0
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/invite" "$body" || s=$?
+	if [ "$s" -ne 0 ]; then
+		if [ "$s" -eq 2 ] && [ "$MXC_HTTP" = 403 ]; then
+			MXC_ERR=
+			MXC_ST=0
+			json parse RET '{"already":true}'
+			ret -k
+		fi
+		return "$s"
+	fi
+	json parse RET '{"already":false}'
+	ret -k
+}
+
+# mxc_kick SERVER CA TOKEN ROOM USER [REASON]: take USER out of ROOM.
+fn mxc_kick(server, ca, tok, room, user, reason = "") {
+	local e out body
+	local -A Q
+
+	mxc_want mxc_kick "a token" "$tok" "" || return
+	mxc_want mxc_kick "a room" "$room" '!' || return
+	mxc_want mxc_kick "a user" "$user" '@' || return
+	Q["user_id"]=$user
+	[ -z "$reason" ] || Q["reason"]=$reason
+	body := json emit Q
+	e := mxc_enc "$room" || return
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/kick" "$body" || return
+	return 0
+}
+
+# mxc_create SERVER CA TOKEN CONTENT_JSON: make a room from the content the
+# caller gives, a JSON object as the specification's createRoom takes it. It is
+# sent as it is. A map with room_id.
+fn mxc_create(server, ca, tok, content) {
+	local out t
+	local -A C A
+
+	mxc_want mxc_create "a token" "$tok" "" || return
+	json parse C "$content" 2> /dev/null || C=()
+	t := json type C . 2> /dev/null || t=
+	if [ "$t" != object ]; then
+		mxc_fail 1 "mxc_create: the content is a JSON object"
+		return 1
+	fi
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_V3/createRoom" "$content" || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["room_id"]-}" ]; then
+		mxc_fail 3 "mxc_create: the server answered no room id"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_setname SERVER CA TOKEN USER NAME: set USER's display name.
+fn mxc_setname(server, ca, tok, user, name) {
+	local u out body
+	local -A Q
+
+	mxc_want mxc_setname "a token" "$tok" "" || return
+	mxc_want mxc_setname "a user" "$user" '@' || return
+	mxc_want mxc_setname "a name" "$name" "" || return
+	Q["displayname"]=$name
+	body := json emit Q
+	u := mxc_enc "$user" || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/profile/$u/displayname" "$body" || return
+	return 0
+}
+
+# mxc_upload SERVER CA TOKEN FILE MIME: put FILE on the media server as MIME
+# (image/png). A map with content_uri, which mxc_avatar takes.
+fn mxc_upload(server, ca, tok, file, mime) {
+	local out n
+	local -A A
+
+	mxc_want mxc_upload "a token" "$tok" "" || return
+	if [ -z "$file" ] || ! [ -f "$file" ] || ! [ -r "$file" ]; then
+		mxc_fail 1 "mxc_upload: the file cannot be read"
+		return 1
+	fi
+	if ! [[ $mime =~ ^[a-z]+/[A-Za-z0-9.+-]+$ ]]; then
+		mxc_fail 1 "mxc_upload: the type is a MIME type such as image/png"
+		return 1
+	fi
+	n := mxc_enc "${file##*/}" || n=file
+	out := mxc_req POST "$server" "$ca" "$tok" "$MXC_MEDIA/upload?filename=$n" "" 120 "$file" "$mime" || return
+	json parse A "$out" 2> /dev/null || A=()
+	if [ -z "${A["content_uri"]-}" ]; then
+		mxc_fail 3 "mxc_upload: the server answered no content uri"
+		return 3
+	fi
+	json parse RET "$out"
+	ret -k
+}
+
+# mxc_avatar SERVER CA TOKEN USER URI: set USER's picture to URI (mxc://...),
+# which mxc_upload gave.
+fn mxc_avatar(server, ca, tok, user, uri) {
+	local u out body
+	local -A Q
+
+	mxc_want mxc_avatar "a token" "$tok" "" || return
+	mxc_want mxc_avatar "a user" "$user" '@' || return
+	mxc_want mxc_avatar "the picture's address" "$uri" 'mxc://' || return
+	Q["avatar_url"]=$uri
+	body := json emit Q
+	u := mxc_enc "$user" || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/profile/$u/avatar_url" "$body" || return
+	return 0
+}

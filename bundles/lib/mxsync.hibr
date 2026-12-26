@@ -1,0 +1,27 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.626
+# needs: lib/mxstore
+# mxsync -- one sync of one account, to be run as a background job (dt_job): it
+# is the only thing that writes the account's store, so it takes the store's
+# lock, and says so when another holds it. The work is lib/mxstore.hibr's.
+#
+#     hibr mxsync.hibr DIR
+#
+# DIR is the account's folder (see lib/mxstore.hibr). One line on standard
+# output says what happened, and the status says too:
+#   0 synced   1 the store cannot be used   2 refused   3 try again
+#   4 the session has ended   5 another sync holds the store
+app mxsync "Brings one Matrix account into its store." 0.1.1
+set -u
+strict
+
+if [ -z "${1-}" ]; then
+	echo "usage: hibr mxsync.hibr DIR" >&2
+	exit 2
+fi
+. "${BASH_SOURCE%/*}/mxstore.hibr" || { echo "error ${MXS_ERR:-the store's library cannot be read}"; exit 1; }
+
+st=0
+mxs_sync_job "$1" || st=$?
+exit "$st"

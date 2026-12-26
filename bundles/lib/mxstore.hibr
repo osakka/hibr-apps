@@ -1,0 +1,1693 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.626
+# needs: lib/mxc
+# mxstore -- the store of huitrix: one account's rooms, people and messages kept
+# on the computer, and the sync that brings them. A library (kind `lib`), built
+# to docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md
+# section 2, on lib/mxc.hibr (the one Matrix library) and hibr's `db`. It has
+# nothing of Worca in it.
+#
+# An account's folder DIR holds:
+#   account    the server, the user, the device and the token: mode 0600, never
+#              on a command line, in the store or in a log. The password is
+#              never kept.
+#   since      where the last sync came to (what mxc_sync gave as next_batch)
+#   msgs.db    a row a message, or a row a piece of one (see below)
+#   rooms.db   a row a room: its number, id, name, whether it is encrypted, the
+#              position to page back from, and whether its whole history is here
+#   people.db  a row a person: a number, the Matrix id and the display name (empty
+#              when the person has none: then the row holds the id and nothing
+#              else). One name a person, the one they go by; no per-room names.
+#              A store made before names were kept has no name column: the
+#              next sync makes the file again with it (see mxs_people_names)
+#              and asks every room for its members, once.
+#   names-due  there while that is still to do; the sync takes it away after it
+#              has kept the names
+#   threads.db a row a message that belongs to a thread: n (the message's number
+#              in msgs.db), room and root (the event id of the thread's first
+#              message). The message itself stays in msgs.db like any other, so
+#              the search finds it; the room's own reader leaves it out (see
+#              mxs_range). A store made before threads were kept has no such
+#              file: the next sync or send makes it (mxs_extras). The messages
+#              kept before that are not in it, and stay in the room as they
+#              were: a message kept once is never read again.
+#   reacts.db  a row a reaction: room, ts, sender (a person's number), target
+#              (the event id reacted to), key (the emoji) and eid (the reaction's
+#              own event id, by which it is kept once). Made as threads.db is.
+#   lock/      made by the sync that holds the store; only it writes
+#
+# Rows of msgs.db: n (a number that only grows, the message's), room and sender
+# (numbers of the other two tables, so that a filter compares numbers), ts
+# (milliseconds), kind (msgtype), eid (the event's id), reply (what it answers),
+# pos (the character where this row's text begins in the message: 0 for a
+# message in one row), long (1 when the message is in pieces) and txt.
+#
+# THE THREE LIMITS OF `db`, and what is done about each:
+#  1. A text column is fixed and refused when too long. txt is MXS_WIDTH bytes. A
+#     longer message is kept in pieces, a row each, every one with the message's
+#     number, room, sender and time, and where it begins (pos). Every piece
+#     begins MXS_OVERLAP characters before the last one ended (characters are at
+#     least a byte each, so any stretch of that many bytes is whole in one
+#     piece). None is clipped. The pieces are the only copy of the text, and
+#     mxs_text puts a message together from them exactly. These two numbers are
+#     the only place the width and overlap are set.
+#  2. A crash loses rows added since the last flush: the sync flushes all three
+#     files first and only then saves `since`. After a crash it asks again from
+#     the old `since` and never skips. What comes again is not stored twice: one
+#     query a room finds the ids it holds from the batch's earliest time on.
+#  3. `db` has no index: nothing here looks a row up by its event id once for each
+#     event. Rooms and people are small and read once, whole, when a store is
+#     opened. Messages are never read whole.
+#
+# An encrypted room is kept as "not read": its row says enc 1, and no message of
+# it is kept.
+#
+# Statuses, as mxc's: 0 it worked; 1 a usage mistake or the store cannot be
+# used; 2 no (the server refused); 3 try again; 4 the session has ended; and 5
+# another sync holds the store. MXS_ERR says why, in words, never a token.
+#
+# Calls (a store is opened first; one process holds one store at a time):
+#   mxs_signin DIR SERVER CA USER PASSWORD DEVICE  sign in and keep the account
+#   mxs_sync_once DIR       lock, pull what is new, keep it, flush, save since
+#   mxs_open DIR / mxs_close                     open the store; close it
+#   mxs_pull / mxs_save_since DIR NEXT       the two halves of a sync, apart
+#   mxs_room RID            the room's name, enc, prev and back, in MXS_INFO
+#   mxs_last RID [LIMIT]    the room's newest messages, newest first, in MXS_MSGS:
+#                           [i][n sender ts kind eid reply body]
+#   mxs_rooms               every room with what was said last, the room with the
+#                           newest message first, in MXS_ROOMS (MXS_NR of them):
+#                           [i][rid name enc ts who body]. An encrypted room, or
+#                           one with no message, has ts 0 and no who or body, and
+#                           comes after the others, by name.
+#   mxs_who UID             the name the person goes by, or the id when none
+#   mxs_sync_job DIR        mxs_sync_once as a job says it: one line, "synced" or
+#                           "error STATUS WHY", and the same status
+#   mxs_send DIR RID KEY TEXT [REPLY [THREAD]]
+#                           say TEXT in a room (REPLY: the event answered;
+#                           THREAD: the first event of the thread it is said
+#                           in) and keep it like any message; KEY makes it one
+#                           message
+#   mxs_send_job DIR RID KEY TEXT [REPLY [THREAD]]   the same as a job says it:
+#                           "sent", "sent later" or "error STATUS WHY"
+#   mxs_react DIR RID KEY TARGET EMOJI   react to the event TARGET and keep the
+#                           reaction; KEY makes it one reaction. mxs_react_job
+#                           says it as a job does, as mxs_send_job does.
+#   mxs_thread RID ROOT     the messages of the thread whose first message is
+#                           ROOT, newest first, in MXS_MSGS (the first message
+#                           itself is not one of them: it is in the room)
+#   mxs_threads RID LO      of the threads of the room whose first message is
+#                           numbered LO or more: how many answers each has, in
+#                           MXS_TC[ROOT], and who wrote last, in MXS_TL[ROOT]
+#   mxs_reacts RID TS ME    the reactions of the room made at TS or later: in
+#                           MXS_RC[TARGET][EMOJI] how many people gave it, in
+#                           MXS_RO[TARGET] the emojis, tab between, in the order
+#                           they came, and MXS_RM[TARGET][EMOJI] 1 when person
+#                           ME gave it
+#   mxs_eid RID EID         the number and time of the message with that event id,
+#                           in MXS_EN and MXS_ETS; 1 when the room has none. It
+#                           reads the room's messages whole, so it is for the one
+#                           time a hit in a thread is opened, never for each
+#                           message.
+#   mxs_me DIR              the account's user id, in MXS_ME: nothing else of the
+#                           account is read
+#   mxs_text N              message N, whole, in MXS_TXT
+#   mxs_around RID TS [BEFORE [AFTER [N]]]
+#                           the messages of a room around a time, newest first,
+#                           in MXS_MSGS; MXS_AT is where the one at TS is (-1
+#                           when none). N, when given, is the message itself:
+#                           a search hit opens with its n. mxs_last and this
+#                           are one reader (mxs_range).
+#   mxs_search [-w TERM]... [-r RID] [-u UID] [-s TS] [-e TS] [-l LIMIT] [-b N]
+#                           the messages that have every TERM (a word, or a
+#                           phrase), in room RID, from person UID, from time TS
+#                           to time TS, newest first, at most LIMIT (20) of
+#                           them, each a message as mxs_last gives it, in
+#                           MXS_MSGS. -b N reads only messages numbered below N.
+#                           MXS_CUT is the n to give -b for the older ones, 0
+#                           when there are none. One call asks for at most
+#                           MXS_REACH rows, and then says where to go on in
+#                           MXS_CUT even with fewer than LIMIT hits: a key is one
+#                           search, made in as many calls as that takes.
+#   mxs_read FIELD NOW      the one field read into MXS_READ: each word, what it was
+#                           taken as (person, room, time or word) and what that
+#                           stands for; NOW is the time now, in seconds. The
+#                           screen shows it and edits it (see mxs_read).
+#   mxs_search_read [-l LIMIT] [-b N]   mxs_search of what MXS_READ now says
+#   mxs_find FIELD NOW [-l LIMIT] [-b N]   the two, one after the other
+# Not here yet: the whole history (a job walking each room back), what is done
+# offline, and edits and deletes.
+
+[ -z "${MXS_LIBDONE-}" ] || return 0
+
+declare -ga MXS_APPWAS
+MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.1.3
+if [ -n "${MXS_APPWAS[3]}" ]; then
+	APP_NAME=${MXS_APPWAS[0]}
+	APP_DESC=${MXS_APPWAS[1]}
+	APP_VER=${MXS_APPWAS[2]}
+else
+	unset APP_NAME APP_DESC APP_VER
+fi
+unset MXS_APPWAS
+
+MXS_LIBDONE=1
+
+MXS_ERR=
+need db || return 1
+need bytes || return 1
+need pim || return 1
+. "${BASH_SOURCE%/*}/mxc.hibr" || return 1
+mxc_require 3 || { MXS_ERR=$MXC_ERR; return 1; }
+
+# The two numbers: how wide a message's text column is, in bytes (4096 at most),
+# and how far back a piece reaches into the one before, in characters.
+MXS_WIDTH=1024
+MXS_OVERLAP=64
+# How many message numbers a search reads first, newest block first; each next
+# block is four times the one before. The numbers only grow, so the zones of
+# `db` skip every group outside the block. The first block is small because the
+# rows of a block are read into the script: a key that finds its hits in the
+# newest messages must not read thousands of rows (the first run of the test
+# took 98 ms with one block of 2048).
+MXS_BLOCK=128
+# How many rows one call of mxs_search asks for at most, however few hits it has
+# (a word that is nowhere would read the whole history): the call then returns
+# with MXS_CUT and the next goes on with -b. Rows, not messages: a message in
+# pieces has a row each, and a search of two or more words asks for the long rows
+# once more for each word, so each of those counts again. The one exception is a
+# single message, which is read whole even when its pieces are more than this.
+# It is set so that a call stays inside a frame (ADR 0001 section 3): the test of
+# tests/search/run counts the rows each call asked for (MXS_ROWS) and fails when
+# one asks for more than a frame stands for; the clock only guards loosely.
+MXS_REACH=1024
+# How many of those rows are held back for loading the hits (their text, and all
+# their pieces when they have them), which the search of the blocks does not
+# use. It is above the pieces of the largest message Matrix allows (an event is
+# 65536 bytes at most: 69 pieces of MXS_WIDTH less MXS_OVERLAP), so the first hit
+# of a call always fits. A message that alone is more than MXS_HOLD rows is the
+# only thing its call reads, so that it can still be found.
+MXS_HOLD=128
+# How many words one search takes: a search of two or more asks for the long rows
+# once more for each word, so the rows of the largest message Matrix allows (69
+# pieces and its text row, 70) times this plus one must fit what MXS_REACH leaves
+# after MXS_HOLD: 70 * 11 = 770 of 896. More is refused (status 1, MXS_ERR says so in words),
+# by mxs_search and so by mxs_search_read and mxs_find; the reader (mxs_read) reads
+# every word, and the screen says the limit (ticket 11008, ADR 0001 section 3).
+# The test checks the sum.
+MXS_TERMS_MAX=10
+
+MXS_DIR=
+MXS_M=
+MXS_R=
+MXS_P=
+MXS_NN=0
+MXS_NEXT=
+MXS_TXT=
+MXS_SERVER=
+MXS_CA=
+MXS_USER=
+MXS_DEV=
+MXS_TOKEN=
+MXS_ID=0
+declare -gA MXS_RID MXS_RREC MXS_ENC MXS_PID MXS_UID MXS_SEEN MXS_INFO MXS_MSGS MXS_RIDOF MXS_C MXS_NAME MXS_PREC MXS_NEWNAME
+declare -gA MXS_RNAME MXS_READ
+# threads.db and reacts.db (handles; empty when the store has not made them yet),
+# what mxs_range read last (MXS_WR the rows, MXS_WIX which of them it keeps, MXS_WTH
+# the thread of each), 1 in MXS_ALL when the thread's own messages are wanted too,
+# and what mxs_threads, mxs_reacts, mxs_eid and mxs_me say.
+MXS_T=
+MXS_X=
+MXS_ALL=0
+MXS_WC=0
+MXS_TN=0
+MXS_EN=0
+MXS_ETS=0
+MXS_ME=
+declare -gA MXS_WR MXS_WIX MXS_WTH MXS_TC MXS_TL MXS_RC MXS_RO MXS_RM
+declare -ga MXS_TERMS MXS_FLT
+MXS_NM=0
+MXS_NREAD=0
+MXS_AT=-1
+MXS_CUT=0
+# how many rows the last call of mxs_search asked for, hits loaded too: the work
+# of the call, which MXS_REACH bounds (0 when it asked for none)
+MXS_ROWS=0
+declare -gA MXS_ROOMS
+MXS_NR=0
+
+fn mxs_fail(why) {
+	MXS_ERR=$why
+	return 0
+}
+
+# mxs_clip TEXT MAX: TEXT cut, whole characters off its end, to at most MAX
+# bytes, in RET.
+fn mxs_clip(t, max) {
+	local b over
+
+	b := bytes len "$t"
+	while (( b > max )); do
+		over=$(( (b - max + 3) / 4 ))
+		t=${t:0:$(( ${#t} - over ))}
+		b := bytes len "$t"
+	done
+	ret "$t"
+}
+
+# Take the lock: a folder made atomically, with the pid that holds it; one whose
+# holder has gone is taken over (as Mail's sync does).
+fn mxs_lock(dir) {
+	local pid=
+
+	mkdir -p "$dir" || return 1
+	if ! mkdir "$dir/lock" 2> /dev/null; then
+		read -r pid 2> /dev/null < "$dir/lock/pid" || :
+		if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
+			return 1
+		fi
+		command rm -rf "$dir/lock"
+		mkdir "$dir/lock" || return 1
+	fi
+	echo "$$" > "$dir/lock/pid"
+}
+
+fn mxs_unlock(dir) {
+	command rm -rf "$dir/lock"
+}
+
+# mxs_account_read DIR: the account, in MXS_SERVER, MXS_CA, MXS_USER, MXS_DEV
+# and MXS_TOKEN.
+fn mxs_account_read(dir) {
+	local line k
+
+	MXS_SERVER=
+	MXS_CA=
+	MXS_USER=
+	MXS_DEV=
+	MXS_TOKEN=
+	if [ ! -f "$dir/account" ]; then
+		mxs_fail "mxstore: there is no account here: sign in first"
+		return 1
+	fi
+	while IFS= read -r line || [ -n "$line" ]; do
+		k=${line%%=*}
+		case $k in
+		server) MXS_SERVER=${line#*=} ;;
+		ca) MXS_CA=${line#*=} ;;
+		user) MXS_USER=${line#*=} ;;
+		device) MXS_DEV=${line#*=} ;;
+		token) MXS_TOKEN=${line#*=} ;;
+		esac
+	done < "$dir/account"
+	if [ -z "$MXS_SERVER" ] || [ -z "$MXS_TOKEN" ]; then
+		mxs_fail "mxstore: the account file holds no server or no token"
+		return 1
+	fi
+}
+
+# mxs_signin DIR SERVER CA USER PASSWORD DEVICE: sign in, and keep the account
+# as a file of the person's, mode 0600. The password is not kept.
+fn mxs_signin(dir, server, ca, user, pass, device) {
+	local st
+	local -A r
+
+	mkdir -p "$dir" || { mxs_fail "mxstore: the folder cannot be made"; return 1; }
+	r := mxc_login "$server" "$ca" "$user" "$pass" "$device"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	(
+		umask 077
+		printf 'server=%s\nca=%s\nuser=%s\ndevice=%s\ntoken=%s\n' "$server" "$ca" "${r["user_id"]-$user}" "${r["device_id"]-}" "${r["access_token"]}" > "$dir/account.tmp"
+	) || { mxs_fail "mxstore: the account could not be written"; return 1; }
+	chmod 600 "$dir/account.tmp" && mv "$dir/account.tmp" "$dir/account" || { mxs_fail "mxstore: the account could not be kept"; return 1; }
+}
+
+# mxs_load: rooms and people, read whole (they are small), and the last number.
+fn mxs_load() {
+	local x i
+	local -A r
+
+	MXS_RID=()
+	MXS_RIDOF=()
+	MXS_RREC=()
+	MXS_ENC=()
+	MXS_RNAME=()
+	MXS_PID=()
+	MXS_UID=()
+	MXS_NAME=()
+	MXS_PREC=()
+	r=()
+	r := db query "$MXS_R" -n || r=()
+	i=0
+	while [ -n "${r[$i]["rid"]+x}" ]; do
+		MXS_RID["${r[$i]["rid"]}"]=${r[$i]["id"]}
+		MXS_RIDOF["${r[$i]["id"]}"]=${r[$i]["rid"]}
+		MXS_RREC["${r[$i]["rid"]}"]=${r[$i]["#"]}
+		MXS_ENC["${r[$i]["rid"]}"]=${r[$i]["enc"]}
+		MXS_RNAME["${r[$i]["rid"]}"]=${r[$i]["name"]-}
+		i=$((i + 1))
+	done
+	r=()
+	r := db query "$MXS_P" -n || r=()
+	i=0
+	while [ -n "${r[$i]["uid"]+x}" ]; do
+		MXS_PID["${r[$i]["uid"]}"]=${r[$i]["id"]}
+		MXS_UID["${r[$i]["id"]}"]=${r[$i]["uid"]}
+		MXS_NAME["${r[$i]["uid"]}"]=${r[$i]["name"]-}
+		MXS_PREC["${r[$i]["uid"]}"]=${r[$i]["#"]}
+		i=$((i + 1))
+	done
+	x=
+	x := db max "$MXS_M" n || x=
+	[ -n "$x" ] || x=0
+	MXS_NN=$x
+}
+
+# mxs_open DIR: open the store, making it the first time.
+fn mxs_open(dir) {
+	mkdir -p "$dir" || { mxs_fail "mxstore: the folder cannot be made"; return 1; }
+	MXS_DIR=$dir
+	if [ -f "$dir/msgs.db" ]; then
+		MXS_M := db open "$dir/msgs.db"
+	else
+		MXS_M := db create "$dir/msgs.db" n:int room:int sender:int ts:int kind:str:32 eid:str:255 reply:str:255 pos:int long:int "txt:str:$MXS_WIDTH"
+	fi
+	if [ -f "$dir/rooms.db" ]; then
+		MXS_R := db open "$dir/rooms.db"
+	else
+		MXS_R := db create "$dir/rooms.db" id:int rid:str:255 name:str:255 enc:int prev:str:255 back:int
+	fi
+	if [ -f "$dir/people.db" ]; then
+		MXS_P := db open "$dir/people.db"
+	else
+		MXS_P := db create "$dir/people.db" id:int uid:str:255 name:str:255
+	fi
+	if [ -z "$MXS_M" ] || [ -z "$MXS_R" ] || [ -z "$MXS_P" ]; then
+		mxs_fail "mxstore: the store cannot be opened"
+		mxs_close
+		return 1
+	fi
+	# these two are there once a sync or a send has made them (mxs_extras); a reader
+	# never makes a file
+	MXS_T=
+	MXS_X=
+	MXS_TN=0
+	if [ -f "$dir/threads.db" ]; then
+		MXS_T := db open "$dir/threads.db" || MXS_T=
+		# a room's reader asks the thread rows only when there are some
+		[ -z "$MXS_T" ] || MXS_TN := db size "$MXS_T" || MXS_TN=0
+	fi
+	if [ -f "$dir/reacts.db" ]; then MXS_X := db open "$dir/reacts.db" || MXS_X=; fi
+	mxs_load
+}
+
+fn mxs_close() {
+	[ -z "$MXS_M" ] || db close "$MXS_M" 2> /dev/null || :
+	[ -z "$MXS_R" ] || db close "$MXS_R" 2> /dev/null || :
+	[ -z "$MXS_P" ] || db close "$MXS_P" 2> /dev/null || :
+	[ -z "$MXS_T" ] || db close "$MXS_T" 2> /dev/null || :
+	[ -z "$MXS_X" ] || db close "$MXS_X" 2> /dev/null || :
+	MXS_M=
+	MXS_R=
+	MXS_P=
+	MXS_T=
+	MXS_X=
+}
+
+# mxs_extras: threads.db and reacts.db made when the store has not got them (a store
+# made before threads and reactions were kept), and opened. Only the writers call
+# it, under the lock, as they call mxs_people_names. Nothing is lost: a file that is
+# not there held nothing, and the messages kept before stay as they were.
+fn mxs_extras() {
+	if [ -z "$MXS_T" ]; then
+		if [ ! -f "$MXS_DIR/threads.db" ]; then
+			MXS_T := db create "$MXS_DIR/threads.db" n:int room:int root:str:255 || MXS_T=
+		else
+			MXS_T := db open "$MXS_DIR/threads.db" || MXS_T=
+		fi
+	fi
+	if [ -z "$MXS_X" ]; then
+		if [ ! -f "$MXS_DIR/reacts.db" ]; then
+			MXS_X := db create "$MXS_DIR/reacts.db" room:int ts:int sender:int target:str:255 key:str:64 eid:str:255 || MXS_X=
+		else
+			MXS_X := db open "$MXS_DIR/reacts.db" || MXS_X=
+		fi
+	fi
+	if [ -z "$MXS_T" ] || [ -z "$MXS_X" ]; then
+		mxs_fail "mxstore: the threads and reactions cannot be kept"
+		return 1
+	fi
+}
+
+# mxs_people_names: a people.db made before names were kept has no `name` column,
+# and `db` cannot add one. So the file is made again beside itself, with every
+# person's number and id and an empty name, and moved over the old one (a crash
+# leaves one or the other whole). `names-due` is written first and stays until
+# the sync has kept the names (mxs_pull), so a sync that fails after this still
+# asks every room next time. Only the sync calls it: it is the one writer.
+fn mxs_people_names() {
+	local cols nh i=0
+	local -A r
+
+	cols := db cols "$MXS_P" || { mxs_fail "mxstore: the people file cannot be read"; return 1; }
+	if [[ $cols == *name:* ]]; then return 0; fi
+	: > "$MXS_DIR/names-due" || { mxs_fail "mxstore: the store cannot be changed"; return 1; }
+	r=()
+	r := db query "$MXS_P" || r=()
+	command rm -f "$MXS_DIR/people.new"
+	nh := db create "$MXS_DIR/people.new" id:int uid:str:255 name:str:255 || { mxs_fail "mxstore: the people file cannot be made again"; return 1; }
+	while [ -n "${r[$i]["uid"]+x}" ]; do
+		db insert "$nh" "${r[$i]["id"]}" "${r[$i]["uid"]}" "" || { db close "$nh" 2> /dev/null; mxs_fail "mxstore: the people file cannot be made again"; return 1; }
+		i=$((i + 1))
+	done
+	db close "$nh" || { mxs_fail "mxstore: the people file cannot be made again"; return 1; }
+	db close "$MXS_P" 2> /dev/null || :
+	MXS_P=
+	mv "$MXS_DIR/people.new" "$MXS_DIR/people.db" || { mxs_fail "mxstore: the people file cannot be moved"; return 1; }
+	MXS_P := db open "$MXS_DIR/people.db"
+	if [ -z "$MXS_P" ]; then
+		mxs_fail "mxstore: the store cannot be opened"
+		return 1
+	fi
+	mxs_load
+}
+
+# mxs_person UID: the person's number, in MXS_ID; a new person is added, with the
+# name MXS_NEWNAME has for them (empty when it has none).
+fn mxs_person(uid) {
+	local -i id
+	local nm k
+
+	if [ -z "${MXS_PID["$uid"]+x}" ]; then
+		id=$(( ${#MXS_PID[@]} + 1 ))
+		nm=${MXS_NEWNAME["$uid"]-}
+		k := db insert "$MXS_P" "$id" "$uid" "$nm" || return 1
+		MXS_PID["$uid"]=$id
+		MXS_UID["$id"]=$uid
+		MXS_NAME["$uid"]=$nm
+		MXS_PREC["$uid"]=$k
+	fi
+	MXS_ID=${MXS_PID["$uid"]}
+}
+
+# mxs_room_id RID PREV: the room's number, in MXS_ID; a new room is added, with
+# PREV, the position to page back from: the first sync's, never a later one.
+fn mxs_room_id(rid, prev) {
+	local -i id
+	local k
+
+	if [ -z "${MXS_RID["$rid"]+x}" ]; then
+		id=$(( ${#MXS_RID[@]} + 1 ))
+		k := db insert "$MXS_R" "$id" "$rid" "" 0 "$prev" 0 || return 1
+		MXS_RID["$rid"]=$id
+		MXS_RIDOF["$id"]=$rid
+		MXS_RREC["$rid"]=$k
+	fi
+	MXS_ID=${MXS_RID["$rid"]}
+}
+
+# mxs_put N ROOM SENDER TS KIND EID REPLY BODY: one message, in one row when its
+# text fits the column, else in pieces (limit 1 above).
+fn mxs_put(int n, int room, int sender, int ts, kind, eid, reply, body) {
+	local b piece
+	local -i len p take
+
+	kind := mxs_clip "$kind" 32
+	b := bytes len "$body"
+	if (( b <= MXS_WIDTH )); then
+		db insert "$MXS_M" "$n" "$room" "$sender" "$ts" "$kind" "$eid" "$reply" 0 0 "$body" || return 1
+		return 0
+	fi
+	len=${#body}
+	p=0
+	while (( p < len )); do
+		piece=${body:$p:$MXS_WIDTH}
+		piece := mxs_clip "$piece" "$MXS_WIDTH"
+		take=${#piece}
+		db insert "$MXS_M" "$n" "$room" "$sender" "$ts" "$kind" "$eid" "$reply" "$p" 1 "$piece" || return 1
+		(( p + take < len )) || break
+		p=$(( p + take - MXS_OVERLAP ))
+	done
+}
+
+# mxs_text N: message N whole, in MXS_TXT, put together from its rows.
+fn mxs_text(int n) {
+	local out=
+	local -i i=0 pos
+	local -A r
+
+	r=()
+	r := db query "$MXS_M" where n eq "$n" || r=()
+	while [ -n "${r[$i]["pos"]+x}" ]; do
+		pos=${r[$i]["pos"]}
+		out=${out:0:$pos}${r[$i]["txt"]}
+		i=$((i + 1))
+	done
+	MXS_TXT=$out
+}
+
+# mxs_seen ROOM TS: in MXS_SEEN, the ids of ROOM's messages kept from TS on. One
+# query for the room, never one for each event.
+fn mxs_seen(int room, int ts) {
+	local i
+	local -A r
+
+	MXS_SEEN=()
+	r=()
+	r := db query "$MXS_M" where room eq "$room" and ts ge "$ts" and pos eq 0 || return 0
+	for i in "${!r[@]}"; do
+		MXS_SEEN["${r[$i]["eid"]}"]=1
+	done
+}
+
+# mxs_rseen ROOM TS: in MXS_SEEN, the event ids of ROOM's reactions kept from TS on:
+# one query for the room, as mxs_seen is for its messages.
+fn mxs_rseen(int room, int ts) {
+	local i
+	local -A r
+
+	MXS_SEEN=()
+	[ -n "$MXS_X" ] || return 0
+	r=()
+	r := db query "$MXS_X" where room eq "$room" and ts ge "$ts" || return 0
+	for i in "${!r[@]}"; do
+		MXS_SEEN["${r[$i]["eid"]}"]=1
+	done
+}
+
+# mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
+# far it came. It does not save that: mxs_save_since does, after this.
+fn mxs_pull() {
+	local raw since= st id rid t v src i k type name out uid nm due=0
+	local -i room sender n cnt min ts rcnt rmin
+	local -A S rooms J E L RX want MB
+
+	mxs_account_read "$MXS_DIR" || return 1
+	mxs_people_names || return 1
+	mxs_extras || return 1
+	[ ! -f "$MXS_DIR/names-due" ] || due=1
+	if [ -f "$MXS_DIR/since" ]; then
+		read -r since < "$MXS_DIR/since" || :
+	fi
+	raw := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$since" 0
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	json parse S "$raw" 2> /dev/null || S=()
+	MXS_NEXT=${S["next_batch"]-}
+	if [ -z "$MXS_NEXT" ]; then
+		mxs_fail "mxstore: the sync said no next_batch"
+		return 3
+	fi
+	rooms := mxc_rooms "$raw"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	json parse J "$raw"
+	# People's names: one call a room the sync names (a change of name is an
+	# event in each room the person is in, so the room is named), and every room
+	# the store knows when the names are due. The first name seen for a person
+	# is the one kept, and none is kept only when no room gives one; a room the
+	# server refuses is passed over.
+	MXS_NEWNAME=()
+	for rid in "${!rooms[@]}"; do
+		if [ "${rooms["$rid"]["membership"]-join}" = join ]; then want["$rid"]=1; fi
+	done
+	if (( due )); then
+		for rid in "${!MXS_RID[@]}"; do want["$rid"]=1; done
+	fi
+	for rid in "${!want[@]}"; do
+		out := mxc_members "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid"
+		st=$?
+		if [ "$st" = 2 ]; then continue; fi
+		if [ "$st" != 0 ]; then
+			mxs_fail "$MXC_ERR"
+			return "$st"
+		fi
+		MB=()
+		json parse MB "$out" 2> /dev/null || continue
+		for uid in "${!MB["joined"][@]}"; do
+			# every member the server returns says their name: none (null, missing or
+			# empty) is an empty name, which clears one kept before. A name beats none.
+			t := json type MB["joined"]["$uid"] .display_name 2> /dev/null || t=
+			nm=
+			if [ "$t" = string ]; then nm=${MB["joined"]["$uid"]["display_name"]-}; fi
+			if [ -n "${MXS_NEWNAME["$uid"]-}" ]; then continue; fi
+			nm := mxs_clip "$nm" 255
+			MXS_NEWNAME["$uid"]=$nm
+		done
+	done
+	for rid in "${!rooms[@]}"; do
+		# interface 2 also says invitations and rooms left: not kept here
+		[ "${rooms["$rid"]["membership"]-join}" = join ] || continue
+		mxs_room_id "$rid" "${rooms["$rid"]["prev_batch"]-}" || { mxs_fail "mxstore: a room could not be kept"; return 1; }
+		room=$MXS_ID
+		name=${rooms["$rid"]["name"]-}
+		if [ -n "${rooms["$rid"]["name"]+x}" ]; then
+			name := mxs_clip "$name" 255
+			db set "$MXS_R" "${MXS_RREC["$rid"]}" name "$name" || return 1
+		fi
+		# An encrypted room is kept as not read: marked, and nothing of it kept.
+		if [ "${rooms["$rid"]["encrypted"]-}" = true ] && [ "${MXS_ENC["$rid"]-0}" != 1 ]; then
+			db set "$MXS_R" "${MXS_RREC["$rid"]}" enc 1 || return 1
+			MXS_ENC["$rid"]=1
+		fi
+		t := json type J["rooms"]["join"]["$rid"]["timeline"] .events 2> /dev/null || t=
+		[ "$t" = array ] || continue
+		L=()
+		RX=()
+		cnt=0
+		rcnt=0
+		min=0
+		rmin=0
+		for i in "${!J["rooms"]["join"]["$rid"]["timeline"]["events"][@]}"; do
+			json get J["rooms"]["join"]["$rid"]["timeline"]["events"]["$i"] . v
+			E=()
+			json parse E "$v" 2> /dev/null || continue
+			[ -n "${E["event_id"]-}" ] || continue
+			ts=${E["origin_server_ts"]-0}
+			if [ "${E["type"]-}" = m.reaction ]; then
+				# a reaction: an annotation of one event, with an emoji
+				[ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.annotation ] || continue
+				[ -n "${E["content"]["m.relates_to"]["event_id"]-}" ] || continue
+				[ -n "${E["content"]["m.relates_to"]["key"]-}" ] || continue
+				RX["$rcnt"]["eid"]=${E["event_id"]}
+				RX["$rcnt"]["sender"]=${E["sender"]-}
+				RX["$rcnt"]["ts"]=$ts
+				RX["$rcnt"]["target"]=${E["content"]["m.relates_to"]["event_id"]}
+				t := mxs_clip "${E["content"]["m.relates_to"]["key"]}" 64
+				RX["$rcnt"]["key"]=$t
+				if (( rcnt == 0 || ts < rmin )); then rmin=$ts; fi
+				rcnt=$((rcnt + 1))
+				continue
+			fi
+			[ "${E["type"]-}" = m.room.message ] || continue
+			[ "${E["content"]["m.relates_to"]["rel_type"]-}" != m.replace ] || continue
+			L["$cnt"]["eid"]=${E["event_id"]}
+			L["$cnt"]["sender"]=${E["sender"]-}
+			L["$cnt"]["ts"]=$ts
+			L["$cnt"]["kind"]=${E["content"]["msgtype"]-}
+			L["$cnt"]["reply"]=${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}
+			L["$cnt"]["thread"]=
+			if [ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.thread ]; then
+				# a thread's message: it says which thread, and when it answers no
+				# message in particular (the fallback for clients without threads)
+				L["$cnt"]["thread"]=${E["content"]["m.relates_to"]["event_id"]-}
+				if [ "${E["content"]["m.relates_to"]["is_falling_back"]-}" = true ]; then L["$cnt"]["reply"]=; fi
+			fi
+			L["$cnt"]["body"]=${E["content"]["body"]-}
+			if (( cnt == 0 || ts < min )); then min=$ts; fi
+			cnt=$((cnt + 1))
+		done
+		(( cnt > 0 || rcnt > 0 )) || continue
+		# the room's messages are kept unless it is encrypted: decided from the
+		# stored mark (MXS_ENC), since a later sync says nothing of encryption
+		if [ "${MXS_ENC["$rid"]-0}" = 1 ]; then continue; fi
+		(( cnt == 0 )) || mxs_seen "$room" "$min"
+		for ((k = 0; k < cnt; k++)); do
+			if [ -n "${MXS_SEEN["${L["$k"]["eid"]}"]+x}" ]; then continue; fi
+			mxs_person "${L["$k"]["sender"]}" || return 1
+			sender=$MXS_ID
+			n=$((MXS_NN + 1))
+			mxs_put "$n" "$room" "$sender" "${L["$k"]["ts"]}" "${L["$k"]["kind"]}" "${L["$k"]["eid"]}" "${L["$k"]["reply"]}" "${L["$k"]["body"]}" || { mxs_fail "mxstore: a message could not be kept"; return 1; }
+			if [ -n "${L["$k"]["thread"]}" ]; then
+				db insert "$MXS_T" "$n" "$room" "${L["$k"]["thread"]}" || { mxs_fail "mxstore: a message could not be kept"; return 1; }
+			fi
+			MXS_NN=$n
+			MXS_SEEN["${L["$k"]["eid"]}"]=1
+		done
+		(( rcnt > 0 )) || continue
+		# the reactions: one query for the room (the ids kept from the earliest one
+		# on), then each that is new
+		mxs_rseen "$room" "$rmin"
+		for ((k = 0; k < rcnt; k++)); do
+			if [ -n "${MXS_SEEN["${RX["$k"]["eid"]}"]+x}" ]; then continue; fi
+			mxs_person "${RX["$k"]["sender"]}" || return 1
+			db insert "$MXS_X" "$room" "${RX["$k"]["ts"]}" "$MXS_ID" "${RX["$k"]["target"]}" "${RX["$k"]["key"]}" "${RX["$k"]["eid"]}" || { mxs_fail "mxstore: a reaction could not be kept"; return 1; }
+			MXS_SEEN["${RX["$k"]["eid"]}"]=1
+		done
+	done
+	# a person already kept whose name is new or changed
+	for uid in "${!MXS_NEWNAME[@]}"; do
+		[ -n "${MXS_PID["$uid"]+x}" ] || continue
+		[ "${MXS_NAME["$uid"]-}" != "${MXS_NEWNAME["$uid"]}" ] || continue
+		db set "$MXS_P" "${MXS_PREC["$uid"]}" name "${MXS_NEWNAME["$uid"]}" || return 1
+		MXS_NAME["$uid"]=${MXS_NEWNAME["$uid"]}
+	done
+	# flush first; the caller saves how far it came only after this
+	db flush "$MXS_M" && db flush "$MXS_R" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_X" || { mxs_fail "mxstore: the store could not be written"; return 1; }
+	command rm -f "$MXS_DIR/names-due"
+}
+
+# mxs_save_since DIR NEXT: how far the sync came, written whole or not at all.
+fn mxs_save_since(dir, next) {
+	printf '%s\n' "$next" > "$dir/since.tmp" && mv "$dir/since.tmp" "$dir/since" || { mxs_fail "mxstore: how far the sync came could not be saved"; return 1; }
+}
+
+# mxs_sync_once DIR: take the lock, open the store, pull, save how far it came,
+# close and let go. 5 when another sync holds the store.
+fn mxs_sync_once(dir) {
+	local st=0
+
+	if ! mxs_lock "$dir"; then
+		mxs_fail "mxstore: another sync holds this store"
+		return 5
+	fi
+	if mxs_open "$dir"; then
+		mxs_pull
+		st=$?
+		if [ "$st" = 0 ]; then
+			mxs_save_since "$dir" "$MXS_NEXT"
+			st=$?
+		fi
+		mxs_close
+	else
+		st=1
+	fi
+	mxs_unlock "$dir"
+	return "$st"
+}
+
+# mxs_room RID: the room's name, enc, prev and back, in MXS_INFO; 1 if unknown.
+fn mxs_room(rid) {
+	local -A r
+
+	MXS_INFO=()
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	r=()
+	r := db query "$MXS_R" where id eq "${MXS_RID["$rid"]}" || return 1
+	MXS_INFO["name"]=${r[0]["name"]}
+	MXS_INFO["enc"]=${r[0]["enc"]}
+	MXS_INFO["prev"]=${r[0]["prev"]}
+	MXS_INFO["back"]=${r[0]["back"]}
+}
+
+# mxs_who UID: the name the person goes by, in RET; the id when they have none.
+fn mxs_who(uid) {
+	local nm=${MXS_NAME["$uid"]-}
+
+	[ -n "$nm" ] || nm=$uid
+	ret "$nm"
+}
+
+# mxs_rooms: see the list of calls above. One query for each room's newest message
+# (mxs_last), never a read of the messages whole; rooms are few.
+fn mxs_rooms() {
+	local rid nm enc sender body who f
+	local -i ts n=0 p q
+
+	MXS_ROOMS=()
+	MXS_NR=0
+	for rid in "${!MXS_RID[@]}"; do
+		mxs_room "$rid" || continue
+		nm=${MXS_INFO["name"]}
+		enc=${MXS_INFO["enc"]}
+		ts=0
+		who=
+		body=
+		if [ "$enc" != 1 ]; then
+			mxs_last "$rid" 1
+			if (( MXS_NM > 0 )); then
+				ts=${MXS_MSGS[0]["ts"]}
+				sender=${MXS_MSGS[0]["sender"]}
+				body=${MXS_MSGS[0]["body"]}
+				who := mxs_who "$sender"
+			fi
+		fi
+		# where it goes: after every room with a newer message, and after those with
+		# the same time whose name comes first
+		p=0
+		while (( p < n )); do
+			if (( ${MXS_ROOMS["$p"]["ts"]} < ts )); then break; fi
+			if (( ${MXS_ROOMS["$p"]["ts"]} == ts )) && [[ $nm < ${MXS_ROOMS["$p"]["name"]} ]]; then break; fi
+			p=$((p + 1))
+		done
+		for ((q = n; q > p; q--)); do
+			for f in rid name enc ts who body; do
+				MXS_ROOMS["$q"]["$f"]=${MXS_ROOMS["$((q - 1))"]["$f"]}
+			done
+		done
+		MXS_ROOMS["$p"]["rid"]=$rid
+		MXS_ROOMS["$p"]["name"]=$nm
+		MXS_ROOMS["$p"]["enc"]=$enc
+		MXS_ROOMS["$p"]["ts"]=$ts
+		MXS_ROOMS["$p"]["who"]=$who
+		MXS_ROOMS["$p"]["body"]=$body
+		n=$((n + 1))
+	done
+	MXS_NR=$n
+}
+
+# mxs_sync_job DIR: one sync, said in one line on standard output, for a job (the
+# desktop's, or lib/mxsync.hibr): the one place the words are.
+fn mxs_sync_job(dir) {
+	local st=0
+
+	mxs_sync_once "$dir" || st=$?
+	if [ "$st" = 0 ]; then
+		echo "synced"
+	else
+		echo "error $st $MXS_ERR"
+	fi
+	return "$st"
+}
+
+# mxs_send DIR RID KEY TEXT [REPLY]: say TEXT in room RID as the account (REPLY is
+# the event answered), and keep it in the store like any other message, so the
+# search finds it. KEY makes it one message however often it is sent: the server
+# keeps one event for a key, and the store keeps an event once (what a sync
+# brought first is not kept again). The token is read from the account file here,
+# in the process that sends: it is never an argument. The store is written under
+# the same lock as the sync's, so it keeps one writer at a time; when the lock
+# is not free for ten seconds the message is sent and not kept, and the next sync
+# brings it (MXS_KEPT says which: 1 kept, 0 not). 0 when it was sent; else the
+# status of mxc_say (2 the server refused, 3 try again; the text was not sent), 1
+# for a usage mistake or an encrypted room.
+MXS_KEPT=0
+fn mxs_send(dir, rid, key, text, reply = "", thread = "") {
+	local st=0 eid got=0 i
+	local -i room sender n ts
+	local -A r
+
+	MXS_KEPT=0
+	mxs_account_read "$dir" || return 1
+	r := mxc_say "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$key" "$text" "" "$reply" "$thread"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	eid=${r["event_id"]}
+	for ((i = 0; i < 20; i++)); do
+		if mxs_lock "$dir"; then got=1; break; fi
+		sleep 0.5
+	done
+	(( got )) || return 0
+	if mxs_open "$dir"; then
+		if [ -n "${MXS_RID["$rid"]+x}" ] && [ "${MXS_ENC["$rid"]-0}" != 1 ] && mxs_extras; then
+			room=${MXS_RID["$rid"]}
+			ts=$(( EPOCHSECONDS * 1000 ))
+			# a sync may have brought it already: an hour back is far enough
+			mxs_seen "$room" "$(( ts - 3600000 ))"
+			if [ -n "${MXS_SEEN["$eid"]+x}" ]; then
+				MXS_KEPT=1
+			elif mxs_person "$MXS_USER"; then
+				sender=$MXS_ID
+				n=$((MXS_NN + 1))
+				# a message said in a thread is kept in it: the reply a thread's first
+				# message falls back on is not a reply
+				if mxs_put "$n" "$room" "$sender" "$ts" m.text "$eid" "$reply" "$text" &&
+				   { [ -z "$thread" ] || db insert "$MXS_T" "$n" "$room" "$thread" > /dev/null; } &&
+				   db flush "$MXS_M" && db flush "$MXS_P" && db flush "$MXS_T"; then
+					MXS_NN=$n
+					MXS_KEPT=1
+				fi
+			fi
+		fi
+		mxs_close
+	fi
+	mxs_unlock "$dir"
+	return 0
+}
+
+# mxs_react DIR RID KEY TARGET EMOJI: react to the event TARGET of room RID with
+# EMOJI as the account, and keep the reaction, as mxs_send does a message (the lock,
+# MXS_KEPT, the statuses and the token are all as there). KEY makes it one reaction
+# however often it is sent. The same person giving the same emoji to the same event
+# twice, by two keys, is still one: the reader counts people (mxs_reacts).
+fn mxs_react(dir, rid, key, target, emoji) {
+	local st=0 eid got=0 i
+	local -i room ts
+	local -A r
+
+	MXS_KEPT=0
+	mxs_account_read "$dir" || return 1
+	r := mxc_react "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$key" "$target" "$emoji"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	eid=${r["event_id"]}
+	for ((i = 0; i < 20; i++)); do
+		if mxs_lock "$dir"; then got=1; break; fi
+		sleep 0.5
+	done
+	(( got )) || return 0
+	if mxs_open "$dir"; then
+		if [ -n "${MXS_RID["$rid"]+x}" ] && [ "${MXS_ENC["$rid"]-0}" != 1 ] && mxs_extras; then
+			room=${MXS_RID["$rid"]}
+			ts=$(( EPOCHSECONDS * 1000 ))
+			mxs_rseen "$room" "$(( ts - 3600000 ))"
+			if [ -n "${MXS_SEEN["$eid"]+x}" ]; then
+				MXS_KEPT=1
+			elif mxs_person "$MXS_USER"; then
+				emoji := mxs_clip "$emoji" 64
+				if db insert "$MXS_X" "$room" "$ts" "$MXS_ID" "$target" "$emoji" "$eid" > /dev/null &&
+				   db flush "$MXS_X" && db flush "$MXS_P"; then
+					MXS_KEPT=1
+				fi
+			fi
+		fi
+		mxs_close
+	fi
+	mxs_unlock "$dir"
+	return 0
+}
+
+# mxs_react_job DIR RID KEY TARGET EMOJI: mxs_react as a job says it, as mxs_send_job does.
+fn mxs_react_job(dir, rid, key, target, emoji) {
+	local st=0
+
+	mxs_react "$dir" "$rid" "$key" "$target" "$emoji" || st=$?
+	if [ "$st" != 0 ]; then
+		echo "error $st $MXS_ERR"
+	elif [ "$MXS_KEPT" = 1 ]; then
+		echo "sent"
+	else
+		echo "sent later"
+	fi
+	return "$st"
+}
+
+# mxs_send_job DIR RID KEY TEXT [REPLY]: mxs_send as a job says it: one line,
+# "sent" (kept), "sent later" (not kept yet) or "error STATUS WHY", and the status.
+fn mxs_send_job(dir, rid, key, text, reply = "", thread = "") {
+	local st=0
+
+	mxs_send "$dir" "$rid" "$key" "$text" "$reply" "$thread" || st=$?
+	if [ "$st" != 0 ]; then
+		echo "error $st $MXS_ERR"
+	elif [ "$MXS_KEPT" = 1 ]; then
+		echo "sent"
+	else
+		echo "sent later"
+	fi
+	return "$st"
+}
+
+# mxs_last RID [LIMIT]: the room's newest messages, newest first, in MXS_MSGS.
+# It reads a window of the newest numbers, and widens it until it has enough.
+fn mxs_last(rid, int limit = 20) {
+	local hi=
+	local -i room
+
+	MXS_MSGS=()
+	MXS_NM=0
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	room=${MXS_RID["$rid"]}
+	hi := db max "$MXS_M" n where room eq "$room" || return 0
+	mxs_range "$room" 0 "$((hi + 1))" "$limit" down
+}
+
+# mxs_range ROOM LO HI LIMIT DIR: the one reader of a room's messages. It adds to
+# MXS_MSGS, from index MXS_NM on, the room's messages numbered above LO and below
+# HI: the LIMIT nearest HI when DIR is down, the LIMIT nearest LO when it is up.
+# They go in newest first either way. It reads a window of numbers beside the end
+# it starts from, and widens it until it has enough, so what it costs does not
+# grow with the history. Each message is whole, and says its room (RID).
+fn mxs_range(int room, int lo, int hi, int limit, dir) {
+	local -i wlo whi span c j k t q
+
+	(( hi - 1 <= MXS_NN )) || hi=$((MXS_NN + 1))
+	(( limit > 0 && hi - lo > 1 )) || return 0
+	span=$((limit * 4))
+	if [ "$dir" = down ]; then
+		whi=$hi
+		while :; do
+			wlo=$((whi - span))
+			(( wlo >= lo )) || wlo=$lo
+			mxs_window "$room" "$wlo" "$whi"
+			c=$MXS_WC
+			if (( c >= limit || wlo <= lo )); then break; fi
+			span=$((span * 4))
+		done
+	else
+		wlo=$lo
+		while :; do
+			whi=$((wlo + span + 1))
+			(( whi <= hi )) || whi=$hi
+			mxs_window "$room" "$wlo" "$whi"
+			c=$MXS_WC
+			if (( c >= limit || whi >= hi )); then break; fi
+			span=$((span * 4))
+		done
+		# rows come oldest first: of these, the first LIMIT, which are the nearest LO
+		(( c <= limit )) || c=$limit
+	fi
+	k=$MXS_NM
+	t=0
+	for ((j = c - 1; j >= 0 && t < limit; j--)); do
+		q=${MXS_WIX["$j"]}
+		MXS_MSGS["$k"]["n"]=${MXS_WR[$q]["n"]}
+		MXS_MSGS["$k"]["room"]=${MXS_RIDOF["${MXS_WR[$q]["room"]}"]-}
+		MXS_MSGS["$k"]["sender"]=${MXS_UID["${MXS_WR[$q]["sender"]}"]-}
+		MXS_MSGS["$k"]["ts"]=${MXS_WR[$q]["ts"]}
+		MXS_MSGS["$k"]["kind"]=${MXS_WR[$q]["kind"]}
+		MXS_MSGS["$k"]["eid"]=${MXS_WR[$q]["eid"]}
+		MXS_MSGS["$k"]["reply"]=${MXS_WR[$q]["reply"]}
+		MXS_MSGS["$k"]["thread"]=${MXS_WTH["${MXS_WR[$q]["n"]}"]-}
+		if [ "${MXS_WR[$q]["long"]}" = 1 ]; then
+			mxs_text "${MXS_WR[$q]["n"]}"
+			MXS_MSGS["$k"]["body"]=$MXS_TXT
+		else
+			MXS_MSGS["$k"]["body"]=${MXS_WR[$q]["txt"]}
+		fi
+		k=$((k + 1))
+		t=$((t + 1))
+	done
+	MXS_NM=$k
+}
+
+# mxs_window ROOM LO HI: the room's messages numbered above LO and below HI, oldest
+# first, in MXS_WR, and in MXS_WIX (0..MXS_WC-1) which of them to keep: those that
+# are not a thread's, unless MXS_ALL is 1. MXS_WTH says the thread of each (by its
+# number). The thread rows of the same window are one query, never one a message.
+fn mxs_window(int room, int lo, int hi) {
+	local -i j=0 c=0
+	local -A tr
+
+	MXS_WR=()
+	MXS_WIX=()
+	MXS_WTH=()
+	MXS_WC=0
+	MXS_WR := db query "$MXS_M" where room eq "$room" and pos eq 0 and n gt "$lo" and n lt "$hi" || MXS_WR=()
+	if [ -n "$MXS_T" ] && (( MXS_TN > 0 )); then
+		tr=()
+		tr := db query "$MXS_T" where room eq "$room" and n gt "$lo" and n lt "$hi" || tr=()
+		while [ -n "${tr[$j]["n"]+x}" ]; do
+			MXS_WTH["${tr[$j]["n"]}"]=${tr[$j]["root"]}
+			j=$((j + 1))
+		done
+	fi
+	j=0
+	while [ -n "${MXS_WR[$j]["n"]+x}" ]; do
+		if (( MXS_ALL )) || [ -z "${MXS_WTH["${MXS_WR[$j]["n"]}"]+x}" ]; then
+			MXS_WIX["$c"]=$j
+			c=$((c + 1))
+		fi
+		j=$((j + 1))
+	done
+	MXS_WC=$c
+}
+
+# mxs_around RID TS [BEFORE [AFTER [N]]]: up to AFTER messages after the one at
+# TS, it, and up to BEFORE before it, newest first, in MXS_MSGS (10 each way when
+# not said). The one at TS is the room's first at or after that time; N, when
+# given, is that message's number, which a hit has: two can share a time. MXS_AT
+# says where it is in MXS_MSGS, -1 when the room has none there. It reads what is
+# kept: a gap in the history is the sync's to fill.
+fn mxs_around(rid, int ts, int before = 10, int after = 10, int n = 0) {
+	local a=
+	local -i room
+
+	MXS_MSGS=()
+	MXS_NM=0
+	MXS_AT=-1
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	room=${MXS_RID["$rid"]}
+	if (( n == 0 )); then
+		a := db min "$MXS_M" n where room eq "$room" and ts ge "$ts" and pos eq 0 || a=
+		n=$(( ${a:-$((MXS_NN + 1))} ))
+	fi
+	mxs_range "$room" "$n" "$((MXS_NN + 1))" "$after" up
+	MXS_AT=$MXS_NM
+	# the message itself is read whole even when it is a thread's: a hit may be
+	MXS_ALL=1
+	mxs_range "$room" "$((n - 1))" "$((n + 1))" 1 down
+	MXS_ALL=0
+	(( MXS_NM > MXS_AT )) || MXS_AT=-1
+	mxs_range "$room" 0 "$n" "$before" down
+}
+
+# mxs_thread RID ROOT: the messages of the thread of ROOT, newest first, in MXS_MSGS.
+# One query for the thread's rows, then each message as mxs_range reads it (a thread
+# is a few messages, and each is whole, with its pieces).
+fn mxs_thread(rid, root) {
+	local -i room j c=0
+	local -A r
+
+	MXS_MSGS=()
+	MXS_NM=0
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	[ -n "$MXS_T" ] || return 0
+	room=${MXS_RID["$rid"]}
+	r=()
+	r := db query "$MXS_T" where room eq "$room" and root eq "$root" || return 0
+	while [ -n "${r[$c]["n"]+x}" ]; do c=$((c + 1)); done
+	MXS_ALL=1
+	for ((j = c - 1; j >= 0; j--)); do
+		mxs_range "$room" "$(( ${r[$j]["n"]} - 1 ))" "$(( ${r[$j]["n"]} + 1 ))" 1 down
+	done
+	MXS_ALL=0
+}
+
+# mxs_threads RID LO: see the list of calls above. One query for the room's thread
+# rows from number LO, and one for who wrote the last of each thread.
+fn mxs_threads(rid, int lo) {
+	local -i room j=0
+	local root
+	local -A r last a
+
+	MXS_TC=()
+	MXS_TL=()
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	[ -n "$MXS_T" ] || return 0
+	room=${MXS_RID["$rid"]}
+	r=()
+	r := db query "$MXS_T" where room eq "$room" and n ge "$lo" || return 0
+	while [ -n "${r[$j]["n"]+x}" ]; do
+		root=${r[$j]["root"]}
+		MXS_TC["$root"]=$(( ${MXS_TC["$root"]-0} + 1 ))
+		last["$root"]=${r[$j]["n"]}
+		j=$((j + 1))
+	done
+	for root in "${!last[@]}"; do
+		a=()
+		a := db query "$MXS_M" where n eq "${last["$root"]}" and pos eq 0 || continue
+		MXS_TL["$root"]=${MXS_UID["${a[0]["sender"]-}"]-}
+	done
+}
+
+# mxs_reacts RID TS ME: see the list of calls above. One query for the room's
+# reactions from TS; each person counts once for an emoji on an event.
+fn mxs_reacts(rid, int ts, me) {
+	local -i room j=0
+	local t k s uid
+	local -A r seen
+
+	MXS_RC=()
+	MXS_RO=()
+	MXS_RM=()
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	[ -n "$MXS_X" ] || return 0
+	room=${MXS_RID["$rid"]}
+	r=()
+	r := db query "$MXS_X" where room eq "$room" and ts ge "$ts" || return 0
+	while [ -n "${r[$j]["target"]+x}" ]; do
+		t=${r[$j]["target"]}
+		k=${r[$j]["key"]}
+		uid=${MXS_UID["${r[$j]["sender"]}"]-}
+		s="$t|$k|$uid"
+		j=$((j + 1))
+		[ -z "${seen["$s"]+x}" ] || continue
+		seen["$s"]=1
+		if [ -z "${MXS_RC["$t"]["$k"]+x}" ]; then
+			MXS_RC["$t"]["$k"]=0
+			MXS_RO["$t"]=${MXS_RO["$t"]-}${MXS_RO["$t"]:+$'\t'}$k
+		fi
+		MXS_RC["$t"]["$k"]=$(( ${MXS_RC["$t"]["$k"]} + 1 ))
+		if [ "$uid" = "$me" ]; then MXS_RM["$t"]["$k"]=1; fi
+	done
+}
+
+# mxs_eid RID EID: see the list of calls above.
+fn mxs_eid(rid, eid) {
+	local -i room
+	local -A r
+
+	MXS_EN=0
+	MXS_ETS=0
+	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
+	room=${MXS_RID["$rid"]}
+	r=()
+	r := db query "$MXS_M" where room eq "$room" and eid eq "$eid" and pos eq 0 || return 1
+	[ -n "${r[0]["n"]+x}" ] || return 1
+	MXS_EN=${r[0]["n"]}
+	MXS_ETS=${r[0]["ts"]}
+}
+
+# mxs_me DIR: the account's user id, in MXS_ME, and nothing else of the account.
+fn mxs_me(dir) {
+	local line
+
+	MXS_ME=
+	[ -f "$dir/account" ] || return 1
+	while IFS= read -r line || [ -n "$line" ]; do
+		[[ $line == user=* ]] && MXS_ME=${line#user=}
+	done < "$dir/account"
+	[ -n "$MXS_ME" ]
+}
+
+# mxs_search_block LO HI: the numbers in (LO, HI] of the messages that MXS_TERMS
+# and MXS_FLT ask for, each with its room, in MXS_C. A message is asked for when
+# every term is in one piece of it, or each in some piece (rule 2 of the ADR,
+# which `db` cannot say in one query: so one query a term, over the long rows).
+fn mxs_search_block(int lo, int hi) {
+	local -i i j k nt=${#MXS_TERMS[@]}
+	local -a w q
+	local -A r cnt last
+
+	w=(n gt "$lo" and n le "$hi" "${MXS_FLT[@]}")
+	q=("${w[@]}")
+	if (( nt == 0 )); then
+		q+=(and pos eq 0)
+	fi
+	for ((i = 0; i < nt; i++)); do
+		q+=(and txt has "${MXS_TERMS[$i]}")
+	done
+	r=()
+	r := db query "$MXS_M" where "${q[@]}" || r=()
+	j=0
+	while [ -n "${r[$j]["n"]+x}" ]; do
+		MXS_C["${r[$j]["n"]}"]=${r[$j]["room"]}
+		j=$((j + 1))
+	done
+	(( nt >= 2 )) || return 0
+	for ((i = 0; i < nt; i++)); do
+		q=("${w[@]}" and long eq 1 and txt has "${MXS_TERMS[$i]}")
+		r=()
+		r := db query "$MXS_M" where "${q[@]}" || r=()
+		j=0
+		while [ -n "${r[$j]["n"]+x}" ]; do
+			k=${r[$j]["n"]}
+			if [ "${last["$k"]--1}" != "$i" ]; then
+				last["$k"]=$i
+				cnt["$k"]=$(( ${cnt["$k"]-0} + 1 ))
+			fi
+			if [ "${cnt["$k"]}" = "$nt" ]; then MXS_C["$k"]=${r[$j]["room"]}; fi
+			j=$((j + 1))
+		done
+	done
+}
+
+# mxs_search: see the list of calls above. The newest block of numbers is read
+# first, and older ones only while the limit is not reached and the rows asked
+# for stay within MXS_REACH (a block is cut down to what is left); a message found in several of its pieces is
+# one hit, and the limit counts messages. A call that stops at its reach with
+# fewer hits than the limit asked says where to go on, in MXS_CUT, as one that
+# stops at the limit does.
+fn mxs_search(...a) {
+	local rid= uid= since= upto=
+	local -i i=0 cnt=${#a[@]} limit=20 before=0 hi lo j found=0 last=0 seen=0 rows cost qn=1 stop=0 hc hcost cutat=0 span=$MXS_BLOCK
+
+	MXS_MSGS=()
+	MXS_NM=0
+	MXS_CUT=0
+	MXS_ROWS=0
+	MXS_TERMS=()
+	MXS_FLT=(and n ge 1)
+	while (( i < cnt )); do
+		case ${a[$i]} in
+		-w) MXS_TERMS[${#MXS_TERMS[@]}]=${a[$((i + 1))]-} ;;
+		-r) rid=${a[$((i + 1))]-} ;;
+		-u) uid=${a[$((i + 1))]-} ;;
+		-s) since=${a[$((i + 1))]-} ;;
+		-e) upto=${a[$((i + 1))]-} ;;
+		-l) limit=${a[$((i + 1))]:-20} ;;
+		-b) before=${a[$((i + 1))]:-0} ;;
+		*) mxs_fail "mxstore: search does not know ${a[$i]}"; return 1 ;;
+		esac
+		i=$((i + 2))
+	done
+	# more words than MXS_TERMS_MAX cannot be asked within the cap: refused, said
+	if (( ${#MXS_TERMS[@]} > MXS_TERMS_MAX )); then
+		mxs_fail "mxstore: a search takes at most $MXS_TERMS_MAX words"
+		return 1
+	fi
+	# a room or a person the store does not know has no message
+	if [ -n "$rid" ]; then
+		[ -n "${MXS_RID["$rid"]+x}" ] || return 0
+		MXS_FLT+=(and room eq "${MXS_RID["$rid"]}")
+	fi
+	if [ -n "$uid" ]; then
+		[ -n "${MXS_PID["$uid"]+x}" ] || return 0
+		MXS_FLT+=(and sender eq "${MXS_PID["$uid"]}")
+	fi
+	if [ -n "$since" ]; then MXS_FLT+=(and ts ge "$since"); fi
+	if [ -n "$upto" ]; then MXS_FLT+=(and ts le "$upto"); fi
+	# a block's rows are asked for once, and once more for each term when there are
+	# two or more (the long rows of rule 2)
+	(( ${#MXS_TERMS[@]} < 2 )) || qn=$(( ${#MXS_TERMS[@]} + 1 ))
+	hi=$MXS_NN
+	if (( before > 0 && before - 1 < hi )); then hi=$((before - 1)); fi
+	while (( hi > 0 && found < limit && seen < MXS_REACH - MXS_HOLD )); do
+		lo=$((hi - span))
+		(( lo >= 0 )) || lo=0
+		# the block is cut in half until the rows it asks for (every row of its numbers,
+		# once for each query mxs_search_block makes) fit what is left of MXS_REACH; a
+		# block of one number that does not fit is left for the next call, unless this
+		# call has read nothing yet. For a message Matrix can send, with at most
+		# MXS_TERMS_MAX words, it always fits (see the test), so that only happens for
+		# a message written some other way: it is read alone, so that it is still found.
+		stop=0
+		while :; do
+			rows := db count "$MXS_M" where n gt "$lo" and n le "$hi" || rows=0
+			cost=$(( rows * qn ))
+			if (( cost <= MXS_REACH - MXS_HOLD - seen )); then break; fi
+			if (( hi - lo <= 1 )); then
+				(( seen == 0 )) || stop=1
+				break
+			fi
+			lo=$(( hi - (hi - lo) / 2 ))
+		done
+		(( stop == 0 )) || break
+		seen=$((seen + cost))
+		MXS_C=()
+		mxs_search_block "$lo" "$hi"
+		for ((j = hi; j > lo && found < limit; j--)); do
+			[ -n "${MXS_C["$j"]+x}" ] || continue
+			# loading the hit asks for its rows too: the one that has its text, and the
+			# pieces when it has them (mxs_text). One that does not fit is left for the
+			# next call, which begins at it. MXS_HOLD is kept for this, so the first hit of
+		# a call always fits unless its message alone is more than MXS_HOLD rows: then
+		# it is the call's only one.
+			hc := db count "$MXS_M" where n eq "$j" || hc=1
+			hcost=$(( hc > 1 ? hc + 1 : 1 ))
+			if (( seen + hcost > MXS_REACH && (found > 0 || hcost <= MXS_HOLD) )); then cutat=$((j + 1)); break; fi
+			seen=$((seen + hcost))
+			MXS_ALL=1
+			mxs_range "${MXS_C["$j"]}" "$((j - 1))" "$((j + 1))" 1 down
+			MXS_ALL=0
+			found=$((found + 1))
+			last=$j
+		done
+		(( cutat == 0 )) || break
+		hi=$lo
+		span=$((span * 4))
+	done
+	MXS_ROWS=$seen
+	# the limit stopped it: older messages may be there; or the reach did, and then
+	# the numbers from hi down, or from the hit that did not fit down, were not read
+	if (( cutat > 0 )); then
+		MXS_CUT=$cutat
+	elif (( found >= limit && last > 1 )); then
+		MXS_CUT=$last
+	elif (( found < limit && hi > 0 )); then
+		MXS_CUT=$((hi + 1))
+	fi
+}
+
+# THE ONE FIELD (ADR 0001 section 3). What a person types is read once into a
+# list, MXS_READ, which the screen shows, edits and hands back to be searched, so
+# the screen has no rules of its own.
+#
+# The words of time, in English, are kept here and nowhere else: another language
+# is these values and two lists, and no new code.
+MXS_W_TODAY=today
+MXS_W_YESTERDAY=yesterday
+MXS_W_THIS=this
+MXS_W_LAST=last
+MXS_W_WEEK=week
+MXS_W_IN=in
+# the one month that is a time only after MXS_W_IN ("may" is also a word)
+MXS_MONTH_NEEDS_IN=5
+declare -ga MXS_DAYS MXS_MONTHS
+MXS_DAYS=(monday tuesday wednesday thursday friday saturday sunday)
+MXS_MONTHS=(january february march april may june july august september october november december)
+MXS_I=-1
+MXS_T0=0
+MXS_T1=0
+MXS_NC=0
+MXS_CK=
+MXS_CV=
+MXS_CL=
+
+# mxs_idx WORD LIST...: where WORD is in LIST, in MXS_I; -1 when it is not.
+fn mxs_idx(word, ...list) {
+	local -i k
+
+	MXS_I=-1
+	for ((k = 0; k < ${#list[@]}; k++)); do
+		if [ "${list[$k]}" = "$word" ]; then MXS_I=$k; return 0; fi
+	done
+}
+
+# mxs_midnight Y M D: local midnight of a day, in seconds; a day or month past its
+# end carries over (`pim when`, mods/pim/README.md, Civil time).
+fn mxs_midnight(int y, int m, int d) {
+	local t
+
+	t := pim when epoch "$y" "$m" "$d"
+	ret "$t"
+}
+
+# mxs_when KIND ARG NOW: the stretch of time a word of time stands for, in
+# milliseconds: MXS_T0 its first, MXS_T1 its last. NOW is seconds. KIND is today,
+# yesterday, weekday (ARG 0 Monday .. 6; the latest one before today), thisweek,
+# lastweek (a week begins on Monday), month (ARG 1..12; the latest, this one
+# included) or year (ARG the year).
+fn mxs_when(kind, int arg, int now) {
+	local c lo hi
+	local -i y m d h mi s wd back yy
+
+	c := pim when civil "$now"
+	read -r y m d h mi s wd <<< "$c"
+	case $kind in
+	today)
+		lo := mxs_midnight "$y" "$m" "$d"
+		hi := mxs_midnight "$y" "$m" "$((d + 1))"
+		;;
+	yesterday)
+		lo := mxs_midnight "$y" "$m" "$((d - 1))"
+		hi := mxs_midnight "$y" "$m" "$d"
+		;;
+	weekday)
+		back=$(( (wd - arg + 7) % 7 ))
+		(( back > 0 )) || back=7
+		lo := mxs_midnight "$y" "$m" "$((d - back))"
+		hi := mxs_midnight "$y" "$m" "$((d - back + 1))"
+		;;
+	thisweek)
+		lo := mxs_midnight "$y" "$m" "$((d - wd))"
+		hi := mxs_midnight "$y" "$m" "$((d - wd + 7))"
+		;;
+	lastweek)
+		lo := mxs_midnight "$y" "$m" "$((d - wd - 7))"
+		hi := mxs_midnight "$y" "$m" "$((d - wd))"
+		;;
+	month)
+		yy=$y
+		(( arg <= m )) || yy=$((y - 1))
+		lo := mxs_midnight "$yy" "$arg" 1
+		hi := mxs_midnight "$yy" "$((arg + 1))" 1
+		;;
+	year)
+		lo := mxs_midnight "$arg" 1 1
+		hi := mxs_midnight "$((arg + 1))" 1 1
+		;;
+	*)
+		return 1
+		;;
+	esac
+	MXS_T0=$(( lo * 1000 ))
+	MXS_T1=$(( hi * 1000 - 1 ))
+}
+
+# mxs_named RUN: how many people and rooms have RUN (lower case) in their name,
+# letter case aside, in MXS_NC; and, as MXS_CL, who they are (Matrix ids). When
+# there is one, MXS_CK is person or room and MXS_CV its id. A person with no
+# display name has none to find.
+fn mxs_named(run) {
+	local k x
+
+	MXS_NC=0
+	MXS_CK=
+	MXS_CV=
+	MXS_CL=
+	for k in "${!MXS_NAME[@]}"; do
+		x=${MXS_NAME["$k"]}
+		[ -n "$x" ] || continue
+		if [[ ${x,,} == *"$run"* ]]; then
+			MXS_NC=$((MXS_NC + 1))
+			MXS_CK=person
+			MXS_CV=$k
+			MXS_CL+="${MXS_CL:+ }$k"
+		fi
+	done
+	for k in "${!MXS_RNAME[@]}"; do
+		x=${MXS_RNAME["$k"]}
+		[ -n "$x" ] || continue
+		if [[ ${x,,} == *"$run"* ]]; then
+			MXS_NC=$((MXS_NC + 1))
+			MXS_CK=room
+			MXS_CV=$k
+			MXS_CL+="${MXS_CL:+ }$k"
+		fi
+	done
+}
+
+# mxs_reading WORD KIND VALUE COULD SINCE UPTO: the next reading of MXS_READ (its
+# `until` is UPTO).
+fn mxs_reading(word, kind, value, could, since, upto) {
+	MXS_READ["$MXS_NREAD"]["word"]=$word
+	MXS_READ["$MXS_NREAD"]["kind"]=$kind
+	MXS_READ["$MXS_NREAD"]["value"]=$value
+	MXS_READ["$MXS_NREAD"]["could"]=$could
+	MXS_READ["$MXS_NREAD"]["since"]=$since
+	MXS_READ["$MXS_NREAD"]["until"]=$upto
+	MXS_NREAD=$((MXS_NREAD + 1))
+}
+
+# mxs_read FIELD NOW: the field as it was typed, read into MXS_READ, MXS_NREAD long
+# (MXS_NR is mxs_rooms's count, and is left alone).
+# NOW is the time now, in seconds, so that a test fixes its day. Each reading has:
+#   word   the words as typed (two when they are one reading: "anna bell")
+#   kind   person, room, time or word; the screen sets one it drops to off, and
+#          one the person wants searched as a word to word
+#   value  the person's or room's Matrix id; for a time, what it was taken as
+#          (today, yesterday, weekday, thisweek, lastweek, month, year)
+#   could  for a word that is in the names of several people and rooms, whose
+#          they are (Matrix ids); empty otherwise
+#   since, until   for a time, the stretch it stands for, in milliseconds
+# A word is read, in this order, as a time (today, yesterday, a weekday, `this`
+# or `last` and `week`, a month with or without `in` before it but `may` only
+# with it, a four-digit year); else as the person or room whose name it is in,
+# the longest run of words first, when it is in the name of one only; else as a
+# word. One reading a word: a time is no longer also a word. Dates such as 25 dec
+# and ranges such as since march are not read.
+fn mxs_read(field, int now) {
+	local -a w lw
+	local -i n i=0 step j k found
+	local low next kind phrase run could x
+	local arg=0
+
+	MXS_READ=()
+	MXS_NREAD=0
+	w=()
+	lw=()
+	read -r -a w <<< "$field" || :
+	n=${#w[@]}
+	for ((k = 0; k < n; k++)); do
+		x=${w[$k]}
+		lw[$k]=${x,,}
+	done
+	while (( i < n )); do
+		low=${lw[$i]}
+		next=
+		(( i + 1 >= n )) || next=${lw[$((i + 1))]}
+		step=1
+		kind=
+		if [ "$low" = "$MXS_W_IN" ] && [ -n "$next" ]; then
+			mxs_idx "$next" "${MXS_MONTHS[@]}"
+			if (( MXS_I >= 0 )); then kind=month; arg=$((MXS_I + 1)); step=2; fi
+		fi
+		if [ -z "$kind" ] && [ "$next" = "$MXS_W_WEEK" ]; then
+			if [ "$low" = "$MXS_W_THIS" ]; then
+				kind=thisweek
+				step=2
+			elif [ "$low" = "$MXS_W_LAST" ]; then
+				kind=lastweek
+				step=2
+			fi
+		fi
+		if [ -z "$kind" ]; then
+			if [ "$low" = "$MXS_W_TODAY" ]; then
+				kind=today
+			elif [ "$low" = "$MXS_W_YESTERDAY" ]; then
+				kind=yesterday
+			elif [[ $low == [12][0-9][0-9][0-9] ]]; then
+				kind=year
+				arg=$low
+			else
+				mxs_idx "$low" "${MXS_DAYS[@]}"
+				if (( MXS_I >= 0 )); then
+					kind=weekday
+					arg=$MXS_I
+				else
+					mxs_idx "$low" "${MXS_MONTHS[@]}"
+					if (( MXS_I >= 0 && MXS_I + 1 != MXS_MONTH_NEEDS_IN )); then
+						kind=month
+						arg=$((MXS_I + 1))
+					fi
+				fi
+			fi
+		fi
+		if [ -n "$kind" ]; then
+			phrase=${w[$i]}
+			(( step < 2 )) || phrase+=" ${w[$((i + 1))]}"
+			mxs_when "$kind" "$arg" "$now" || return 1
+			mxs_reading "$phrase" time "$kind" "" "$MXS_T0" "$MXS_T1"
+			i=$((i + step))
+			continue
+		fi
+		# a name: the longest run of words that is in the name of one person or room
+		found=0
+		could=
+		for ((k = n - i; k >= 1; k--)); do
+			run=${lw[$i]}
+			phrase=${w[$i]}
+			for ((j = 1; j < k; j++)); do
+				run+=" ${lw[$((i + j))]}"
+				phrase+=" ${w[$((i + j))]}"
+			done
+			mxs_named "$run"
+			if (( MXS_NC == 1 )); then
+				found=1
+				mxs_reading "$phrase" "$MXS_CK" "$MXS_CV" "" "" ""
+				step=$k
+				break
+			fi
+			if (( k == 1 && MXS_NC > 1 )); then could=$MXS_CL; fi
+		done
+		if (( ! found )); then
+			mxs_reading "${w[$i]}" word "${w[$i]}" "$could" "" ""
+		fi
+		i=$((i + step))
+	done
+}
+
+# mxs_search_read [FLAG VALUE]...: search what MXS_READ says, as the screen has
+# left it: a word reading is a -w, a person's is the -u, a room's the -r, the
+# times are one stretch (where they overlap), and an off or any other reading is
+# left out. Two different people, or two rooms, have no message in common: none
+# is found. FLAGs are mxs_search's -l and -b.
+fn mxs_search_read(...a) {
+	local -a args
+	local -i k s e
+	local uid= rid= since= upto= kind v none=0
+
+	args=()
+	for ((k = 0; k < MXS_NREAD; k++)); do
+		kind=${MXS_READ["$k"]["kind"]-}
+		v=${MXS_READ["$k"]["value"]-}
+		case $kind in
+		word)
+			args+=(-w "${MXS_READ["$k"]["word"]-}")
+			;;
+		person)
+			if [ -n "$uid" ] && [ "$uid" != "$v" ]; then none=1; fi
+			uid=$v
+			;;
+		room)
+			if [ -n "$rid" ] && [ "$rid" != "$v" ]; then none=1; fi
+			rid=$v
+			;;
+		time)
+			s=${MXS_READ["$k"]["since"]}
+			e=${MXS_READ["$k"]["until"]}
+			if [ -z "$since" ] || (( s > since )); then since=$s; fi
+			if [ -z "$upto" ] || (( e < upto )); then upto=$e; fi
+			;;
+		esac
+	done
+	if (( none )); then
+		MXS_MSGS=()
+		MXS_NM=0
+		MXS_CUT=0
+		MXS_ROWS=0
+		return 0
+	fi
+	if [ -n "$uid" ]; then args+=(-u "$uid"); fi
+	if [ -n "$rid" ]; then args+=(-r "$rid"); fi
+	if [ -n "$since" ]; then args+=(-s "$since"); fi
+	if [ -n "$upto" ]; then args+=(-e "$upto"); fi
+	(( ${#a[@]} == 0 )) || args+=("${a[@]}")
+	if (( ${#args[@]} == 0 )); then mxs_search; else mxs_search "${args[@]}"; fi
+}
+
+# mxs_find FIELD NOW [FLAG VALUE]...: read the field and search it, in one call;
+# the readings stay in MXS_READ.
+fn mxs_find(field, int now, ...a) {
+	mxs_read "$field" "$now" || return 1
+	if (( ${#a[@]} == 0 )); then mxs_search_read; else mxs_search_read "${a[@]}"; fi
+}

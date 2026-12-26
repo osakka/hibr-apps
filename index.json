@@ -289,6 +289,21 @@
         }
       ]
     },
+    "apps/messenger": {
+      "title": "Messenger",
+      "version": "0.1.3",
+      "kind": "apps",
+      "bundle": "bundles/apps/Internet/messenger.hibr",
+      "sha256": "1d2a6050d9baae49c7f33be4b506c32d82969314b3641e4fd080533122e684fa",
+      "about": "Matrix chat, an early version: every message kept on this computer\n\nhuitrix, a Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "messenger",
+      "hibr": "0.99.626",
+      "modules": "db bytes fetch",
+      "needs": "lib/mxstore",
+      "dir": "Internet"
+    },
     "apps/dbase": {
       "title": "dBASE",
       "version": "1.3.1",
@@ -1741,6 +1756,44 @@
       "name": "mcpc",
       "hibr": "0.99.572"
     },
+    "lib/mxc": {
+      "title": "mxc",
+      "version": "0.2.1",
+      "kind": "lib",
+      "bundle": "bundles/lib/mxc.hibr",
+      "sha256": "2f33a1d8af2fb56c6ccc90025c938b7fff802bbfb9ce60301f9449019bbbcb96",
+      "about": "The Matrix library of huitrix: sign in, listen, rooms, older messages and writing\n\nthe one Matrix library of huitrix: the read side and the write side. A library (kind `lib`) for scripts; written from the Matrix client-server specification, to the interface of docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.\n\nINTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to MXC_API, now 2 to 3. What a change moves, and when, is the rule of the ADR above (rule 2). A user checks its number when it opens the library, and refuses when the library does not speak the one it was written for:",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "mxc",
+      "hibr": "0.99.626"
+    },
+    "lib/mxstore": {
+      "title": "mxstore",
+      "version": "0.1.3",
+      "kind": "lib",
+      "bundle": "bundles/lib/mxstore.hibr",
+      "sha256": "57fca82672059d22903fc4c0d186e8de04aff783c19dc27b81b01ceea8f2b436",
+      "about": "The store of huitrix: rooms, people and messages kept on the computer\n\nthe store of huitrix: one account's rooms, people and messages kept on the computer, and the sync that brings them. A library (kind `lib`), built to docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md section 2, on lib/mxc.hibr (the one Matrix library) and hibr's `db`. It has nothing of Worca in it.\n\nAn account's folder DIR holds:   account    the server, the user, the device and the token: mode 0600, never              on a command line, in the store or in a log. The password is              never kept.   since      where the last sync came to (what mxc_sync gave as next_batch)   msgs.db    a row a message, or a row a piece of one (see below)   rooms.db   a row a room: its number, id, name, whether it is encrypted, the              position to page back from, and whether its whole history is here   people.db  a row a person: a number, the Matrix id and the display name (empty              when the person has none: then the row holds the id and nothing              else). One name a person, the one they go by; no per-room names.              A store made before names were kept has no name column: the              next sync makes the file again with it (see mxs_people_names)              and asks every room for its members, once.   names-due  there while that is still to do; the sync takes it away after it              has kept the names   threads.db a row a message that belongs to a thread: n (the message's number              in msgs.db), room and root (the event id of the thread's first              message). The message itself stays in msgs.db like any other, so              the search finds it; the room's own reader leaves it out (see              mxs_range). A store made before threads were kept has no such              file: the next sync or send makes it (mxs_extras). The messages              kept before that are not in it, and stay in the room as they              were: a message kept once is never read again.   reacts.db  a row a reaction: room, ts, sender (a person's number), target              (the event id reacted to), key (the emoji) and eid (the reaction's              own event id, by which it is kept once). Made as threads.db is.   lock/      made by the sync that holds the store; only it writes",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "mxstore",
+      "hibr": "0.99.626",
+      "needs": "lib/mxc"
+    },
+    "lib/mxsync": {
+      "title": "mxsync",
+      "version": "0.1.1",
+      "kind": "lib",
+      "bundle": "bundles/lib/mxsync.hibr",
+      "sha256": "fe4051c7251678babd04b51c232f5d125ae6e627fe2574f06db12f41b3ab86eb",
+      "about": "Brings one Matrix account into its store.\n\none sync of one account, to be run as a background job (dt_job): it is the only thing that writes the account's store, so it takes the store's lock, and says so when another holds it. The work is lib/mxstore.hibr's.\n\n    hibr mxsync.hibr DIR",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "mxsync",
+      "hibr": "0.99.626",
+      "needs": "lib/mxstore"
+    },
     "lib/video-bilibili": {
       "title": "video-bilibili",
       "version": "1.6",
@@ -2070,6 +2123,21 @@
       "name": "mail",
       "hibr": "0.99.600",
       "modules": "db email html img",
+      "dir": "Internet"
+    },
+    "messenger": {
+      "title": "Messenger",
+      "version": "0.1.3",
+      "kind": "apps",
+      "bundle": "bundles/apps/Internet/messenger.hibr",
+      "sha256": "1d2a6050d9baae49c7f33be4b506c32d82969314b3641e4fd080533122e684fa",
+      "about": "Matrix chat, an early version: every message kept on this computer\n\nhuitrix, a Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "messenger",
+      "hibr": "0.99.626",
+      "modules": "db bytes fetch",
+      "needs": "lib/mxstore",
       "dir": "Internet"
     },
     "dbase": {
@@ -2817,6 +2885,44 @@
       "author": "Omar Sakka",
       "name": "mcpc",
       "hibr": "0.99.572"
+    },
+    "mxc": {
+      "title": "mxc",
+      "version": "0.2.1",
+      "kind": "lib",
+      "bundle": "bundles/lib/mxc.hibr",
+      "sha256": "2f33a1d8af2fb56c6ccc90025c938b7fff802bbfb9ce60301f9449019bbbcb96",
+      "about": "The Matrix library of huitrix: sign in, listen, rooms, older messages and writing\n\nthe one Matrix library of huitrix: the read side and the write side. A library (kind `lib`) for scripts; written from the Matrix client-server specification, to the interface of docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.\n\nINTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to MXC_API, now 2 to 3. What a change moves, and when, is the rule of the ADR above (rule 2). A user checks its number when it opens the library, and refuses when the library does not speak the one it was written for:",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "mxc",
+      "hibr": "0.99.626"
+    },
+    "mxstore": {
+      "title": "mxstore",
+      "version": "0.1.3",
+      "kind": "lib",
+      "bundle": "bundles/lib/mxstore.hibr",
+      "sha256": "57fca82672059d22903fc4c0d186e8de04aff783c19dc27b81b01ceea8f2b436",
+      "about": "The store of huitrix: rooms, people and messages kept on the computer\n\nthe store of huitrix: one account's rooms, people and messages kept on the computer, and the sync that brings them. A library (kind `lib`), built to docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md section 2, on lib/mxc.hibr (the one Matrix library) and hibr's `db`. It has nothing of Worca in it.\n\nAn account's folder DIR holds:   account    the server, the user, the device and the token: mode 0600, never              on a command line, in the store or in a log. The password is              never kept.   since      where the last sync came to (what mxc_sync gave as next_batch)   msgs.db    a row a message, or a row a piece of one (see below)   rooms.db   a row a room: its number, id, name, whether it is encrypted, the              position to page back from, and whether its whole history is here   people.db  a row a person: a number, the Matrix id and the display name (empty              when the person has none: then the row holds the id and nothing              else). One name a person, the one they go by; no per-room names.              A store made before names were kept has no name column: the              next sync makes the file again with it (see mxs_people_names)              and asks every room for its members, once.   names-due  there while that is still to do; the sync takes it away after it              has kept the names   threads.db a row a message that belongs to a thread: n (the message's number              in msgs.db), room and root (the event id of the thread's first              message). The message itself stays in msgs.db like any other, so              the search finds it; the room's own reader leaves it out (see              mxs_range). A store made before threads were kept has no such              file: the next sync or send makes it (mxs_extras). The messages              kept before that are not in it, and stay in the room as they              were: a message kept once is never read again.   reacts.db  a row a reaction: room, ts, sender (a person's number), target              (the event id reacted to), key (the emoji) and eid (the reaction's              own event id, by which it is kept once). Made as threads.db is.   lock/      made by the sync that holds the store; only it writes",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "mxstore",
+      "hibr": "0.99.626",
+      "needs": "lib/mxc"
+    },
+    "mxsync": {
+      "title": "mxsync",
+      "version": "0.1.1",
+      "kind": "lib",
+      "bundle": "bundles/lib/mxsync.hibr",
+      "sha256": "fe4051c7251678babd04b51c232f5d125ae6e627fe2574f06db12f41b3ab86eb",
+      "about": "Brings one Matrix account into its store.\n\none sync of one account, to be run as a background job (dt_job): it is the only thing that writes the account's store, so it takes the store's lock, and says so when another holds it. The work is lib/mxstore.hibr's.\n\n    hibr mxsync.hibr DIR",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "mxsync",
+      "hibr": "0.99.626",
+      "needs": "lib/mxstore"
     },
     "video-bilibili": {
       "title": "video-bilibili",
