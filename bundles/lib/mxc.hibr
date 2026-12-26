@@ -7,12 +7,12 @@
 # docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
 #
 # INTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to
-# MXC_API, now 2 to 5. What a change moves, and when, is the rule of the ADR
+# MXC_API, now 2 to 6. What a change moves, and when, is the rule of the ADR
 # above (rule 2). A user checks its number when it opens the library, and
 # refuses when the library does not speak the one it was written for:
 #
 #   . lib/mxc.hibr || exit 1
-#   mxc_require 5 || { echo "$MXC_ERR" >&2; exit 1; }
+#   mxc_require 6 || { echo "$MXC_ERR" >&2; exit 1; }
 #
 # MXC_OLDEST and MXC_API are set once, together, below, and mxc_require reads
 # the same two: there is no other list. A program written for a number not
@@ -33,6 +33,7 @@
 # What 5 changed over 4: one read call was added, mxc_ephemeral (who is writing in
 # each room and where the account has read to, as a sync says it). Nothing that 4
 # had changed.
+# 6 adds mxc_tag, mxc_untag and mxc_account_data. See their signatures below.
 #
 # It reaches the shell, `fetch` and `json`, and nothing else: no store, no
 # setting, no name of a program that uses it. It keeps nothing between calls,
@@ -199,7 +200,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.5.1
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.6.0
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -214,7 +215,7 @@ MXC_LIBDONE=1
 # json is part of the shell itself: nothing to load, as in hibr's own libraries.
 need fetch || return 1
 
-MXC_API=5
+MXC_API=6
 MXC_OLDEST=2
 MXC_ERR=
 MXC_ST=0
@@ -275,25 +276,57 @@ fn mxc_key(call, key) {
 # mxc_enc TEXT: TEXT made safe as one piece of a path or a query, in RET.
 # ASCII only: a name or a token with anything else is refused (status 1).
 fn mxc_enc(v) {
-	local out= c h
-	local -i i n code
+	local encoded
+	encoded := mxc_segment "$v" 0 || return
+	ret "$encoded"
+}
+
+# Only the new calls opt into UTF-8. Slices and printf's 'c count code
+# points, so form the continuation bytes before escaping the lead byte.
+fn mxc_segment(v, utf) {
+	local out= c h tail
+	local -i i n code lead bits size=0
 
 	n=${#v}
 	for ((i = 0; i < n; i++)); do
 		c=${v:i:1}
+		size=$((size + 1))
 		case $c in
 		[A-Za-z0-9._~-]) out+=$c ;;
 		*)
 			printf -v code '%d' "'$c"
-			if (( code < 32 || code > 126 )); then
+			if [ "$utf" = 0 ] && (( code < 32 || code > 126 )); then
 				mxc_fail 1 "mxc: a name or a position holds a character that is not printable ASCII"
 				return 1
 			fi
+			if (( code < 32 || (code >= 127 && code <= 159) )); then
+				mxc_fail 1 "mxc: a name holds a control character"
+				return 1
+			fi
+			tail=
+			if (( code >= 128 )); then
+				if (( code < 2048 )); then lead=192; bits=1
+				elif (( code < 65536 )); then lead=224; bits=2
+				else lead=240; bits=3
+				fi
+				size=$((size + bits))
+				while (( bits > 0 )); do
+					printf -v h '%%%02X' "$((128 + code % 64))"
+					tail="$h$tail"
+					code=$((code / 64))
+					bits=$((bits - 1))
+				done
+				code=$((lead + code))
+			fi
 			printf -v h '%%%02X' "$code"
-			out+=$h
+			out+="$h$tail"
 			;;
 		esac
 	done
+	if [ "$utf" = 1 ] && { (( size > 255 )) || [ "$v" = . ] || [ "$v" = .. ]; }; then
+		mxc_fail 1 "mxc: invalid path component or more than 255 bytes"
+		return 1
+	fi
 	ret "$out"
 }
 
@@ -840,6 +873,58 @@ fn mxc_typing(server, ca, tok, room, user, on = 1, ms = 30000) {
 	e := mxc_enc "$room" || return
 	u := mxc_enc "$user" || return
 	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/rooms/$e/typing/$u" "$body" || return
+	return 0
+}
+
+# mxc_tag SERVER CA TOKEN ROOM USER TAG [ORDER]: omit ORDER for an
+# unordered tag. The number stays a JSON number, including on a rename.
+fn mxc_tag(server, ca, tok, room, user, tag, order = "") {
+	local body='{}' normalized re='^(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?$'
+	if [ -n "$order" ]; then
+		# Shell arithmetic is integral. In scientific notation a positive
+		# value below one has a negative exponent.
+		if ! [[ $order =~ $re ]] || ! printf -v normalized '%.16e' "$order" ||
+		   ! [[ $normalized =~ ^([0-9][.][0-9]+e-[0-9]+|[01][.]0+e[+]00)$ ]]; then
+			mxc_fail 1 "mxc_tag: order must be a number between zero and one"
+			return 1
+		fi
+		body="{\"order\":$order}"
+	fi
+	mxc_tag_request PUT "$server" "$ca" "$tok" "$room" "$user" "$tag" "$body"
+}
+
+# mxc_untag SERVER CA TOKEN ROOM USER TAG
+fn mxc_untag(server, ca, tok, room, user, tag) {
+	mxc_tag_request DELETE "$server" "$ca" "$tok" "$room" "$user" "$tag" ""
+}
+
+fn mxc_tag_request(method, server, ca, tok, room, user, tag, body) {
+	local u r t out
+	mxc_want mxc_tag "a token" "$tok" "" || return
+	mxc_want mxc_tag "a user" "$user" '@' || return
+	mxc_want mxc_tag "a room" "$room" '!' || return
+	mxc_want mxc_tag "a tag" "$tag" "" || return
+	u := mxc_enc "$user" || return
+	r := mxc_enc "$room" || return
+	t := mxc_segment "$tag" 1 || return
+	out := mxc_req "$method" "$server" "$ca" "$tok" "$MXC_V3/user/$u/rooms/$r/tags/$t" "$body" || return
+	return 0
+}
+
+# mxc_account_data SERVER CA TOKEN USER TYPE CONTENT (a JSON object)
+fn mxc_account_data(server, ca, tok, user, type, body) {
+	local u t out
+	local -A content
+	mxc_want mxc_account_data "a token" "$tok" "" || return
+	mxc_want mxc_account_data "a user" "$user" '@' || return
+	mxc_want mxc_account_data "an event type" "$type" "" || return
+	if ! json parse content "$body" 2> /dev/null || [ "$(json type content .)" != object ]; then
+		mxc_fail 1 "mxc_account_data: content must be a JSON object"
+		return 1
+	fi
+	u := mxc_enc "$user" || return
+	t := mxc_segment "$type" 1 || return
+	out := mxc_req PUT "$server" "$ca" "$tok" "$MXC_V3/user/$u/account_data/$t" "$body" || return
 	return 0
 }
 

@@ -59,6 +59,8 @@
 #              them, so it replaces the room's lines. Written whole, by the sync, and
 #              moved into place: a reader never sees half of it. It is no table: it
 #              changes every few seconds and says nothing the store must keep.
+#   tags       JSON snapshot of room tags, the category event, whether the
+#              initial sync was seen and any interrupted rename (ADR 0002).
 #   reads      where the account has read to: a line a room, ROOM TAB EVENT TAB MS (the
 #              time of the receipt). It is the server's position: a sync that brings the
 #              account's own receipt (from this device or another) replaces the room's
@@ -126,6 +128,13 @@
 #                           which what was heard no longer counts. NOW is the time now,
 #                           in seconds: what was heard more than MXS_TYPING_TTL seconds
 #                           before is forgotten, as when a server never says it stopped.
+#   mxs_tags_load DIR       also done by mxs_open. MXS_TAGS[rooms][RID][TAG]
+#                           is the tag object (optional order). MXS_CATEGORIES
+#                           lists full u. tags in display order.
+#   mxs_tags_job DIR ACTION ...   saved or error STATUS WORDS. Actions:
+#                           tag RID TAG [ORDER], untag RID TAG (full tags),
+#                           make NAME, rename NAME NEW, remove NAME,
+#                           move NAME INDEX (zero based). Names omit u.
 #   mxs_markread DIR RID EID   say the room is read up to the event, and keep it (MXS_KEPT
 #                           as for mxs_send); mxs_markread_job says it as a job does
 #                           ("read", "read later" or "error STATUS WHY")
@@ -218,7 +227,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.5.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.6.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -235,7 +244,7 @@ need db || return 1
 need bytes || return 1
 need pim || return 1
 . "${BASH_SOURCE%/*}/mxc.hibr" || return 1
-mxc_require 5 || { MXS_ERR=$MXC_ERR; return 1; }
+mxc_require 6 || { MXS_ERR=$MXC_ERR; return 1; }
 
 # The two numbers: how wide a message's text column is, in bytes (4096 at most),
 # and how far back a piece reaches into the one before, in characters.
@@ -509,6 +518,190 @@ fn mxs_signin(dir, server, ca, user, pass, device) {
 	chmod 600 "$dir/account.tmp" && mv "$dir/account.tmp" "$dir/account" || { mxs_fail "mxstore: the account could not be kept"; return 1; }
 }
 
+# One snapshot under the sync lock. Keep Matrix tag objects whole so
+# unordered tags, and metadata we do not interpret, survive a round trip.
+MXS_CATEGORY_TYPE=org.hibr.huitrix.categories
+declare -gA MXS_TAGS
+declare -ga MXS_CATEGORIES
+
+fn mxs_tags_load(dir) {
+	local doc='{}'
+	if [ -s "$dir/tags" ]; then doc=$(<"$dir/tags"); fi
+	json parse MXS_TAGS "$doc" || { mxs_fail "mxstore: unreadable tags"; return 1; }
+	mxs_categories
+}
+
+fn mxs_tags_save(dir) {
+	local doc
+	doc := json emit MXS_TAGS && printf '%s\n' "$doc" > "$dir/tags.tmp" &&
+		mv "$dir/tags.tmp" "$dir/tags" || { mxs_fail "mxstore: tags could not be kept"; return 1; }
+}
+
+fn mxs_category_name(tag) {
+	local n
+	[[ $tag == u.?* ]] && [[ $tag != *[[:cntrl:]]* ]] || return 1
+	n := bytes len "$tag" || return 1
+	(( n <= 255 ))
+}
+
+# Explicit names first. Insertion sort just the distinct, unlisted names.
+fn mxs_categories() {
+	local rid tag i start j
+	local -A seen
+	MXS_CATEGORIES=()
+	if [ "$(json type MXS_TAGS["event"] .order 2> /dev/null)" = array ]; then
+		for i in "${!MXS_TAGS["event"]["order"][@]}"; do
+			tag=${MXS_TAGS["event"]["order"]["$i"]-}
+			mxs_category_name "$tag" || continue
+			[ -z "${seen["$tag"]-}" ] || continue
+			seen["$tag"]=1
+			MXS_CATEGORIES+=("$tag")
+		done
+	fi
+	start=${#MXS_CATEGORIES[@]}
+	for rid in "${!MXS_TAGS["rooms"][@]}"; do
+		for tag in "${!MXS_TAGS["rooms"]["$rid"][@]}"; do
+			[ -z "${seen["$tag"]-}" ] || continue
+			mxs_category_name "$tag" || continue
+			seen["$tag"]=1
+			j=${#MXS_CATEGORIES[@]}
+			while (( j > start )) && [[ $tag < "${MXS_CATEGORIES[$((j - 1))]}" ]]; do
+				MXS_CATEGORIES[$j]=${MXS_CATEGORIES[$((j - 1))]}
+				j=$((j - 1))
+			done
+			MXS_CATEGORIES[$j]=$tag
+		done
+	done
+	return 0
+}
+
+# Each acknowledged request is durable before the next one. The old/new
+# pair is local retry information only, never part of account data.
+fn mxs_tag_write(dir, op, rid, tag, order = "", old = "") {
+	local st=0 body='{}'
+	if [ "$op" = tag ]; then
+		mxc_tag "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$MXS_USER" "$tag" "$order" || st=$?
+	else
+		mxc_untag "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$MXS_USER" "$tag" || st=$?
+	fi
+	if [ "$st" != 0 ]; then mxs_fail "$MXC_ERR"; return "$st"; fi
+	if [ "$op" = tag ]; then
+		if [ -n "$order" ]; then body="{\"order\":$order}"; fi
+		json parse MXS_TAGS["rooms"]["$rid"]["$tag"] "$body" || return 1
+		if [ -n "$old" ]; then
+			if [ "${MXS_TAGS["from"]-}" != "$old" ] || [ "${MXS_TAGS["to"]-}" != "$tag" ]; then unset MXS_TAGS["renamed"]; fi
+			MXS_TAGS["from"]=$old
+			MXS_TAGS["to"]=$tag
+		fi
+	else
+		unset MXS_TAGS["rooms"]["$rid"]["$tag"]
+	fi
+	mxs_tags_save "$dir"
+}
+
+fn mxs_order_write(dir, ...names) {
+	local value='{}' body name st=0 i=0
+	local -A event
+	if [ "$(json type MXS_TAGS .event 2> /dev/null)" = object ]; then
+		value := json emit MXS_TAGS["event"] || return 1
+	fi
+	json parse event "$value" || return 1
+	json parse event["order"] '[]' || return 1
+	for name in "${names[@]}"; do
+		event["order"]["$i"]=$name
+		i=$((i + 1))
+	done
+	body := json emit event || return 1
+	mxc_account_data "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$MXS_USER" "$MXS_CATEGORY_TYPE" "$body" || st=$?
+	if [ "$st" != 0 ]; then mxs_fail "$MXC_ERR"; return "$st"; fi
+	json parse MXS_TAGS["event"] "$body" || return 1
+	mxs_tags_save "$dir"
+}
+
+fn mxs_category_change(dir, op, name, arg) {
+	local old="u.$name" new="u.$arg" tag found=0 taken=0 rid order retry=0
+	local -a names
+	mxs_category_name "$old" || { mxs_fail "mxstore: a category needs a name of at most 253 bytes without controls"; return 1; }
+	for tag in "${MXS_CATEGORIES[@]}"; do
+		if [ "$tag" = "$old" ]; then found=1; fi
+		if [ "$tag" = "$new" ]; then taken=1; fi
+	done
+	if [ "$op" = make ]; then
+		[ "$found" = 0 ] || { mxs_fail "mxstore: category already exists"; return 1; }
+		mxs_order_write "$dir" "${MXS_CATEGORIES[@]}" "$old"
+		return
+	fi
+	[ "$found" = 1 ] || { mxs_fail "mxstore: unknown category"; return 1; }
+	case $op in
+	move)
+		[[ $arg =~ ^(0|[1-9][0-9]{0,8})$ ]] && (( arg < ${#MXS_CATEGORIES[@]} )) || { mxs_fail "mxstore: invalid category position"; return 1; }
+		;;
+	rename)
+		mxs_category_name "$new" || { mxs_fail "mxstore: invalid new category name"; return 1; }
+		if [ "${MXS_TAGS["from"]-}" = "$old" ] && [ "${MXS_TAGS["to"]-}" = "$new" ]; then retry=1; fi
+		if [ "$taken" = 1 ] && [ "$retry" = 0 ]; then mxs_fail "mxstore: category already exists"; return 1; fi
+		for rid in "${!MXS_TAGS["rooms"][@]}"; do
+			[ -n "${MXS_TAGS["rooms"]["$rid"]["$old"]+x}" ] || continue
+			order=${MXS_TAGS["rooms"]["$rid"]["$old"]["order"]-}
+			if [ "$retry" = 1 ] && [ "${MXS_TAGS["rooms"]["$rid"]["$new"]+x}" = x ] &&
+			   [ "${MXS_TAGS["rooms"]["$rid"]["$new"]["order"]-}" = "$order" ]; then continue; fi
+			mxs_tag_write "$dir" tag "$rid" "$new" "$order" "$old" || return
+		done
+		;;
+	remove) ;;
+	*) mxs_fail "mxstore: unknown category action"; return 1 ;;
+	esac
+
+	names=()
+	for tag in "${MXS_CATEGORIES[@]}"; do
+		if [ "$op" = rename ] && [ "$tag" = "$new" ]; then continue; fi
+		if [ "$tag" = "$old" ]; then
+			if [ "$op" = rename ]; then names+=("$new"); fi
+			continue
+		fi
+		if [ "$op" = move ] && [ "${#names[@]}" = "$arg" ]; then names+=("$old"); fi
+		names+=("$tag")
+	done
+	if [ "$op" = move ] && [ "${#names[@]}" = "$arg" ]; then names+=("$old"); fi
+	if [ "$op" = rename ] && { [ "$retry" = 0 ] || [ "${MXS_TAGS["renamed"]-}" != 1 ]; }; then
+		mxs_order_write "$dir" "${names[@]}" || return
+		MXS_TAGS["renamed"]=1
+		mxs_tags_save "$dir" || return
+	fi
+	if [ "$op" != move ]; then
+		for rid in "${!MXS_TAGS["rooms"][@]}"; do
+			[ -n "${MXS_TAGS["rooms"]["$rid"]["$old"]+x}" ] || continue
+			mxs_tag_write "$dir" untag "$rid" "$old" || return
+		done
+	fi
+	if [ "$op" = rename ]; then
+		unset MXS_TAGS["from"] MXS_TAGS["to"] MXS_TAGS["renamed"]
+		mxs_tags_save "$dir"
+	else
+		mxs_order_write "$dir" "${names[@]}"
+	fi
+}
+
+fn mxs_tags_job(dir, op, name, arg = "", order = "") {
+	local st=0
+	if mxs_lock "$dir"; then
+		if mxs_account_read "$dir" && mxs_tags_load "$dir"; then
+			case $op in
+			tag|untag) mxs_tag_write "$dir" "$op" "$name" "$arg" "$order" || st=$? ;;
+			*) mxs_category_change "$dir" "$op" "$name" "$arg" || st=$? ;;
+			esac
+		else
+			st=1
+		fi
+		mxs_unlock "$dir"
+	else
+		mxs_fail "mxstore: another sync holds this store"
+		st=5
+	fi
+	if [ "$st" = 0 ]; then echo saved; else echo "error $st $MXS_ERR"; fi
+	return "$st"
+}
+
 # mxs_load: rooms and people, read whole (they are small), and the last number.
 fn mxs_load() {
 	local x i
@@ -519,6 +712,7 @@ fn mxs_load() {
 	MXS_RREC=()
 	MXS_ENC=()
 	MXS_RNAME=()
+	mxs_tags_load "$MXS_DIR" || return 1
 	MXS_CHATS=()
 	if [ -s "$MXS_DIR/titles" ]; then
 		IFS= read -r x < "$MXS_DIR/titles" && json parse MXS_CHATS "$x" || { mxs_fail "mxstore: unreadable room titles"; return 1; }
@@ -1000,7 +1194,7 @@ fn mxs_title(rid) {
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
 	local raw since= st id rid t v src i k type out uid nm due=0 cv cap ev av
-	local seed= data key status titles chats
+	local seed= data key status titles chats tag_data tags_dirty=0
 	local -i room sender n cnt min ts rcnt rmin
 	local -A rooms J E L RX want MB FM changed
 
@@ -1020,7 +1214,8 @@ fn mxs_pull() {
 			IFS= read -r titles
 		} < "$MXS_DIR/titles"
 		json parse MXS_TITLES "$titles" || { mxs_fail "mxstore: unreadable room state"; return 1; }
-	elif [ -n "$since" ]; then
+	fi
+	if [ -n "$since" ] && { [ ! -s "$MXS_DIR/titles" ] || [ -z "${MXS_TAGS["seeded"]-}" ]; }; then
 		# Fetch state and account data once for old stores. Only the
 		# normal sync below advances since, so we don't skip messages.
 		seed := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "" 0 '{"room":{"timeline":{"limit":0}}}'
@@ -1040,6 +1235,22 @@ fn mxs_pull() {
 		rooms := mxc_rooms "$data" || { mxs_fail "$MXC_ERR"; return 1; }
 		J=()
 		json parse J "$data" || return 1
+		for i in "${!J["account_data"]["events"][@]}"; do
+			[ "${J["account_data"]["events"]["$i"]["type"]-}" = "$MXS_CATEGORY_TYPE" ] || continue
+			[ "$(json type J["account_data"]["events"]["$i"] .content)" = object ] || continue
+			tag_data := json emit J["account_data"]["events"]["$i"]["content"] || return 1
+			json parse MXS_TAGS["event"] "$tag_data" || return 1
+			tags_dirty=1
+		done
+		for rid in "${!J["rooms"]["join"][@]}"; do
+			for i in "${!J["rooms"]["join"]["$rid"]["account_data"]["events"][@]}"; do
+				[ "${J["rooms"]["join"]["$rid"]["account_data"]["events"]["$i"]["type"]-}" = m.tag ] || continue
+				[ "$(json type J["rooms"]["join"]["$rid"]["account_data"]["events"]["$i"] .content.tags)" = object ] || continue
+				tag_data := json emit J["rooms"]["join"]["$rid"]["account_data"]["events"]["$i"]["content"]["tags"] || return 1
+				json parse MXS_TAGS["rooms"]["$rid"] "$tag_data" || return 1
+				tags_dirty=1
+			done
+		done
 		# m.direct replaces the whole mapping, even when it is empty.
 		for i in "${!J["account_data"]["events"][@]}"; do
 			[ "${J["account_data"]["events"]["$i"]["type"]-}" = m.direct ] || continue
@@ -1275,6 +1486,10 @@ fn mxs_pull() {
 		chats := json emit MXS_CHATS || return 1
 		titles := json emit MXS_TITLES || return 1
 		printf '%s\n%s\n' "$chats" "$titles" > "$MXS_DIR/titles.tmp" && mv "$MXS_DIR/titles.tmp" "$MXS_DIR/titles" || { mxs_fail "mxstore: room state could not be kept"; return 1; }
+	fi
+	if [ "$tags_dirty" = 1 ] || [ -z "${MXS_TAGS["seeded"]-}" ]; then
+		MXS_TAGS["seeded"]=1
+		mxs_tags_save "$MXS_DIR" || return 1
 	fi
 	command rm -f "$MXS_DIR/names-due"
 }
