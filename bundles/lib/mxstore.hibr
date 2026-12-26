@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.626
+# hibr: 0.99.627
 # needs: lib/mxc
 # mxstore -- the store of huitrix: one account's rooms, people and messages kept
 # on the computer, and the sync that brings them. A library (kind `lib`), built
@@ -128,7 +128,15 @@
 #                           when there are none. One call asks for at most
 #                           MXS_REACH rows, and then says where to go on in
 #                           MXS_CUT even with fewer than LIMIT hits: a key is one
-#                           search, made in as many calls as that takes.
+#                           search, made in as many calls as that takes. Two
+#                           passes: the exact one (`has`) runs back to the start
+#                           of the history; only when it has fewer hits than
+#                           LIMIT, the near one (`near`, a word with one slip)
+#                           runs from the newest again, leaving out what the
+#                           exact one listed. MXS_CUT above MXS_NEAR is the near
+#                           pass (its number is MXS_CUT less MXS_NEAR); the
+#                           caller gives it back as -b unchanged, and it is 0
+#                           after the last call of the last pass.
 #   mxs_read FIELD NOW      the one field read into MXS_READ: each word, what it was
 #                           taken as (person, room, time or word) and what that
 #                           stands for; NOW is the time now, in seconds. The
@@ -142,7 +150,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.1.3
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.1.4
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -197,6 +205,13 @@ MXS_HOLD=128
 # every word, and the screen says the limit (ticket 11008, ADR 0001 section 3).
 # The test checks the sum.
 MXS_TERMS_MAX=10
+# The near pass's continuation is MXS_NEAR plus the number to give -b, so that one
+# number says which pass to go on with and the screen passes it back as it is (it
+# only asks whether it is above 0). Message numbers are far below it.
+MXS_NEAR=1099511627776
+# The shortest word `near` allows a slip in (hibr's rule: a shorter one matches as
+# `has` does, so a near pass for it would only read what the exact pass found).
+MXS_NEAR_MIN=4
 
 MXS_DIR=
 MXS_M=
@@ -212,7 +227,7 @@ MXS_DEV=
 MXS_TOKEN=
 MXS_ID=0
 declare -gA MXS_RID MXS_RREC MXS_ENC MXS_PID MXS_UID MXS_SEEN MXS_INFO MXS_MSGS MXS_RIDOF MXS_C MXS_NAME MXS_PREC MXS_NEWNAME
-declare -gA MXS_RNAME MXS_READ
+declare -gA MXS_RNAME MXS_READ MXS_XC
 # threads.db and reacts.db (handles; empty when the store has not made them yet),
 # what mxs_range read last (MXS_WR the rows, MXS_WIX which of them it keeps, MXS_WTH
 # the thread of each), 1 in MXS_ALL when the thread's own messages are wanted too,
@@ -1238,11 +1253,12 @@ fn mxs_me(dir) {
 	[ -n "$MXS_ME" ]
 }
 
-# mxs_search_block LO HI: the numbers in (LO, HI] of the messages that MXS_TERMS
-# and MXS_FLT ask for, each with its room, in MXS_C. A message is asked for when
+# mxs_search_block LO HI OP: the numbers in (LO, HI] of the messages that MXS_TERMS
+# and MXS_FLT ask for, each with its room, in MXS_C. OP is has (the words as typed)
+# or near (a word with one slip too). A message is asked for when
 # every term is in one piece of it, or each in some piece (rule 2 of the ADR,
 # which `db` cannot say in one query: so one query a term, over the long rows).
-fn mxs_search_block(int lo, int hi) {
+fn mxs_search_block(int lo, int hi, op) {
 	local -i i j k nt=${#MXS_TERMS[@]}
 	local -a w q
 	local -A r cnt last
@@ -1253,7 +1269,7 @@ fn mxs_search_block(int lo, int hi) {
 		q+=(and pos eq 0)
 	fi
 	for ((i = 0; i < nt; i++)); do
-		q+=(and txt has "${MXS_TERMS[$i]}")
+		q+=(and txt "$op" "${MXS_TERMS[$i]}")
 	done
 	r=()
 	r := db query "$MXS_M" where "${q[@]}" || r=()
@@ -1264,7 +1280,7 @@ fn mxs_search_block(int lo, int hi) {
 	done
 	(( nt >= 2 )) || return 0
 	for ((i = 0; i < nt; i++)); do
-		q=("${w[@]}" and long eq 1 and txt has "${MXS_TERMS[$i]}")
+		q=("${w[@]}" and long eq 1 and txt "$op" "${MXS_TERMS[$i]}")
 		r=()
 		r := db query "$MXS_M" where "${q[@]}" || r=()
 		j=0
@@ -1286,9 +1302,20 @@ fn mxs_search_block(int lo, int hi) {
 # one hit, and the limit counts messages. A call that stops at its reach with
 # fewer hits than the limit asked says where to go on, in MXS_CUT, as one that
 # stops at the limit does.
+#
+# Two passes (ADR 0001 section 3). The exact pass (`has`) goes back to the start of
+# the history, in as many calls as it takes. Only when it has fewer hits than the
+# limit, and a word of MXS_NEAR_MIN letters or more is asked for, the call that
+# reached the start says to go on with the near pass: MXS_CUT is MXS_NEAR plus the
+# newest number plus one, which -b takes back as it is. The near pass (`near`, a
+# word with one slip too) reads the same blocks from the newest, newest block first,
+# and leaves out what the exact pass found (near finds those too): per block, the
+# exact query is asked once more and what it finds is dropped. So the rows of a
+# block are counted twice there. A message whose block does not fit even so is read
+# alone, as before.
 fn mxs_search(...a) {
-	local rid= uid= since= upto=
-	local -i i=0 cnt=${#a[@]} limit=20 before=0 hi lo j found=0 last=0 seen=0 rows cost qn=1 stop=0 hc hcost cutat=0 span=$MXS_BLOCK
+	local rid= uid= since= upto= x k
+	local -i i=0 cnt=${#a[@]} limit=20 before=0 hi lo j found=0 last=0 seen=0 rows cost qn=1 stop=0 hc hcost cutat=0 span=$MXS_BLOCK near=0 nq alone=0 eligible=0
 
 	MXS_MSGS=()
 	MXS_NM=0
@@ -1314,6 +1341,17 @@ fn mxs_search(...a) {
 		mxs_fail "mxstore: a search takes at most $MXS_TERMS_MAX words"
 		return 1
 	fi
+	# the near pass is for words `near` allows a slip in; it is the one -b says by being
+	# above MXS_NEAR. With no such word there is nothing for it to find.
+	for ((k = 0; k < ${#MXS_TERMS[@]}; k++)); do
+		x=${MXS_TERMS[$k]}
+		(( ${#x} < MXS_NEAR_MIN )) || eligible=1
+	done
+	if (( before > MXS_NEAR )); then
+		near=1
+		before=$((before - MXS_NEAR))
+		(( eligible )) || return 0
+	fi
 	# a room or a person the store does not know has no message
 	if [ -n "$rid" ]; then
 		[ -n "${MXS_RID["$rid"]+x}" ] || return 0
@@ -1328,6 +1366,9 @@ fn mxs_search(...a) {
 	# a block's rows are asked for once, and once more for each term when there are
 	# two or more (the long rows of rule 2)
 	(( ${#MXS_TERMS[@]} < 2 )) || qn=$(( ${#MXS_TERMS[@]} + 1 ))
+	# in the near pass the exact query is asked again to leave out what it found
+	nq=$qn
+	(( near == 0 )) || nq=$(( qn * 2 ))
 	hi=$MXS_NN
 	if (( before > 0 && before - 1 < hi )); then hi=$((before - 1)); fi
 	while (( hi > 0 && found < limit && seen < MXS_REACH - MXS_HOLD )); do
@@ -1342,10 +1383,11 @@ fn mxs_search(...a) {
 		stop=0
 		while :; do
 			rows := db count "$MXS_M" where n gt "$lo" and n le "$hi" || rows=0
-			cost=$(( rows * qn ))
+			cost=$(( rows * nq ))
 			if (( cost <= MXS_REACH - MXS_HOLD - seen )); then break; fi
 			if (( hi - lo <= 1 )); then
 				(( seen == 0 )) || stop=1
+				(( stop )) || alone=1
 				break
 			fi
 			lo=$(( hi - (hi - lo) / 2 ))
@@ -1353,9 +1395,17 @@ fn mxs_search(...a) {
 		(( stop == 0 )) || break
 		seen=$((seen + cost))
 		MXS_C=()
-		mxs_search_block "$lo" "$hi"
+		MXS_XC=()
+		mxs_search_block "$lo" "$hi" has
+		if (( near )); then
+			# what the exact pass found is left out: near finds it too
+			for x in "${!MXS_C[@]}"; do MXS_XC["$x"]=1; done
+			MXS_C=()
+			mxs_search_block "$lo" "$hi" near
+		fi
 		for ((j = hi; j > lo && found < limit; j--)); do
 			[ -n "${MXS_C["$j"]+x}" ] || continue
+			[ -z "${MXS_XC["$j"]+x}" ] || continue
 			# loading the hit asks for its rows too: the one that has its text, and the
 			# pieces when it has them (mxs_text). One that does not fit is left for the
 			# next call, which begins at it. MXS_HOLD is kept for this, so the first hit of
@@ -1363,7 +1413,7 @@ fn mxs_search(...a) {
 		# it is the call's only one.
 			hc := db count "$MXS_M" where n eq "$j" || hc=1
 			hcost=$(( hc > 1 ? hc + 1 : 1 ))
-			if (( seen + hcost > MXS_REACH && (found > 0 || hcost <= MXS_HOLD) )); then cutat=$((j + 1)); break; fi
+			if (( seen + hcost > MXS_REACH && (found > 0 || (hcost <= MXS_HOLD && alone == 0)) )); then cutat=$((j + 1)); break; fi
 			seen=$((seen + hcost))
 			MXS_ALL=1
 			mxs_range "${MXS_C["$j"]}" "$((j - 1))" "$((j + 1))" 1 down
@@ -1384,7 +1434,13 @@ fn mxs_search(...a) {
 		MXS_CUT=$last
 	elif (( found < limit && hi > 0 )); then
 		MXS_CUT=$((hi + 1))
+	elif (( near == 0 && found < limit && eligible && MXS_NN > 0 )); then
+		# the exact pass came to the start of the history with fewer hits than the
+		# limit: the near pass begins, from the newest again
+		MXS_CUT=$((MXS_NEAR + MXS_NN + 1))
+		return 0
 	fi
+	(( near == 0 || MXS_CUT == 0 )) || MXS_CUT=$((MXS_CUT + MXS_NEAR))
 }
 
 # THE ONE FIELD (ADR 0001 section 3). What a person types is read once into a
@@ -1516,6 +1572,38 @@ fn mxs_named(run) {
 	done
 }
 
+# mxs_near_named RUN: as mxs_named, for the people and rooms whose name `db` finds
+# RUN near (a word with one slip, as `near` allows it), and no rule of that here.
+fn mxs_near_named(run) {
+	local -i i
+	local -A r
+
+	MXS_NC=0
+	MXS_CK=
+	MXS_CV=
+	MXS_CL=
+	r=()
+	r := db query "$MXS_P" where name near "$run" || r=()
+	i=0
+	while [ -n "${r[$i]["uid"]+x}" ]; do
+		MXS_NC=$((MXS_NC + 1))
+		MXS_CK=person
+		MXS_CV=${r[$i]["uid"]}
+		MXS_CL+="${MXS_CL:+ }${r[$i]["uid"]}"
+		i=$((i + 1))
+	done
+	r=()
+	r := db query "$MXS_R" where name near "$run" || r=()
+	i=0
+	while [ -n "${r[$i]["rid"]+x}" ]; do
+		MXS_NC=$((MXS_NC + 1))
+		MXS_CK=room
+		MXS_CV=${r[$i]["rid"]}
+		MXS_CL+="${MXS_CL:+ }${r[$i]["rid"]}"
+		i=$((i + 1))
+	done
+}
+
 # mxs_reading WORD KIND VALUE COULD SINCE UPTO: the next reading of MXS_READ (its
 # `until` is UPTO).
 fn mxs_reading(word, kind, value, could, since, upto) {
@@ -1542,8 +1630,10 @@ fn mxs_reading(word, kind, value, could, since, upto) {
 # A word is read, in this order, as a time (today, yesterday, a weekday, `this`
 # or `last` and `week`, a month with or without `in` before it but `may` only
 # with it, a four-digit year); else as the person or room whose name it is in,
-# the longest run of words first, when it is in the name of one only; else as a
-# word. One reading a word: a time is no longer also a word. Dates such as 25 dec
+# the longest run of words first, when it is in the name of one only; else, when
+# it is in no name exactly, as the one person or room whose name `db` finds it near
+# (a misspelt name: mxs_near_named; in several, it stays a word and `could` lists them);
+# else as a word. One reading a word: a time is no longer also a word. Dates such as 25 dec
 # and ranges such as since march are not read.
 fn mxs_read(field, int now) {
 	local -a w lw
@@ -1629,6 +1719,27 @@ fn mxs_read(field, int now) {
 			fi
 			if (( k == 1 && MXS_NC > 1 )); then could=$MXS_CL; fi
 		done
+		# no name has it exactly (an exact name always beats a near one, and a word
+		# that is in several names exactly stays a word): the names `db` finds it
+		# near, the longest run first, when it is near one only
+		if (( ! found )) && [ -z "$could" ]; then
+			for ((k = n - i; k >= 1; k--)); do
+				run=${lw[$i]}
+				phrase=${w[$i]}
+				for ((j = 1; j < k; j++)); do
+					run+=" ${lw[$((i + j))]}"
+					phrase+=" ${w[$((i + j))]}"
+				done
+				mxs_near_named "$run"
+				if (( MXS_NC == 1 )); then
+					found=1
+					mxs_reading "$phrase" "$MXS_CK" "$MXS_CV" "" "" ""
+					step=$k
+					break
+				fi
+				if (( k == 1 && MXS_NC > 1 )); then could=$MXS_CL; fi
+			done
+		fi
 		if (( ! found )); then
 			mxs_reading "${w[$i]}" word "${w[$i]}" "$could" "" ""
 		fi
