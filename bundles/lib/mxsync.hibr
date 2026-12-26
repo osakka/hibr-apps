@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.626
+# hibr: 0.99.628
 # needs: lib/mxstore
 # mxsync -- one sync of one account, to be run as a background job (dt_job): it
 # is the only thing that writes the account's store, so it takes the store's
@@ -12,7 +12,7 @@
 # output says what happened, and the status says too:
 #   0 synced   1 the store cannot be used   2 refused   3 try again
 #   4 the session has ended   5 another sync holds the store
-app mxsync "Brings one Matrix account into its store." 0.1.1
+app mxsync "Brings one Matrix account into its store." 0.1.2
 set -u
 strict
 

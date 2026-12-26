@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.626
+# hibr: 0.99.628
 #
 # messenger -- huitrix, a Matrix chat client for the hibr desktop. The first time it
 # asks for a server and an account; after that it shows two columns: the rooms,
@@ -85,7 +85,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.6.1
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.6.2
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -1416,7 +1416,8 @@ fn msg_whodraw(int id, int bot, int x0, int rw) {
 			console put -p "w$id" "$row" $((bx + MSG_AV_COLS + 2)) "$t"
 			if [ "$nm" != "$u" ]; then
 				console pen "$DT_DIM" "$DT_WELL"
-				t := msg_fit "$u" $((bw - MSG_AV_COLS - 3))
+				t := mxs_plain "$u"
+				t := msg_fit "$t" $((bw - MSG_AV_COLS - 3))
 				console put -p "w$id" "$((row + 1))" $((bx + MSG_AV_COLS + 2)) "$t"
 			fi
 		fi
@@ -2374,7 +2375,7 @@ fn msg_roomname(int id, rid) {
 	for ((i = 0; i < n; i++)); do
 		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then nm=${MGR[$id][$i]["name"]}; break; fi
 	done
-	[ -n "$nm" ] || nm=$rid
+	[ -n "$nm" ] || nm := mxs_plain "$rid"
 	ret "$nm"
 }
 

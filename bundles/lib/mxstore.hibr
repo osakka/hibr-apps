@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.627
+# hibr: 0.99.628
 # needs: lib/mxc
 # mxstore -- the store of huitrix: one account's rooms, people and messages kept
 # on the computer, and the sync that brings them. A library (kind `lib`), built
@@ -227,7 +227,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.6.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.6.1
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -344,7 +344,7 @@ MXS_RPT=0
 declare -ga MXS_TYPERS
 
 fn mxs_fail(why) {
-	MXS_ERR=$why
+	MXS_ERR := mxc_clean "$why"
 	return 0
 }
 
@@ -377,7 +377,7 @@ fn mxs_filetext(name, cap) {
 # terminal sequence) a space, in RET. It is never a path: nothing here decides where
 # a file is written.
 fn mxs_plain(t) {
-	t=${t//[[:cntrl:]]/ }
+	t := mxc_clean "$t"
 	ret "$t"
 }
 
@@ -476,6 +476,7 @@ fn mxs_fields(...fields) {
 			mxs_fail "An account field contains a line break"
 			return 1
 		fi
+		mxc_clean_field "$field" || { mxs_fail "An account field contains a control character"; return 1; }
 	done
 	return 0
 }
@@ -539,7 +540,7 @@ fn mxs_tags_save(dir) {
 
 fn mxs_category_name(tag) {
 	local n
-	[[ $tag == u.?* ]] && [[ $tag != *[[:cntrl:]]* ]] || return 1
+	[[ $tag == u.?* ]] && mxc_clean_field "$tag" || return 1
 	n := bytes len "$tag" || return 1
 	(( n <= 255 ))
 }
@@ -729,7 +730,7 @@ fn mxs_load() {
 		MXS_RIDOF["${r[$i]["id"]}"]=${r[$i]["rid"]}
 		MXS_RREC["${r[$i]["rid"]}"]=${r[$i]["#"]}
 		MXS_ENC["${r[$i]["rid"]}"]=${r[$i]["enc"]}
-		MXS_RNAME["${r[$i]["rid"]}"]=${r[$i]["name"]-}
+		MXS_RNAME["${r[$i]["rid"]}"] := mxs_plain "${r[$i]["name"]-}"
 		i=$((i + 1))
 	done
 	r=()
@@ -738,7 +739,7 @@ fn mxs_load() {
 	while [ -n "${r[$i]["uid"]+x}" ]; do
 		MXS_PID["${r[$i]["uid"]}"]=${r[$i]["id"]}
 		MXS_UID["${r[$i]["id"]}"]=${r[$i]["uid"]}
-		MXS_NAME["${r[$i]["uid"]}"]=${r[$i]["name"]-}
+		MXS_NAME["${r[$i]["uid"]}"] := mxs_plain "${r[$i]["name"]-}"
 		MXS_PREC["${r[$i]["uid"]}"]=${r[$i]["#"]}
 		i=$((i + 1))
 	done
@@ -876,7 +877,7 @@ fn mxs_avatars_keep() {
 
 	for uid in "${!MXS_NEWAV[@]}"; do
 		[ -n "${MXS_PID["$uid"]+x}" ] || continue
-		[[ $uid != *[[:cntrl:]]* ]] || continue
+		mxc_clean_field "$uid" || continue
 		[ "${MXS_AV["$uid"]-}" != "${MXS_NEWAV["$uid"]}" ] || continue
 		changed=1
 		if [ -n "${MXS_NEWAV["$uid"]}" ]; then
@@ -915,7 +916,7 @@ fn mxs_initials(name) {
 	local a= b=
 	local -a p
 
-	name=${name//[[:cntrl:]]/ }
+	name := mxs_plain "$name"
 	name=${name#@}
 	read -ra p <<< "$name"
 	a=${p[0]-}
@@ -1003,6 +1004,7 @@ fn mxs_put(int n, int room, int sender, int ts, kind, eid, reply, body) {
 	local b piece
 	local -i len p take
 
+	body := mxc_clean "$body" body
 	kind := mxs_clip "$kind" 32
 	b := bytes len "$body"
 	if (( b <= MXS_WIDTH )); then
@@ -1034,7 +1036,7 @@ fn mxs_text(int n) {
 		out=${out:0:$pos}${r[$i]["txt"]}
 		i=$((i + 1))
 	done
-	MXS_TXT=$out
+	MXS_TXT := mxc_clean "$out" body
 }
 
 # mxs_seen ROOM TS: in MXS_SEEN, the ids of ROOM's messages kept from TS on. One
@@ -1095,7 +1097,7 @@ fn mxs_hear(raw) {
 
 	EP := mxc_ephemeral "$raw" "$MXS_USER" || { mxs_fail "$MXC_ERR"; return 1; }
 	for rid in "${!EP[@]}"; do
-		[[ $rid != *[[:cntrl:]]* ]] || continue
+		mxc_clean_field "$rid" || continue
 		if [ -n "${EP["$rid"]["typing"]+x}" ]; then
 			add=
 			us=()
@@ -1107,7 +1109,7 @@ fn mxs_hear(raw) {
 			mxs_setlines "$MXS_DIR/typing" "$rid" "$add" || { mxs_fail "mxstore: who is writing could not be kept"; return 1; }
 		fi
 		r=${EP["$rid"]["read"]-}
-		if [ -n "$r" ] && [[ $r != *[[:cntrl:]]* ]]; then
+		if [ -n "$r" ] && mxc_clean_field "$r"; then
 			mxs_setlines "$MXS_DIR/reads" "$rid" "$rid"$'\t'"$r"$'\t'"${EP["$rid"]["readts"]-0}"$'\n' || { mxs_fail "mxstore: where the account has read to could not be kept"; return 1; }
 		fi
 	done
@@ -1259,6 +1261,7 @@ fn mxs_pull() {
 			for uid in "${!J["account_data"]["events"]["$i"]["content"][@]}"; do
 				for rid in "${J["account_data"]["events"]["$i"]["content"]["$uid"][@]}"; do
 					[[ $rid == "!"* ]] || continue
+					mxc_clean_field "$rid" || continue
 					MXS_TITLES["direct"]["$rid"]=1
 				done
 			done
@@ -1289,7 +1292,7 @@ fn mxs_pull() {
 		done
 	done
 	MXS_NEXT=${J["next_batch"]-}
-	if [ -z "$MXS_NEXT" ]; then
+	if [ -z "$MXS_NEXT" ] || ! mxc_clean_field "$MXS_NEXT"; then
 		mxs_fail "mxstore: the sync said no next_batch"
 		return 3
 	fi
@@ -1336,6 +1339,7 @@ fn mxs_pull() {
 		done
 		changed["$rid"]=1
 		for uid in "${!MB["joined"][@]}"; do
+			mxc_clean_field "$uid" || continue
 			# every member the server returns says their name: none (null, missing or
 			# empty) is an empty name, which clears one kept before. A name beats none.
 			t := json type MB["joined"]["$uid"] .display_name 2> /dev/null || t=
@@ -1348,6 +1352,7 @@ fn mxs_pull() {
 			if [ "$t" = string ]; then av=${MB["joined"]["$uid"]["avatar_url"]-}; fi
 			mxs_avuri "$av" || av=
 			if [ -z "${MXS_NEWAV["$uid"]-}" ]; then MXS_NEWAV["$uid"]=$av; fi
+			nm := mxs_plain "$nm"
 			nm := mxs_clip "$nm" 255
 			MXS_TITLES["room"]["$rid"]["member"]["$uid"]=join
 			MXS_TITLES["room"]["$rid"]["display"]["$uid"]=$nm
@@ -1378,6 +1383,10 @@ fn mxs_pull() {
 			E=()
 			json parse E "$v" 2> /dev/null || continue
 			[ -n "${E["event_id"]-}" ] || continue
+			mxc_clean_field "${E["event_id"]}" || continue
+			mxc_clean_field "${E["sender"]-}" || continue
+			mxc_clean_field "${E["content"]["m.relates_to"]["event_id"]-}" || continue
+			mxc_clean_field "${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}" || continue
 			# Keep untimed events, as when the field is absent.
 			ts := mxc_ms "${E["origin_server_ts"]-}" 0
 			if [ "${E["type"]-}" = m.reaction ]; then
@@ -1389,7 +1398,8 @@ fn mxs_pull() {
 				RX["$rcnt"]["sender"]=${E["sender"]-}
 				RX["$rcnt"]["ts"]=$ts
 				RX["$rcnt"]["target"]=${E["content"]["m.relates_to"]["event_id"]}
-				t := mxs_clip "${E["content"]["m.relates_to"]["key"]}" 64
+				t := mxs_plain "${E["content"]["m.relates_to"]["key"]}"
+				t := mxs_clip "$t" 64
 				RX["$rcnt"]["key"]=$t
 				if (( rcnt == 0 || ts < rmin )); then rmin=$ts; fi
 				rcnt=$((rcnt + 1))
@@ -1400,7 +1410,7 @@ fn mxs_pull() {
 			L["$cnt"]["eid"]=${E["event_id"]}
 			L["$cnt"]["sender"]=${E["sender"]-}
 			L["$cnt"]["ts"]=$ts
-			L["$cnt"]["kind"]=${E["content"]["msgtype"]-}
+			L["$cnt"]["kind"] := mxs_plain "${E["content"]["msgtype"]-}"
 			L["$cnt"]["reply"]=${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}
 			L["$cnt"]["thread"]=
 			if [ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.thread ]; then
@@ -1531,7 +1541,7 @@ fn mxs_room(rid) {
 	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
 	r=()
 	r := db query "$MXS_R" where id eq "${MXS_RID["$rid"]}" || return 1
-	MXS_INFO["name"]=${r[0]["name"]:-Empty room}
+	MXS_INFO["name"] := mxs_plain "${r[0]["name"]:-Empty room}"
 	MXS_INFO["enc"]=${r[0]["enc"]}
 	MXS_INFO["prev"]=${r[0]["prev"]}
 	MXS_INFO["back"]=${r[0]["back"]}
@@ -1544,7 +1554,7 @@ fn mxs_who(uid) {
 	local nm=${MXS_NAME["$uid"]-}
 
 	[ -n "$nm" ] || nm=$uid
-	nm=${nm//[[:cntrl:]]/ }
+	nm := mxs_plain "$nm"
 	ret "$nm"
 }
 
@@ -1866,6 +1876,7 @@ fn mxs_react(dir, rid, key, target, emoji) {
 			if [ -n "${MXS_SEEN["$eid"]+x}" ]; then
 				MXS_KEPT=1
 			elif mxs_person "$MXS_USER"; then
+				emoji := mxs_plain "$emoji"
 				emoji := mxs_clip "$emoji" 64
 				if db insert "$MXS_X" "$room" "$ts" "$MXS_ID" "$target" "$emoji" "$eid" > /dev/null &&
 				   db flush "$MXS_X" && db flush "$MXS_P"; then
@@ -2105,7 +2116,7 @@ fn mxs_range(int room, int lo, int hi, int limit, dir) {
 		MXS_MSGS["$k"]["room"]=${MXS_RIDOF["${MXS_WR[$q]["room"]}"]-}
 		MXS_MSGS["$k"]["sender"]=${MXS_UID["${MXS_WR[$q]["sender"]}"]-}
 		MXS_MSGS["$k"]["ts"]=${MXS_WR[$q]["ts"]}
-		MXS_MSGS["$k"]["kind"]=${MXS_WR[$q]["kind"]}
+		MXS_MSGS["$k"]["kind"] := mxs_plain "${MXS_WR[$q]["kind"]}"
 		MXS_MSGS["$k"]["eid"]=${MXS_WR[$q]["eid"]}
 		MXS_MSGS["$k"]["reply"]=${MXS_WR[$q]["reply"]}
 		MXS_MSGS["$k"]["thread"]=${MXS_WTH["${MXS_WR[$q]["n"]}"]-}
@@ -2117,7 +2128,7 @@ fn mxs_range(int room, int lo, int hi, int limit, dir) {
 			mxs_text "${MXS_WR[$q]["n"]}"
 			MXS_MSGS["$k"]["body"]=$MXS_TXT
 		else
-			MXS_MSGS["$k"]["body"]=${MXS_WR[$q]["txt"]}
+			MXS_MSGS["$k"]["body"] := mxc_clean "${MXS_WR[$q]["txt"]}" body
 		fi
 		k=$((k + 1))
 		t=$((t + 1))
@@ -2138,9 +2149,9 @@ fn mxs_wfiles(int room, int lo, int hi) {
 	fr := db query "$MXS_F" where room eq "$room" and n gt "$lo" and n lt "$hi" || return 0
 	while [ -n "${fr[$j]["n"]+x}" ]; do
 		MXS_WF["${fr[$j]["n"]}"]["uri"]=${fr[$j]["uri"]}
-		MXS_WF["${fr[$j]["n"]}"]["name"]=${fr[$j]["name"]}
+		MXS_WF["${fr[$j]["n"]}"]["name"] := mxs_plain "${fr[$j]["name"]}"
 		MXS_WF["${fr[$j]["n"]}"]["size"]=${fr[$j]["size"]}
-		MXS_WF["${fr[$j]["n"]}"]["type"]=${fr[$j]["type"]}
+		MXS_WF["${fr[$j]["n"]}"]["type"] := mxs_plain "${fr[$j]["type"]}"
 		MXS_WF["${fr[$j]["n"]}"]["w"]=${fr[$j]["w"]}
 		MXS_WF["${fr[$j]["n"]}"]["h"]=${fr[$j]["h"]}
 		j=$((j + 1))
@@ -2276,7 +2287,7 @@ fn mxs_reacts(rid, int ts, me) {
 	r := db query "$MXS_X" where room eq "$room" and ts ge "$ts" || return 0
 	while [ -n "${r[$j]["target"]+x}" ]; do
 		t=${r[$j]["target"]}
-		k=${r[$j]["key"]}
+		k := mxs_plain "${r[$j]["key"]}"
 		uid=${MXS_UID["${r[$j]["sender"]}"]-}
 		s="$t|$k|$uid"
 		j=$((j + 1))

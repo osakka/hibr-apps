@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.626
+# hibr: 0.99.628
 # mxc -- the one Matrix library of huitrix: the read side and the write side. A
 # library (kind `lib`) for scripts; written from the Matrix client-server
 # specification, to the interface of
@@ -200,7 +200,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.6.0
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.6.1
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -226,11 +226,31 @@ MXC_RETRY=
 MXC_V3=/_matrix/client/v3
 MXC_MEDIA=/_matrix/media/v3
 
+# Display text only. Keep one space per control so words stay separate
+# and offsets into old, overlapping message rows remain valid. In a body,
+# LF and TAB are layout. Spell out C1 even on shells whose cntrl misses it.
+fn mxc_clean(t, mode = "line") {
+	if [ "$mode" = body ]; then
+		t=${t//[$'\x01'-$'\x08'$'\x0b'-$'\x1f'$'\x7f']/ }
+	else
+		t=${t//[[:cntrl:]]/ }
+	fi
+	t=${t//[$'\u0080'-$'\u009f']/ }
+	ret "$t"
+}
+
+# An identifier or token must survive exactly, never be rewritten.
+fn mxc_clean_field(value) {
+	local plain
+	plain := mxc_clean "$value"
+	[ "$plain" = "$value" ]
+}
+
 # The one way a failure is said: status s in MXC_ST, words in MXC_ERR. It
 # answers 0 so that a caller under set -e is not stopped in here; whoever
 # calls it returns the status itself.
 fn mxc_fail(int s, why) {
-	MXC_ERR=$why
+	MXC_ERR := mxc_clean "$why"
 	MXC_ST=$s
 	return 0
 }
@@ -377,7 +397,7 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 	MXC_RETRY=
 	mxc_server "$server" || return 1
 	[ -z "$ca" ] || [ -r "$ca" ] || { mxc_fail 1 "mxc: the CA file cannot be read"; return 1; }
-	if [[ $tok == *[[:space:]]* ]] || [[ $tok == *[[:cntrl:]]* ]]; then
+	if [[ $tok == *[[:space:]]* ]] || ! mxc_clean_field "$tok"; then
 		mxc_fail 1 "mxc: the token must be one word"
 		return 1
 	fi
@@ -400,7 +420,7 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 		return 3
 	fi
 	MXC_HTTP=$c
-	MXC_TYPE=${R["headers"]["content-type"]-}
+	MXC_TYPE := mxc_clean "${R["headers"]["content-type"]-}"
 	rb=${R["body"]-}
 	if [ -n "$out" ]; then
 		rb=
@@ -408,7 +428,7 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 	fi
 	json parse J "$rb" 2> /dev/null || J=()
 	if [ "$c" -ge 300 ]; then
-		MXC_CODE=${J["errcode"]-}
+		MXC_CODE := mxc_clean "${J["errcode"]-}"
 		MXC_RETRY := mxc_ms "${J["retry_after_ms"]-}"
 		if [ "$c" = 401 ] || [ "$MXC_CODE" = M_UNKNOWN_TOKEN ]; then
 			mxc_fail 4 "mxc: the session has ended (the token is no longer good)"
@@ -605,6 +625,7 @@ fn mxc_rooms(text) {
 		t := json type J ".rooms.$sec" 2> /dev/null || t=
 		[ "$t" = object ] || continue
 		for id in "${!J["rooms"]["$sec"][@]}"; do
+			mxc_clean_field "$id" || continue
 			n=$((n + 1))
 			RM["$id"]["encrypted"]=false
 			RM["$id"]["membership"]=$sec
@@ -619,7 +640,7 @@ fn mxc_rooms(text) {
 				heroes=
 				for i in "${!J["rooms"]["$sec"]["$id"]["summary"]["m.heroes"][@]}"; do
 					uid=${J["rooms"]["$sec"]["$id"]["summary"]["m.heroes"]["$i"]-}
-					[[ $uid == @* && $uid != *[[:cntrl:]]* ]] || continue
+					[[ $uid == @* ]] && mxc_clean_field "$uid" || continue
 					heroes+="${heroes:+$'\t'}$uid"
 				done
 				RM["$id"]["heroes"]=$heroes
@@ -635,16 +656,16 @@ fn mxc_rooms(text) {
 					type=${E["type"]-}
 					case $type in
 					m.room.canonical_alias)
-						RM["$id"]["alias"]=${E["content"]["alias"]-}
+						RM["$id"]["alias"] := mxc_clean "${E["content"]["alias"]-}"
 						;;
 					m.room.name)
-						RM["$id"]["name"]=${E["content"]["name"]-}
+						RM["$id"]["name"] := mxc_clean "${E["content"]["name"]-}"
 						;;
 					m.room.member)
 						uid=${E["state_key"]-}
-						if [ -n "$uid" ]; then
-							RM["$id"]["members"]["$uid"]=${E["content"]["membership"]-}
-							RM["$id"]["display"]["$uid"]=${E["content"]["displayname"]-}
+						if [ -n "$uid" ] && mxc_clean_field "$uid"; then
+							RM["$id"]["members"]["$uid"] := mxc_clean "${E["content"]["membership"]-}"
+							RM["$id"]["display"]["$uid"] := mxc_clean "${E["content"]["displayname"]-}"
 						fi
 						# the one invited is the user, and the sender asked them in
 						if [ "$sec" = invite ] && [ "${E["content"]["membership"]-}" = invite ]; then
@@ -662,8 +683,8 @@ fn mxc_rooms(text) {
 						RM["$id"]["last"]["sender"]=${E["sender"]-}
 						t := mxc_ms "${E["origin_server_ts"]-}"
 						RM["$id"]["last"]["ts"]=$t
-						RM["$id"]["last"]["msgtype"]=${E["content"]["msgtype"]-}
-						RM["$id"]["last"]["body"]=${E["content"]["body"]-}
+						RM["$id"]["last"]["msgtype"] := mxc_clean "${E["content"]["msgtype"]-}"
+						RM["$id"]["last"]["body"] := mxc_clean "${E["content"]["body"]-}" body
 						;;
 					esac
 				done
@@ -708,7 +729,7 @@ fn mxc_ephemeral(text, user = "") {
 					for k in "${!E["content"]["user_ids"][@]}"; do
 						u=${E["content"]["user_ids"]["$k"]-}
 						[ -n "$u" ] || continue
-						[[ $u != *[[:cntrl:]]* ]] || continue
+						mxc_clean_field "$u" || continue
 						v+="${v:+$'\t'}$u"
 					done
 				fi
@@ -1201,7 +1222,7 @@ fn mxc_sendfile(server, ca, tok, room, key, uri, name, size, mime, width = "", h
 	mxc_want mxc_sendfile "a room" "$room" '!' || return
 	mxc_key mxc_sendfile "$key" || return
 	mxc_want mxc_sendfile "the file's address" "$uri" 'mxc://' || return
-	if [ -z "$name" ] || [[ $name == *[[:cntrl:]]* ]]; then
+	if [ -z "$name" ] || ! mxc_clean_field "$name"; then
 		mxc_fail 1 "mxc_sendfile: the file's name is needed, in one line"
 		return 1
 	fi
@@ -1269,16 +1290,16 @@ fn mxc_filemsg(content) {
 	m.file | m.image | m.audio | m.video) ;;
 	*) mxc_fail 1 "mxc_filemsg: this is no file message"; return 1 ;;
 	esac
-	if [[ ${C["url"]-} != mxc://* ]]; then
+	if [[ ${C["url"]-} != mxc://* ]] || ! mxc_clean_field "${C["url"]-}"; then
 		mxc_fail 1 "mxc_filemsg: this file message has no mxc:// address"
 		return 1
 	fi
 	v=${C["filename"]-}
 	[ -n "$v" ] || v=${C["body"]-}
 	Q["msgtype"]=${C["msgtype"]}
-	Q["name"]=$v
+	Q["name"] := mxc_clean "$v"
 	Q["uri"]=${C["url"]}
-	Q["type"]=${C["info"]["mimetype"]-}
+	Q["type"] := mxc_clean "${C["info"]["mimetype"]-}"
 	for k in size w h; do
 		v=${C["info"]["$k"]-}
 		if [[ $v =~ ^[0-9]{1,15}$ ]]; then
