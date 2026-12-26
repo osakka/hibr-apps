@@ -14,8 +14,11 @@
 #              never kept.
 #   since      where the last sync came to (what mxc_sync gave as next_batch)
 #   msgs.db    a row a message, or a row a piece of one (see below)
-#   rooms.db   a row a room: its number, id, name, whether it is encrypted, the
+#   rooms.db   a row a room: its number, id, display name, encryption flag, the
 #              position to page back from, and whether its whole history is here
+#   titles     two JSON lines, replaced together. Readers need only the first
+#              (direct flag and peer by room). Sync merges state and summary
+#              changes into the second. A missing file asks for fresh state.
 #   people.db  a row a person: a number, the Matrix id and the display name (empty
 #              when the person has none: then the row holds the id and nothing
 #              else). One name a person, the one they go by; no per-room names.
@@ -95,7 +98,7 @@
 #                           [i][n sender ts kind eid reply body]
 #   mxs_rooms               every room with what was said last, the room with the
 #                           newest message first, in MXS_ROOMS (MXS_NR of them):
-#                           [i][rid name enc ts who body eid from unread firstu rpe].
+#                           [i][rid name direct enc ts who body eid from unread firstu rpe].
 #                           An encrypted room, or one with no message, has ts 0 and no
 #                           who or body, and comes after the others, by name. eid and
 #                           from are the newest message's event id and sender (a user
@@ -202,7 +205,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.4.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.4.1
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -279,7 +282,7 @@ MXS_DEV=
 MXS_TOKEN=
 MXS_ID=0
 declare -gA MXS_RID MXS_RREC MXS_ENC MXS_PID MXS_UID MXS_SEEN MXS_INFO MXS_MSGS MXS_RIDOF MXS_C MXS_NAME MXS_PREC MXS_NEWNAME
-declare -gA MXS_RNAME MXS_READ MXS_XC
+declare -gA MXS_RNAME MXS_READ MXS_XC MXS_TITLES MXS_CHATS
 # threads.db and reacts.db (handles; empty when the store has not made them yet),
 # what mxs_range read last (MXS_WR the rows, MXS_WIX which of them it keeps, MXS_WTH
 # the thread of each), 1 in MXS_ALL when the thread's own messages are wanted too,
@@ -503,6 +506,10 @@ fn mxs_load() {
 	MXS_RREC=()
 	MXS_ENC=()
 	MXS_RNAME=()
+	MXS_CHATS=()
+	if [ -s "$MXS_DIR/titles" ]; then
+		IFS= read -r x < "$MXS_DIR/titles" && json parse MXS_CHATS "$x" || { mxs_fail "mxstore: unreadable room titles"; return 1; }
+	fi
 	MXS_PID=()
 	MXS_UID=()
 	MXS_NAME=()
@@ -575,7 +582,7 @@ fn mxs_open(dir) {
 		MXS_F := db open "$dir/files.db" || MXS_F=
 		[ -z "$MXS_F" ] || MXS_FN := db size "$MXS_F" || MXS_FN=0
 	fi
-	mxs_load
+	mxs_load || { mxs_close; return 1; }
 }
 
 fn mxs_close() {
@@ -809,12 +816,90 @@ fn mxs_hear(raw) {
 	done
 }
 
+# The title in rooms.db is also the search index. Keep its inputs separately:
+# an incremental sync may change just one of them. Heroes come first in the
+# order chosen by the server. Members fill in when there is no summary.
+fn mxs_title(rid) {
+	local title u status nm first= second= third= peer= suffix= direct=0
+	local -i count=0 total=0 left=0
+	local -a heroes
+	local -A seen
+
+	title=${MXS_TITLES["room"]["$rid"]["name"]-}
+	[ -n "$title" ] || title=${MXS_TITLES["room"]["$rid"]["alias"]-}
+	if [ -z "$title" ]; then
+		heroes=()
+		IFS=$'\t' read -ra heroes <<< "${MXS_TITLES["room"]["$rid"]["heroes"]-}" || :
+		if [ -n "${MXS_TITLES["room"]["$rid"]["joined"]+x}" ]; then
+			total=$(( ${MXS_TITLES["room"]["$rid"]["joined"]} + ${MXS_TITLES["room"]["$rid"]["invited"]:-0} - 1 ))
+			if (( total <= 0 )); then left=1; fi
+		fi
+		# Only when nobody remains do former members name the room.
+		for (( ; left <= 1; left++ )); do
+			for u in "${heroes[@]}" "${!MXS_TITLES["room"]["$rid"]["member"][@]}"; do
+				[ -n "$u" ] && [ "$u" != "$MXS_USER" ] || continue
+				[ -z "${seen["$u"]+x}" ] || continue
+				status=${MXS_TITLES["room"]["$rid"]["member"]["$u"]-}
+				case $status in
+				join | invite) (( ! left )) || continue ;;
+				leave | ban) (( left )) || continue ;;
+				"") ;; # a hero whose state was not supplied
+				*) continue ;;
+				esac
+				seen["$u"]=1
+				count=$((count + 1))
+				if (( count > 3 )); then continue; fi
+				nm=${MXS_TITLES["room"]["$rid"]["display"]["$u"]-${MXS_NAME["$u"]-}}
+				[ -n "$nm" ] || nm=$u
+				case $count in
+				1) first=$nm; peer=$u ;;
+				2) second=$nm ;;
+				3) third=$nm ;;
+				esac
+			done
+			if (( count > 0 || total > 0 )); then break; fi
+		done
+		if (( left == 1 )); then suffix=" (left)"; fi
+		if (( total < count )); then total=$count; fi
+		case $count in
+		0) title="Empty room" ;;
+		1) title="$first$suffix"
+			if (( total == 2 )); then title="$first and 1 other"; fi
+			if (( total > 2 )); then title="$first and $((total - 1)) others"; fi ;;
+		*) if (( total > 3 )); then
+				title="$first, $second and $((total - 2)) others$suffix"
+			elif (( count == 3 )); then
+				title="$first, $second and $third$suffix"
+			elif (( total == 3 )); then
+				title="$first, $second and 1 other"
+			else
+				title="$first and $second$suffix"
+			fi ;;
+		esac
+	fi
+	if [ -n "${MXS_TITLES["has_direct"]-}" ]; then
+		direct=${MXS_TITLES["direct"]["$rid"]-0}
+	elif (( total == 1 && ! left )); then
+		direct=1
+	fi
+	MXS_CHATS["$rid"]["direct"]=$direct
+	if (( total != 1 )); then peer=; fi
+	MXS_CHATS["$rid"]["peer"]=$peer
+	title := mxs_plain "$title"
+	title := mxs_clip "$title" 255
+	if [ "$title" != "${MXS_RNAME["$rid"]-}" ]; then
+		db set "$MXS_R" "${MXS_RREC["$rid"]}" name "$title" || return 1
+		MXS_RNAME["$rid"]=$title
+	fi
+}
+
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
-	local raw since= st id rid t v src i k type name out uid nm due=0 cv cap ev
+	local raw since= st id rid t v src i k type out uid nm due=0 cv cap ev
+	local seed= data key status titles chats
 	local -i room sender n cnt min ts rcnt rmin
-	local -A S rooms J E L RX want MB FM
+	local -A rooms J E L RX want MB FM changed
 
 	mxs_account_read "$MXS_DIR" || return 1
 	mxs_people_names || return 1
@@ -823,28 +908,79 @@ fn mxs_pull() {
 	if [ -f "$MXS_DIR/since" ]; then
 		read -r since < "$MXS_DIR/since" || :
 	fi
+	MXS_TITLES=()
+	if [ -s "$MXS_DIR/titles" ]; then
+		{
+			IFS= read -r chats
+			IFS= read -r titles
+		} < "$MXS_DIR/titles"
+		json parse MXS_TITLES "$titles" || { mxs_fail "mxstore: unreadable room state"; return 1; }
+	elif [ -n "$since" ]; then
+		# Fetch state and account data once for old stores. Only the
+		# normal sync below advances since, so we don't skip messages.
+		seed := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "" 0 '{"room":{"timeline":{"limit":0}}}'
+		st=$?
+		if [ "$st" != 0 ]; then mxs_fail "$MXC_ERR"; return "$st"; fi
+		due=1
+	fi
 	raw := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$since" 0
 	st=$?
 	if [ "$st" != 0 ]; then
 		mxs_fail "$MXC_ERR"
 		return "$st"
 	fi
-	json parse S "$raw" 2> /dev/null || S=()
-	MXS_NEXT=${S["next_batch"]-}
+	for data in "$seed" "$raw"; do
+		[ -n "$data" ] || continue
+		rooms=()
+		rooms := mxc_rooms "$data" || { mxs_fail "$MXC_ERR"; return 1; }
+		J=()
+		json parse J "$data" || return 1
+		# m.direct replaces the whole mapping, even when it is empty.
+		for i in "${!J["account_data"]["events"][@]}"; do
+			[ "${J["account_data"]["events"]["$i"]["type"]-}" = m.direct ] || continue
+			MXS_TITLES["has_direct"]=1
+			unset MXS_TITLES["direct"]
+			for uid in "${!J["account_data"]["events"]["$i"]["content"][@]}"; do
+				for rid in "${J["account_data"]["events"]["$i"]["content"]["$uid"][@]}"; do
+					[[ $rid == "!"* ]] || continue
+					MXS_TITLES["direct"]["$rid"]=1
+				done
+			done
+			for rid in "${!MXS_RID[@]}"; do changed["$rid"]=1; done
+		done
+		for rid in "${!rooms[@]}"; do
+			[ "${rooms["$rid"]["membership"]-}" = join ] || continue
+			if [ -z "${MXS_TITLES["room"]["$rid"]["name"]+x}" ]; then
+				MXS_TITLES["room"]["$rid"]["name"]=${MXS_RNAME["$rid"]-}
+				changed["$rid"]=1
+				want["$rid"]=1
+			fi
+			for key in name alias heroes joined invited; do
+				[ -n "${rooms["$rid"]["$key"]+x}" ] || continue
+				MXS_TITLES["room"]["$rid"]["$key"]=${rooms["$rid"]["$key"]}
+				changed["$rid"]=1
+				if [ "$key" = heroes ]; then want["$rid"]=1; fi
+			done
+			for uid in "${!rooms["$rid"]["members"][@]}"; do
+				status=${rooms["$rid"]["members"]["$uid"]}
+				MXS_TITLES["room"]["$rid"]["member"]["$uid"]=$status
+				nm=${rooms["$rid"]["display"]["$uid"]-}
+				if [ -n "$nm" ] || [ "$status" = join ]; then
+					MXS_TITLES["room"]["$rid"]["display"]["$uid"]=$nm
+				fi
+				changed["$rid"]=1
+			done
+		done
+	done
+	MXS_NEXT=${J["next_batch"]-}
 	if [ -z "$MXS_NEXT" ]; then
 		mxs_fail "mxstore: the sync said no next_batch"
 		return 3
 	fi
-	rooms := mxc_rooms "$raw"
-	st=$?
-	if [ "$st" != 0 ]; then
-		mxs_fail "$MXC_ERR"
-		return "$st"
-	fi
-	json parse J "$raw"
 	# who is writing, and where the account has read to
 	mxs_hear "$raw" || return 1
-	# People's names: one call a room the sync names with events in it (a change of
+	# People's names: new rooms and changed hero lists need the members
+	# even without events. Also ask once per room with events (a change of
 	# name is an event in each room the person is in, so the room is named; a room
 	# that is named only for who is writing in it is not), and every room
 	# the store knows when the names are due. The first name seen for a person
@@ -874,14 +1010,24 @@ fn mxs_pull() {
 		fi
 		MB=()
 		json parse MB "$out" 2> /dev/null || continue
+		# A successful joined_members is a snapshot. Preserve the last
+		# display name of somebody who has left, and invitations from state.
+		for uid in "${!MXS_TITLES["room"]["$rid"]["member"][@]}"; do
+			[ "${MXS_TITLES["room"]["$rid"]["member"]["$uid"]}" = join ] || continue
+			[ -z "${MB["joined"]["$uid"]+x}" ] || continue
+			MXS_TITLES["room"]["$rid"]["member"]["$uid"]=leave
+		done
+		changed["$rid"]=1
 		for uid in "${!MB["joined"][@]}"; do
 			# every member the server returns says their name: none (null, missing or
 			# empty) is an empty name, which clears one kept before. A name beats none.
 			t := json type MB["joined"]["$uid"] .display_name 2> /dev/null || t=
 			nm=
 			if [ "$t" = string ]; then nm=${MB["joined"]["$uid"]["display_name"]-}; fi
-			if [ -n "${MXS_NEWNAME["$uid"]-}" ]; then continue; fi
 			nm := mxs_clip "$nm" 255
+			MXS_TITLES["room"]["$rid"]["member"]["$uid"]=join
+			MXS_TITLES["room"]["$rid"]["display"]["$uid"]=$nm
+			if [ -n "${MXS_NEWNAME["$uid"]-}" ]; then continue; fi
 			MXS_NEWNAME["$uid"]=$nm
 		done
 	done
@@ -890,11 +1036,6 @@ fn mxs_pull() {
 		[ "${rooms["$rid"]["membership"]-join}" = join ] || continue
 		mxs_room_id "$rid" "${rooms["$rid"]["prev_batch"]-}" || { mxs_fail "mxstore: a room could not be kept"; return 1; }
 		room=$MXS_ID
-		name=${rooms["$rid"]["name"]-}
-		if [ -n "${rooms["$rid"]["name"]+x}" ]; then
-			name := mxs_clip "$name" 255
-			db set "$MXS_R" "${MXS_RREC["$rid"]}" name "$name" || return 1
-		fi
 		# An encrypted room is kept as not read: marked, and nothing of it kept.
 		if [ "${rooms["$rid"]["encrypted"]-}" = true ] && [ "${MXS_ENC["$rid"]-0}" != 1 ]; then
 			db set "$MXS_R" "${MXS_RREC["$rid"]}" enc 1 || return 1
@@ -1008,8 +1149,19 @@ fn mxs_pull() {
 		db set "$MXS_P" "${MXS_PREC["$uid"]}" name "${MXS_NEWNAME["$uid"]}" || return 1
 		MXS_NAME["$uid"]=${MXS_NEWNAME["$uid"]}
 	done
+	for rid in "${!changed[@]}"; do
+		[ -n "${MXS_RID["$rid"]+x}" ] || continue
+		mxs_title "$rid" || { mxs_fail "mxstore: a room title could not be kept"; return 1; }
+	done
 	# flush first; the caller saves how far it came only after this
 	db flush "$MXS_M" && db flush "$MXS_R" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_X" && db flush "$MXS_F" || { mxs_fail "mxstore: the store could not be written"; return 1; }
+	if [ "${#changed[@]}" -gt 0 ] || [ ! -s "$MXS_DIR/titles" ] || [ -n "${J["account_data"]["events"]+x}" ]; then
+		MXS_TITLES["version"]=1
+		MXS_CHATS["version"]=1
+		chats := json emit MXS_CHATS || return 1
+		titles := json emit MXS_TITLES || return 1
+		printf '%s\n%s\n' "$chats" "$titles" > "$MXS_DIR/titles.tmp" && mv "$MXS_DIR/titles.tmp" "$MXS_DIR/titles" || { mxs_fail "mxstore: room state could not be kept"; return 1; }
+	fi
 	command rm -f "$MXS_DIR/names-due"
 }
 
@@ -1050,7 +1202,7 @@ fn mxs_room(rid) {
 	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
 	r=()
 	r := db query "$MXS_R" where id eq "${MXS_RID["$rid"]}" || return 1
-	MXS_INFO["name"]=${r[0]["name"]}
+	MXS_INFO["name"]=${r[0]["name"]:-Empty room}
 	MXS_INFO["enc"]=${r[0]["enc"]}
 	MXS_INFO["prev"]=${r[0]["prev"]}
 	MXS_INFO["back"]=${r[0]["back"]}
@@ -1118,12 +1270,13 @@ fn mxs_rooms() {
 			p=$((p + 1))
 		done
 		for ((q = n; q > p; q--)); do
-			for f in rid name enc ts who body eid from unread firstu rpe; do
+			for f in rid name direct enc ts who body eid from unread firstu rpe; do
 				MXS_ROOMS["$q"]["$f"]=${MXS_ROOMS["$((q - 1))"]["$f"]}
 			done
 		done
 		MXS_ROOMS["$p"]["rid"]=$rid
 		MXS_ROOMS["$p"]["name"]=$nm
+		MXS_ROOMS["$p"]["direct"]=${MXS_CHATS["$rid"]["direct"]-0}
 		MXS_ROOMS["$p"]["enc"]=$enc
 		MXS_ROOMS["$p"]["ts"]=$ts
 		MXS_ROOMS["$p"]["who"]=$who
@@ -2122,6 +2275,21 @@ fn mxs_when(kind, int arg, int now) {
 	MXS_T1=$(( hi * 1000 - 1 ))
 }
 
+# When the only two matches are a person and the chat named for that
+# very person, search the whole chat (including the account's replies).
+# Both readers collect people first and rooms last.
+fn mxs_chat_match() {
+	local peer
+
+	if (( MXS_NC == 2 )) && [ "$MXS_CK" = room ]; then
+		peer=${MXS_CHATS["$MXS_CV"]["peer"]-}
+		if [ -n "$peer" ] && [ "$MXS_CL" = "$peer $MXS_CV" ]; then
+			MXS_NC=1
+			MXS_CL=$MXS_CV
+		fi
+	fi
+}
+
 # mxs_named RUN: how many people and rooms have RUN (lower case) in their name,
 # letter case aside, in MXS_NC; and, as MXS_CL, who they are (Matrix ids). When
 # there is one, MXS_CK is person or room and MXS_CV its id. A person with no
@@ -2153,6 +2321,7 @@ fn mxs_named(run) {
 			MXS_CL+="${MXS_CL:+ }$k"
 		fi
 	done
+	mxs_chat_match
 }
 
 # mxs_near_named RUN: as mxs_named, for the people and rooms whose name `db` finds
@@ -2185,6 +2354,7 @@ fn mxs_near_named(run) {
 		MXS_CL+="${MXS_CL:+ }${r[$i]["rid"]}"
 		i=$((i + 1))
 	done
+	mxs_chat_match
 }
 
 # mxs_reading WORD KIND VALUE COULD SINCE UPTO: the next reading of MXS_READ (its

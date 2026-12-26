@@ -74,7 +74,9 @@
 #                                         heard, to pass as SINCE the next time.
 #   mxc_rooms SYNC_TEXT                   what that sync says of each room, as a map by
 #                                         room id: membership (join, invite or leave),
-#                                         name, members (user -> its membership), last
+#                                         name, alias, heroes (tab separated), joined
+#                                         and invited counts, members (user -> membership),
+#                                         display (user -> display name), last
 #                                         (event_id, sender, ts, msgtype, body),
 #                                         prev_batch, encrypted (true or false), and
 #                                         for an invitation invited_by (who asked the
@@ -197,7 +199,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.5.0
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.5.1
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -560,7 +562,7 @@ fn mxc_state(server, ca, tok, room, type, key = "") {
 # mxc_rooms SYNC_TEXT: what a sync's answer says of each room: those the user
 # has joined, those it is invited to, and those it has left.
 fn mxc_rooms(text) {
-	local sec id src i t v type out
+	local sec id src i t v type out key uid heroes
 	local -i n
 	local -A J RM E
 
@@ -575,6 +577,20 @@ fn mxc_rooms(text) {
 			RM["$id"]["membership"]=$sec
 			v=${J["rooms"]["$sec"]["$id"]["timeline"]["prev_batch"]-}
 			[ -z "$v" ] || RM["$id"]["prev_batch"]=$v
+			# A summary can change just one count, or clear the heroes.
+			for key in joined invited; do
+				v=${J["rooms"]["$sec"]["$id"]["summary"]["m.${key}_member_count"]-}
+				if [[ $v =~ ^(0|[1-9][0-9]{0,8})$ ]]; then RM["$id"]["$key"]=$v; fi
+			done
+			if [ -n "${J["rooms"]["$sec"]["$id"]["summary"]["m.heroes"]+x}" ]; then
+				heroes=
+				for i in "${!J["rooms"]["$sec"]["$id"]["summary"]["m.heroes"][@]}"; do
+					uid=${J["rooms"]["$sec"]["$id"]["summary"]["m.heroes"]["$i"]-}
+					[[ $uid == @* && $uid != *[[:cntrl:]]* ]] || continue
+					heroes+="${heroes:+$'\t'}$uid"
+				done
+				RM["$id"]["heroes"]=$heroes
+			fi
 			# an invitation has its stripped state under invite_state
 			for src in state timeline invite_state; do
 				t := json type J["rooms"]["$sec"]["$id"]["$src"] .events 2> /dev/null || t=
@@ -585,11 +601,18 @@ fn mxc_rooms(text) {
 					json parse E "$v" 2> /dev/null || continue
 					type=${E["type"]-}
 					case $type in
+					m.room.canonical_alias)
+						RM["$id"]["alias"]=${E["content"]["alias"]-}
+						;;
 					m.room.name)
 						RM["$id"]["name"]=${E["content"]["name"]-}
 						;;
 					m.room.member)
-						[ -z "${E["state_key"]-}" ] || RM["$id"]["members"]["${E["state_key"]}"]=${E["content"]["membership"]-}
+						uid=${E["state_key"]-}
+						if [ -n "$uid" ]; then
+							RM["$id"]["members"]["$uid"]=${E["content"]["membership"]-}
+							RM["$id"]["display"]["$uid"]=${E["content"]["displayname"]-}
+						fi
 						# the one invited is the user, and the sender asked them in
 						if [ "$sec" = invite ] && [ "${E["content"]["membership"]-}" = invite ]; then
 							RM["$id"]["invited_by"]=${E["sender"]-}

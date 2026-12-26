@@ -81,7 +81,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.4.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.4.1
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -521,7 +521,7 @@ fn msg_live(int id) {
 
 # The rooms, and the chosen room's newest messages; the store opened, read, closed.
 fn msg_load(int id) {
-	local d=${MG[$id]["dir"]} i f want=${MG[$id]["rid"]-} found=0
+	local d=${MG[$id]["dir"]} i f want=${MG[$id]["rid"]-} found=0 group pos=0
 
 	unset MGR["$id"] MGM["$id"]
 	MG[$id]["n"]=0
@@ -533,11 +533,17 @@ fn msg_load(int id) {
 	mxs_open "$d" || return 0
 	if mxs_me "$d"; then MG[$id]["me"]=$MXS_ME; fi
 	mxs_rooms
-	for ((i = 0; i < MXS_NR; i++)); do
-		for f in rid name enc ts who body eid from unread firstu rpe; do
-			MGR[$id][$i]["$f"]=${MXS_ROOMS[$i]["$f"]}
+	# Preserve newest-first order within each section and selection by id.
+	for group in 1 0; do
+		for ((i = 0; i < MXS_NR; i++)); do
+			[ "${MXS_ROOMS[$i]["direct"]}" = "$group" ] || continue
+			for f in rid name enc ts who body eid from unread firstu rpe; do
+				MGR[$id][$pos]["$f"]=${MXS_ROOMS[$i]["$f"]}
+			done
+			if [ -n "$want" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$want" ]; then found=$pos; fi
+			pos=$((pos + 1))
 		done
-		if [ -n "$want" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$want" ]; then found=$i; fi
+		if [ "$group" = 1 ]; then MG[$id]["people"]=$pos; fi
 	done
 	MG[$id]["n"]=$MXS_NR
 	MG[$id]["sel"]=$found
@@ -580,7 +586,6 @@ fn msg_notify(int id) {
 		if [ -n "$base" ] && [ "${MG[$id]["ne:$rid"]-}" != "$eid" ] && [ "$from" != "$me" ] && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
 			if [ "$rid" != "$open" ] || [ -z "$front" ]; then
 				nm=${MGR[$id][$i]["name"]}
-				[ -n "$nm" ] || nm="Unnamed room"
 				nm := mxs_plain "$nm"
 				who := mxs_plain "${MGR[$id][$i]["who"]}"
 				body := mxs_plain "${MGR[$id][$i]["body"]}"
@@ -1564,15 +1569,18 @@ fn msg_drawrooms(int id, int h, int w) {
 	n=${MG[$id]["n"]:-0}
 	sel=${MG[$id]["sel"]:-0}
 	top=${MG[$id]["top"]:-0}
-	vis=$(( (h - 3) / 2 ))
+	local people=${MG[$id]["people"]:-0} extra=0 heading=Rooms
+	if (( people > 0 && people < n )); then extra=1; fi
+	vis=$(( (h - 3 - extra) / 2 ))
 	(( vis >= 1 )) || vis=1
 	(( sel >= top )) || top=$sel
 	(( sel < top + vis )) || top=$((sel - vis + 1))
 	MG[$id]["top"]=$top
 
-	# the left: the rooms, two rows each
+	# The section at the top keeps its heading while scrolling.
+	if (( top < people )); then heading=People; fi
 	console pen "$DT_DIM" "$DT_FACE" bold
-	t := msg_fit " Rooms" "$lw"
+	t := msg_fit " $heading" "$lw"
 	console put -p "w$id" 1 0 "$t"
 	if (( n == 0 )); then
 		console pen "$DT_DIM" "$DT_FACE"
@@ -1581,8 +1589,15 @@ fn msg_drawrooms(int id, int h, int w) {
 	fi
 	for ((i = top; i < n && i < top + vis; i++)); do
 		r=$((2 + (i - top) * 2))
+		if (( top < people && i >= people )); then
+			if (( i == people )); then
+				console pen "$DT_DIM" "$DT_FACE" bold
+				t := msg_fit " Rooms" "$lw"
+				console put -p "w$id" "$r" 0 "$t"
+			fi
+			r=$((r + 1))
+		fi
 		nm=${MGR[$id][$i]["name"]}
-		[ -n "$nm" ] || nm="Unnamed room"
 		if [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
 			nm="x $nm"
 			l2="not read yet"
@@ -1628,7 +1643,6 @@ fn msg_drawrooms(int id, int h, int w) {
 	# the right: the open room
 	if (( n > 0 )); then
 		nm=${MGR[$id][$sel]["name"]}
-		[ -n "$nm" ] || nm="Unnamed room"
 		if [ "${MGR[$id][$sel]["enc"]}" = 1 ]; then
 			console pen "$DT_DIM" "$DT_FACE" bold
 			t := msg_fit "x $nm" "$rw"
@@ -1975,7 +1989,7 @@ fn msg_roomname(int id, rid) {
 	for ((i = 0; i < n; i++)); do
 		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then nm=${MGR[$id][$i]["name"]}; break; fi
 	done
-	[ -n "$nm" ] || nm="Unnamed room"
+	[ -n "$nm" ] || nm=$rid
 	ret "$nm"
 }
 
