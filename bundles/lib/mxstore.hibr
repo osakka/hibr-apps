@@ -47,6 +47,13 @@
 #              character: a name is a stranger's text), and a caption after it, so that the
 #              search finds a file by the words of its name. The readers give each file
 #              message its uri, name, size, type, w and h in MXS_MSGS (see mxs_range).
+#   avatars    the picture each person has on the server: a line a person, USER TAB ADDRESS,
+#              the address a plain mxc:// one (mxs_avuri; a stranger's text that is not one is
+#              never kept). No table, as typing is none: it is small, read whole when the
+#              store is opened (mxs_avatar says one) and written whole, and moved into place,
+#              by the sync that brought a change (mxs_avatars_keep). A person who has none, or
+#              who took theirs away, has no line. It is made by the first sync after it was
+#              missing, which also asks every room for its members, once, as names-due does.
 #   typing     who is writing: a line a person, ROOM TAB USER TAB SECONDS (the time it was
 #              heard, in seconds). A sync that says who is writing in a room says all of
 #              them, so it replaces the room's lines. Written whole, by the sync, and
@@ -143,6 +150,10 @@
 #                           (FILE's own name when not given), only text. The type is
 #                           from FILE's extension (mxs_mime). mxs_sendfile_job says
 #                           it as a job does, as mxs_send_job does.
+#   mxs_avatar UID          the address of the person's picture, in RET (empty when none);
+#                           mxs_hue UID COUNT says which of COUNT colours is theirs, and
+#                           mxs_initials NAME their letters, in RET: the same for the same
+#                           person wherever they are drawn
 #   mxs_plain TEXT          TEXT on one line with no control character, in RET: what a
 #                           stranger's name or caption is made before it is kept or drawn
 #   mxs_react DIR RID KEY TARGET EMOJI   react to the event TARGET and keep the
@@ -205,7 +216,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.4.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.5.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -282,7 +293,7 @@ MXS_DEV=
 MXS_TOKEN=
 MXS_ID=0
 declare -gA MXS_RID MXS_RREC MXS_ENC MXS_PID MXS_UID MXS_SEEN MXS_INFO MXS_MSGS MXS_RIDOF MXS_C MXS_NAME MXS_PREC MXS_NEWNAME
-declare -gA MXS_RNAME MXS_READ MXS_XC MXS_TITLES MXS_CHATS
+declare -gA MXS_RNAME MXS_READ MXS_XC MXS_TITLES MXS_CHATS MXS_AV MXS_NEWAV
 # threads.db and reacts.db (handles; empty when the store has not made them yet),
 # what mxs_range read last (MXS_WR the rows, MXS_WIX which of them it keeps, MXS_WTH
 # the thread of each), 1 in MXS_ALL when the thread's own messages are wanted too,
@@ -582,6 +593,7 @@ fn mxs_open(dir) {
 		MXS_F := db open "$dir/files.db" || MXS_F=
 		[ -z "$MXS_F" ] || MXS_FN := db size "$MXS_F" || MXS_FN=0
 	fi
+	mxs_avatars_load
 	mxs_load || { mxs_close; return 1; }
 }
 
@@ -631,6 +643,95 @@ fn mxs_extras() {
 		mxs_fail "mxstore: the threads, reactions and files cannot be kept"
 		return 1
 	fi
+}
+
+# mxs_avuri ADDRESS: 0 when ADDRESS is a plain mxc:// address (a server name, then one
+# name of the media: letters, digits and . _ - only, 255 bytes at most), else 1. A stranger's
+# text that is anything else is never fetched and never kept.
+fn mxs_avuri(u) {
+	local re='^mxc://[A-Za-z0-9._-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+$'
+
+	(( ${#u} <= 255 )) || return 1
+	[[ $u =~ $re ]]
+}
+
+# mxs_avatars_load: avatars, read whole (it is small) into MXS_AV; a line that holds no plain
+# address is passed over.
+fn mxs_avatars_load() {
+	local line u v
+
+	MXS_AV=()
+	[ -f "$MXS_DIR/avatars" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		u=${line%%$'\t'*}
+		v=${line#*$'\t'}
+		[ -n "$u" ] && [ "$u" != "$line" ] || continue
+		if mxs_avuri "$v"; then MXS_AV["$u"]=$v; fi
+	done < "$MXS_DIR/avatars"
+	return 0
+}
+
+# mxs_avatars_keep: what the member pass said (MXS_NEWAV, a person's address or none) is kept
+# for the people the store has, and the file made again when something changed or it was not
+# there. Written whole and moved into place: a reader never sees half of it.
+fn mxs_avatars_keep() {
+	local uid out=
+	local -i changed=0
+
+	for uid in "${!MXS_NEWAV[@]}"; do
+		[ -n "${MXS_PID["$uid"]+x}" ] || continue
+		[[ $uid != *[[:cntrl:]]* ]] || continue
+		[ "${MXS_AV["$uid"]-}" != "${MXS_NEWAV["$uid"]}" ] || continue
+		changed=1
+		if [ -n "${MXS_NEWAV["$uid"]}" ]; then
+			MXS_AV["$uid"]=${MXS_NEWAV["$uid"]}
+		else
+			unset MXS_AV["$uid"]
+		fi
+	done
+	if (( ! changed )) && [ -f "$MXS_DIR/avatars" ]; then return 0; fi
+	for uid in "${!MXS_AV[@]}"; do out+="$uid"$'\t'"${MXS_AV["$uid"]}"$'\n'; done
+	printf '%s' "$out" > "$MXS_DIR/avatars.tmp" && mv "$MXS_DIR/avatars.tmp" "$MXS_DIR/avatars" || { mxs_fail "mxstore: the pictures could not be kept"; return 1; }
+}
+
+# mxs_avatar UID: the address of the person's picture, in RET; empty when they have none.
+fn mxs_avatar(uid) {
+	ret "${MXS_AV["$uid"]-}"
+}
+
+# mxs_hue UID COUNT: which of COUNT colours is the person's, in RET (0 to COUNT less one). It is
+# made from the id alone, so it is the same for one person in every room and on every start.
+fn mxs_hue(uid, int count) {
+	local -i i h=0 c
+
+	(( count > 0 )) || count=1
+	for ((i = 0; i < ${#uid}; i++)); do
+		printf -v c '%d' "'${uid:$i:1}"
+		h=$(( (h * 31 + c) % 1000003 ))
+	done
+	ret "$((h % count))"
+}
+
+# mxs_initials NAME: the letters a person is drawn with where no picture is: the first letter
+# of the first word of their name and of the last when there are two or more, capitals, in
+# RET; the id's own first letter when the name is only the id; ? when there is nothing.
+fn mxs_initials(name) {
+	local a= b=
+	local -a p
+
+	name=${name//[[:cntrl:]]/ }
+	name=${name#@}
+	read -ra p <<< "$name"
+	a=${p[0]-}
+	a=${a:0:1}
+	if (( ${#p[@]} > 1 )); then
+		b=${p[$(( ${#p[@]} - 1 ))]}
+		b=${b:0:1}
+	fi
+	a=${a^^}
+	b=${b^^}
+	[ -n "$a" ] || a="?"
+	ret "$a$b"
 }
 
 # mxs_people_names: a people.db made before names were kept has no `name` column,
@@ -896,7 +997,7 @@ fn mxs_title(rid) {
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
-	local raw since= st id rid t v src i k type out uid nm due=0 cv cap ev
+	local raw since= st id rid t v src i k type out uid nm due=0 cv cap ev av
 	local seed= data key status titles chats
 	local -i room sender n cnt min ts rcnt rmin
 	local -A rooms J E L RX want MB FM changed
@@ -905,6 +1006,8 @@ fn mxs_pull() {
 	mxs_people_names || return 1
 	mxs_extras || return 1
 	[ ! -f "$MXS_DIR/names-due" ] || due=1
+	# a store that has kept no pictures yet asks every room for its members, once
+	[ -f "$MXS_DIR/avatars" ] || due=1
 	if [ -f "$MXS_DIR/since" ]; then
 		read -r since < "$MXS_DIR/since" || :
 	fi
@@ -987,6 +1090,7 @@ fn mxs_pull() {
 	# is the one kept, and none is kept only when no room gives one; a room the
 	# server refuses is passed over.
 	MXS_NEWNAME=()
+	MXS_NEWAV=()
 	for rid in "${!rooms[@]}"; do
 		[ "${rooms["$rid"]["membership"]-join}" = join ] || continue
 		ev=0
@@ -1024,6 +1128,13 @@ fn mxs_pull() {
 			t := json type MB["joined"]["$uid"] .display_name 2> /dev/null || t=
 			nm=
 			if [ "$t" = string ]; then nm=${MB["joined"]["$uid"]["display_name"]-}; fi
+			# their picture: a plain mxc:// address, or none (anything else is a stranger's text and
+			# is not kept); the first one seen is the one kept
+			t := json type MB["joined"]["$uid"] .avatar_url 2> /dev/null || t=
+			av=
+			if [ "$t" = string ]; then av=${MB["joined"]["$uid"]["avatar_url"]-}; fi
+			mxs_avuri "$av" || av=
+			if [ -z "${MXS_NEWAV["$uid"]-}" ]; then MXS_NEWAV["$uid"]=$av; fi
 			nm := mxs_clip "$nm" 255
 			MXS_TITLES["room"]["$rid"]["member"]["$uid"]=join
 			MXS_TITLES["room"]["$rid"]["display"]["$uid"]=$nm
@@ -1149,6 +1260,7 @@ fn mxs_pull() {
 		db set "$MXS_P" "${MXS_PREC["$uid"]}" name "${MXS_NEWNAME["$uid"]}" || return 1
 		MXS_NAME["$uid"]=${MXS_NEWNAME["$uid"]}
 	done
+	mxs_avatars_keep || return 1
 	for rid in "${!changed[@]}"; do
 		[ -n "${MXS_RID["$rid"]+x}" ] || continue
 		mxs_title "$rid" || { mxs_fail "mxstore: a room title could not be kept"; return 1; }

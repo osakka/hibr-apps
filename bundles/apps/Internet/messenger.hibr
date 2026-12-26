@@ -81,7 +81,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.4.1
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.5.0
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -156,11 +156,24 @@ MSG_PH=
 # (msg_picdraw) that any picture of Messenger is drawn with.
 MSG_PIC_ROWS=6
 MSG_PIC_COLS=24
+# A person's picture beside what they say (the owner chose it on ticket 14407): small, 2 rows by
+# 4 columns, once where somebody else begins to speak; the one drawing is msg_avatar. The
+# colours are the ones a person's initials stand on (white letters; each is 5:1 or more against
+# white), and the narrowest conversation, in columns, that has room for the picture and its words.
+MSG_AV_ROWS=2
+MSG_AV_COLS=4
+MSG_AV_MIN=40
+MSG_AV_COLORS=("#2b6cb0" "#276749" "#975a16" "#9b2c2c" "#553c9a" "#97266d" "#086f83" "#9c4221")
+# What the picture job is given (it has its own copy): the addresses to fetch, one a line, and
+# the size of a small picture in pixels; MSG_DIR is the file job's.
+MSG_AVLIST=
+MSG_AW=
+MSG_AH=
 # The few emojis a message is reacted to with: the keys 1 to 6, and the places the
 # row above the box offers (the one place that says which).
 MSG_EMOJIS=("👍" "😄" "🎉" "👀" "✅" "🙏")
 # What a row of MGM holds, as msg_keep moves rows about.
-MSG_FIELDS=(who time eid qwho qbody reply body n ts ind furi fname fsize ftype fw fh)
+MSG_FIELDS=(who time eid qwho qbody reply body n ts ind furi fname fsize ftype fw fh uid av)
 # How far a thread's messages are drawn in from the room's, in columns.
 MSG_INDENT=3
 
@@ -470,7 +483,11 @@ fn msg_synced(int n, int st) {
 	[ -n "${MG[$id]["mode"]-}" ] || return 0
 	l := dt_joblast "$n"
 	case $l in
-	synced) MG[$id]["status"]="Up to date" ;;
+	synced)
+		MG[$id]["status"]="Up to date"
+		# a picture that could not be fetched is tried again after a sync
+		MG[$id]["avgen"]=$(( ${MG[$id]["avgen"]:-0} + 1 ))
+		;;
 	"error 4"*)
 		msg_form "$id"
 		MG[$id]["status"]="Your session has ended: sign in again"
@@ -706,6 +723,7 @@ fn msg_keep(int id) {
 	fi
 	MG[$id]["nm"]=$n
 	msg_decorate "$id"
+	msg_avstart "$id"
 }
 
 # MXS_MSGS[J] as row DST of MGM: who, when, the text and its number, what it answers
@@ -742,6 +760,9 @@ fn msg_keeprow(int id, int dst, int j, ind) {
 	MGM[$id][$dst]["ftype"]=${MXS_MSGS[$j]["ftype"]-}
 	MGM[$id][$dst]["fw"]=${MXS_MSGS[$j]["fw"]-}
 	MGM[$id][$dst]["fh"]=${MXS_MSGS[$j]["fh"]-}
+	# who it is, and the address of their picture (the store's; empty when they have none)
+	MGM[$id][$dst]["uid"]=${MXS_MSGS[$j]["sender"]}
+	MGM[$id][$dst]["av"] := mxs_avatar "${MXS_MSGS[$j]["sender"]}"
 }
 
 # What hangs on each message of MGM, the store being open: its reactions as a line
@@ -918,11 +939,17 @@ fn msg_pick(int id, int i) {
 # The open conversation as lines to draw, newest at index 0 (the bottom), each a
 # header (who and when) or a body line, wrapped to RW characters. The lines of the
 # message that was opened from a hit (pin) are marked p, and plo and phi say which.
-fn msg_layout(int id, int rw) {
-	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf fu=${MG[$id]["fu"]-}
+fn msg_layout(int id, int rw, int av = 0) {
+	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf fu=${MG[$id]["fu"]-} avs me=${MG[$id]["me"]-}
 	local n=${MG[$id]["nm"]:-0}
 	local -a parts btxt bkind
 
+	# with AV, 1, every line stands that far in from the left, where a person's picture is
+	# (it is drawn by msg_drawconv, where a message begins a run of one person's)
+	if (( av )); then
+		rw=$((rw - MSG_AV_COLS - 1))
+		rw0=$rw
+	fi
 	unset MGL["$id"]
 	MG[$id]["plo"]=
 	MG[$id]["phi"]=
@@ -940,6 +967,13 @@ fn msg_layout(int id, int rw) {
 		[ -z "$ind" ] || rw=$((rw0 - MSG_INDENT))
 		btxt+=("${MGM[$id][$j]["who"]}"$'\t'"${MGM[$id][$j]["time"]}")
 		bkind+=(H)
+		# Way A: somebody else's picture stands at the first message of a run of theirs (the
+		# one older than it is another person's, or none), not at every message
+		avs=
+		if (( av )) && [ -z "$ind" ] && [ "${MGM[$id][$j]["uid"]-}" != "$me" ]; then
+			avs=1
+			if (( j + 1 < n )) && [ -z "${MGM[$id][$((j + 1))]["ind"]-}" ] && [ "${MGM[$id][$((j + 1))]["uid"]-}" = "${MGM[$id][$j]["uid"]-}" ]; then avs=; fi
+		fi
 		if [ -n "${MGM[$id][$j]["reply"]}" ]; then
 			# what it answers, in one line, before the words
 			if [ -n "${MGM[$id][$j]["qwho"]}" ]; then
@@ -1024,6 +1058,8 @@ fn msg_layout(int id, int rw) {
 			MGL[$id][$k]["k"]=${bkind[$b]}
 			MGL[$id][$k]["p"]=
 			MGL[$id][$k]["i"]=$ind
+			MGL[$id][$k]["a"]=
+			if [ -n "$avs" ] && [ "${bkind[$b]}" = H ]; then MGL[$id][$k]["a"]=1; fi
 			if [ -n "$pin" ] && [ "${MGM[$id][$j]["n"]-}" = "$pin" ]; then MGL[$id][$k]["p"]=1; fi
 			k=$((k + 1))
 		done
@@ -1087,8 +1123,11 @@ fn msg_fileline(int id, int j) {
 	ret "$s"
 }
 
-# Whether this terminal draws pictures in pixels (the desktop's own question).
+# Whether this terminal draws pictures in pixels (the desktop's own question). HUITRIX_PIXELS,
+# set, says it does, as HUITRIX_NOW fixes the day: `desktop show` gives its terminal no cell
+# size, so a test cannot have pixels any other way (a cell is then taken as 8 by 16, msg_avpx).
 fn msg_pixels() {
+	[ -z "${HUITRIX_PIXELS-}" ] || return 0
 	command -v dt_imgpix > /dev/null || return 1
 	dt_imgpix
 }
@@ -1138,6 +1177,128 @@ fn msg_picdraw(int id, int r, int c, int rows, int cols, file) {
 	need img 2> /dev/null || return 1
 	dt_imgm
 	img draw "$file" "$r" "$c" "$rows" "$cols" "${DT_IMGARG[@]}" -p "w$id" 2> /dev/null
+}
+
+# --- people's pictures ---------------------------------------------------
+#
+# Beside what somebody else says, where they begin to speak, stands their picture, small: as it
+# is on the server, fetched once in the background and kept (the store's own, mxs_fetch_job, in
+# the account's folder `files`), and drawn with msg_picdraw. Where it is not here, or the terminal
+# draws no pixels, or the person has none, their initials stand in a colour of their own, which
+# is made from who they are alone (mxs_hue), the same in every room and on every start. A room is
+# drawn at once with initials and never waits for a picture: the job is its own (`avatar`, apart
+# from the one file job `fetch`), so a file being fetched never stops the pictures, nor they it.
+
+# The size of a person's picture in pixels, from the cells of MSG_AV_ROWS by MSG_AV_COLS, in
+# MSG_AW and MSG_AH. Only where the terminal draws pixels.
+fn msg_avpx() {
+	local g
+	local -a p
+
+	g := dt_imggfx
+	read -ra p <<< "$g"
+	# a terminal that does not say what a cell measures (the test's) is taken as 8 by 16
+	case ${p[1]:-0} in *[!0-9]* | 0 | 1) p[1]=8 ;; esac
+	case ${p[2]:-0} in *[!0-9]* | 0 | 1) p[2]=16 ;; esac
+	MSG_AW=$(( MSG_AV_COLS * p[1] ))
+	MSG_AH=$(( MSG_AV_ROWS * p[2] ))
+}
+
+# The kept copy of the small picture AV (an address) is, in Messenger's own folder, under the
+# name made from the address and the size alone.
+fn msg_avpath(int id, av) {
+	local k
+
+	msg_avpx
+	k := mxs_keepname "$av" "" "$MSG_AW" "$MSG_AH" || return 1
+	ret "${MG[$id]["dir"]}/files/$k"
+}
+
+# The one drawing of a person, MSG_AV_ROWS by MSG_AV_COLS cells at row R, column C: their picture
+# when it is kept here and pixels are drawn, else their initials on their colour. It knows
+# nothing of the line it stands beside, so whatever else shows a person (who reacted) draws them
+# with it. UID is who (the colour is made from it), WHO the name drawn (the letters), AV the
+# address of the picture, empty when there is none.
+fn msg_avatar(int id, int r, int c, uid, who, av) {
+	local f= col ini t
+
+	if [ -n "$av" ] && msg_pixels; then
+		f := msg_avpath "$id" "$av" || f=
+	fi
+	if [ -n "$f" ] && [ -f "$f" ] && msg_picdraw "$id" "$r" "$c" "$MSG_AV_ROWS" "$MSG_AV_COLS" "$f"; then
+		return 0
+	fi
+	col := mxs_hue "$uid" "${#MSG_AV_COLORS[@]}"
+	ini := mxs_initials "$who"
+	if (( ${#ini} == 1 )); then t="  $ini "; else t=" $ini "; fi
+	console pen "#ffffff" "${MSG_AV_COLORS[$col]}" bold
+	console put -p "w$id" "$r" "$c" "$t"
+	console put -p "w$id" "$((r + 1))" "$c" "    "
+	return 0
+}
+
+# The job's side: each address on its own line is fetched as a small picture and kept; one that
+# cannot be does not stop the others. It has its own copy of the variables.
+fn msg_avjob() {
+	local u
+
+	while IFS= read -r u; do
+		[ -n "$u" ] || continue
+		mxs_fetch_job "$MSG_DIR" "$u" "" "" "$MSG_AW" "$MSG_AH" > /dev/null || :
+	done <<< "$MSG_AVLIST"
+	echo "fetched"
+}
+
+# Start the fetch of the pictures the open conversation shows and has not got, in the
+# background, when the terminal draws pixels (elsewhere only initials are drawn, and nothing is
+# fetched). One job at a time; a picture that was tried and is not here is not tried again until
+# the next sync (avgen). The conversation is drawn as it is meanwhile.
+fn msg_avstart(int id) {
+	local j k a list= n=${MG[$id]["nm"]:-0} d=${MG[$id]["dir"]-} me=${MG[$id]["me"]-}
+	local -A once
+
+	[ -n "$d" ] || return 0
+	msg_pixels || return 0
+	if dt_jobrunning avatar "$id" > /dev/null; then return 0; fi
+	msg_avpx
+	for ((j = 0; j < n; j++)); do
+		a=${MGM[$id][$j]["av"]-}
+		[ -n "$a" ] || continue
+		# the account's own picture is never drawn in the room (somebody else's is), so not fetched
+		[ "${MGM[$id][$j]["uid"]-}" != "$me" ] || continue
+		[ -z "${once["$a"]+x}" ] || continue
+		once["$a"]=1
+		[ "${MG[$id]["avbad:$a"]-}" != "${MG[$id]["avgen"]:-0}" ] || continue
+		k := mxs_keepname "$a" "" "$MSG_AW" "$MSG_AH" || continue
+		[ -f "$d/files/$k" ] || list+="$a"$'\n'
+	done
+	[ -n "$list" ] || return 0
+	MSG_DIR=$d
+	MSG_AVLIST=$list
+	MG[$id]["avsent"]=$list
+	dt_job avatar "$id" msg_avfetched msg_avjob || MG[$id]["avsent"]=
+	MSG_AVLIST=
+	return 0
+}
+
+# The pictures' job is over: those that are still not here are marked, so that the job is not
+# started for them again at once; the conversation is drawn again, and what is left is fetched.
+fn msg_avfetched(int n, int st) {
+	local id=${DTJ[$n]["tag"]} u k
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if msg_pixels; then
+		msg_avpx
+		while IFS= read -r u; do
+			[ -n "$u" ] || continue
+			k := mxs_keepname "$u" "" "$MSG_AW" "$MSG_AH" || k=
+			if [ -z "$k" ] || [ ! -f "${MG[$id]["dir"]}/files/$k" ]; then MG[$id]["avbad:$u"]=${MG[$id]["avgen"]:-0}; fi
+		done <<< "${MG[$id]["avsent"]-}"
+	fi
+	MG[$id]["avsent"]=
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_avstart "$id"
+	dt_want 0
 }
 
 # The picture of message J at row R (the top row of its block, which is line K), when the
@@ -1437,7 +1598,7 @@ fn msg_filesent(int n, int st) {
 # bar beside it, and is brought to the middle once. With MARKS the words the search
 # is for are marked wherever they are.
 fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int rep = 0) {
-	local t nl vm off i r k who tm p m pk= kd x0s=$x0 rws=$rw
+	local t nl vm off i r k who tm p m pk= kd x0s=$x0 rws=$rw x0b=$x0 rwb=$rw av=0
 
 	# REP: the open room, where a message may be chosen to reply to (its rows are
 	# registered as msg:N, and the chosen one is drawn in the selection's colours)
@@ -1446,10 +1607,18 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	console pen "$DT_INK" "$DT_FACE" bold
 	t := msg_fit "$title" "$rw"
 	console put -p "w$id" "$r0" "$x0" "$t"
-	if [ "${MG[$id]["lgen"]-}" != "${MG[$id]["gen"]}" ] || [ "${MG[$id]["lrw"]-}" != "$rw" ]; then
-		msg_layout "$id" "$rw"
+	# in the open room, where there is room for it, a person's picture (or their initials) stands
+	# beside what they say: the words stand in from the left by its width and one more
+	(( ! rep )) || (( rw < MSG_AV_MIN )) || av=1
+	if [ "${MG[$id]["lgen"]-}" != "${MG[$id]["gen"]}" ] || [ "${MG[$id]["lrw"]-}" != "$rw" ] || [ "${MG[$id]["lav"]-}" != "$av" ]; then
+		msg_layout "$id" "$rw" "$av"
 		MG[$id]["lgen"]=${MG[$id]["gen"]}
 		MG[$id]["lrw"]=$rw
+		MG[$id]["lav"]=$av
+	fi
+	if (( av )); then
+		x0s=$((x0s + MSG_AV_COLS + 1))
+		rws=$((rws - MSG_AV_COLS - 1))
 	fi
 	nl=${MG[$id]["nl"]:-0}
 	vm=$((last - r0))
@@ -1549,12 +1718,16 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 		fi
 		# the picture of a file, where its block of rows is wholly in view
 		if [ "$kd" = GT ] && [ -n "$m" ]; then msg_picat "$id" "$m" "$r" "$x0" "$k" "$off"; fi
+		# a person's picture, beside the header and the line below it, where both are in view
+		if [ "$kd" = H ] && [ -n "$m" ] && [ -n "${MGL[$id][$k]["a"]-}" ] && (( k - 1 >= off )); then
+			msg_avatar "$id" "$r" "$x0b" "${MGM[$id][$m]["uid"]}" "${MGM[$id][$m]["who"]}" "${MGM[$id][$m]["av"]-}"
+		fi
 		# the whole width answers a click: on a thread's line it opens or closes the
 		# thread, on any other it chooses the message
 		x0=$x0s
 		rw=$rws
 		if (( rep )) && [ -n "$m" ]; then
-			if [ "$kd" = T ]; then dt_wreg "$id" "$r" "$x0" "$rw" "thread:$m"; else dt_wreg "$id" "$r" "$x0" "$rw" "msg:$m"; fi
+			if [ "$kd" = T ]; then dt_wreg "$id" "$r" "$x0b" "$rwb" "thread:$m"; else dt_wreg "$id" "$r" "$x0b" "$rwb" "msg:$m"; fi
 		fi
 	done
 }
