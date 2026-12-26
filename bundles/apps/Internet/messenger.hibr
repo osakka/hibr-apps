@@ -28,6 +28,19 @@
 # encrypted room has no box. What is written in a room and not sent stays with
 # that room while the window is open.
 #
+# Files (ticket 5172). A file somebody sent is one line in the room, in a thread and in a
+# search hit: its name, its size and its type. Nothing is fetched, opened or drawn by
+# itself. With a file chosen, o opens it (it is fetched in the background, kept in the
+# account's folder `files` under a name made from its address, and handed to the
+# desktop's opener; a kept copy is opened at once and asks the server nothing), s saves
+# it where the desktop's file picker says (the sender's name is only the suggestion
+# there), and p draws a picture small, in pixels, where the terminal draws them: until
+# the owner chooses otherwise a picture is drawn only when asked, and elsewhere it is its
+# line. f, or a click on + file, sends a file chosen with the picker; sending it again
+# after a failure is the same message, never two. A name, a caption and a type are a
+# stranger's text: drawn as plain text, and never what decides where a file is written.
+# A file is found by the words of its name in the search, and the hit opens its room.
+#
 # Threads and reactions (as the owner chose, way B: a thread unfolds in place, under
 # its first message, inside the conversation, and there is no third column). Under a
 # message its reactions are one line (each emoji once, with how many gave it; yours in
@@ -52,7 +65,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.2.1
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.3.0
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -99,11 +112,25 @@ MSG_REPLY=
 MSG_THREAD=
 MSG_TARGET=
 MSG_EMOJI=
+# What the file jobs are given (the same: a job has its own copy). MSG_URI is the file's
+# address, MSG_FNAME its name as a stranger wrote it (only its extension is used, to name a
+# kept copy), MSG_SAVE the path the person chose, MSG_FILE the file to send, MSG_PW and
+# MSG_PH the size of a small picture in pixels.
+MSG_URI=
+MSG_FNAME=
+MSG_SAVE=
+MSG_FILE=
+MSG_PW=
+MSG_PH=
+# How big a picture is drawn, in cells: the one place that says it, and the one drawing
+# (msg_picdraw) that any picture of Messenger is drawn with.
+MSG_PIC_ROWS=6
+MSG_PIC_COLS=24
 # The few emojis a message is reacted to with: the keys 1 to 6, and the places the
 # row above the box offers (the one place that says which).
 MSG_EMOJIS=("👍" "😄" "🎉" "👀" "✅" "🙏")
 # What a row of MGM holds, as msg_keep moves rows about.
-MSG_FIELDS=(who time eid qwho qbody reply body n ts ind)
+MSG_FIELDS=(who time eid qwho qbody reply body n ts ind furi fname fsize ftype fw fh)
 # How far a thread's messages are drawn in from the room's, in columns.
 MSG_INDENT=3
 
@@ -553,6 +580,13 @@ fn msg_keeprow(int id, int dst, int j, ind) {
 	MGM[$id][$dst]["n"]=${MXS_MSGS[$j]["n"]}
 	MGM[$id][$dst]["ts"]=${MXS_MSGS[$j]["ts"]}
 	MGM[$id][$dst]["ind"]=$ind
+	# a file message: what the store kept of it (a stranger's text, made one line there)
+	MGM[$id][$dst]["furi"]=${MXS_MSGS[$j]["furi"]-}
+	MGM[$id][$dst]["fname"]=${MXS_MSGS[$j]["fname"]-}
+	MGM[$id][$dst]["fsize"]=${MXS_MSGS[$j]["fsize"]-}
+	MGM[$id][$dst]["ftype"]=${MXS_MSGS[$j]["ftype"]-}
+	MGM[$id][$dst]["fw"]=${MXS_MSGS[$j]["fw"]-}
+	MGM[$id][$dst]["fh"]=${MXS_MSGS[$j]["fh"]-}
 }
 
 # What hangs on each message of MGM, the store being open: its reactions as a line
@@ -644,6 +678,22 @@ fn msg_idxof(int id, eid) {
 fn msg_drawoffer(int id, int row, int x0, int rw, int pk) {
 	local i c=$x0 lab wd mine=" ${MGM[$id][$pk]["mine"]-} " thr=${MG[$id]["thread"]-}
 
+	# a file can be opened or saved (and a picture drawn): first, since that is what the
+	# person came to do; each a key and a place to click
+	if [ -n "${MGM[$id][$pk]["furi"]-}" ]; then
+		local fa
+		for fa in "o:open:fopen" "s:save:fsave" "p:picture:fpic"; do
+			lab="${fa%%:*}: ${fa#*:}"
+			lab=${lab%:*}
+			[ "${fa##*:}" != fpic ] || [[ ${MGM[$id][$pk]["ftype"]-} == image/* ]] || continue
+			wd=${#lab}
+			(( c + wd <= x0 + rw )) || break
+			console pen "$DT_SELINK" "$DT_WELL"
+			console put -p "w$id" "$row" "$c" "$lab"
+			dt_wreg "$id" "$row" "$c" "$wd" "${fa##*:}"
+			c=$((c + wd + 2))
+		done
+	fi
 	console pen "$DT_DIM" "$DT_FACE"
 	console put -p "w$id" "$row" "$c" "React:"
 	c=$((c + 7))
@@ -713,7 +763,7 @@ fn msg_pick(int id, int i) {
 # header (who and when) or a body line, wrapped to RW characters. The lines of the
 # message that was opened from a hit (pin) are marked p, and plo and phi say which.
 fn msg_layout(int id, int rw) {
-	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw
+	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf
 	local n=${MG[$id]["nm"]:-0}
 	local -a parts btxt bkind
 
@@ -744,7 +794,29 @@ fn msg_layout(int id, int rw) {
 			btxt+=("$q")
 			bkind+=(Q)
 		fi
-		mapfile -t parts <<< "${MGM[$id][$j]["body"]}"
+		fb=${MGM[$id][$j]["body"]}
+		isf=
+		if [ -n "${MGM[$id][$j]["furi"]-}" ]; then
+			# a file: one line that says what it is, then its picture when one was asked
+			# for and is here, then a caption if it has one
+			isf=1
+			fl := msg_fileline "$id" "$j"
+			(( ${#fl} <= rw )) || fl="${fl:0:$((rw - 1))}…"
+			btxt+=("$fl")
+			bkind+=(F)
+			if msg_picshown "$id" "$j"; then
+				btxt+=("")
+				bkind+=(GT)
+				for ((b = 1; b < MSG_PIC_ROWS; b++)); do
+					btxt+=("")
+					bkind+=(G)
+				done
+			fi
+			fb=${fb#"${MGM[$id][$j]["fname"]}"}
+			fb=${fb#  }
+		fi
+		parts=()
+		if [ -z "$isf" ] || [ -n "$fb" ]; then mapfile -t parts <<< "$fb"; fi
 		for p in "${parts[@]}"; do
 			while (( ${#p} > rw )); do
 				cut=${p:0:$rw}
@@ -808,6 +880,384 @@ fn msg_layout(int id, int rw) {
 		fi
 	done
 	MG[$id]["nl"]=$k
+}
+
+# --- files ------------------------------------------------------------------
+#
+# A file somebody sent is a line in the conversation: its name, its size and its type.
+# Nothing is fetched, opened or drawn by itself: o opens it (it is fetched in the
+# background into Messenger's own folder, under a name made from its address, and
+# handed to the desktop's opener), s saves it where the file picker says, p draws a
+# picture small, f (or a click on + file) sends one. A name, a caption and a type are a
+# stranger's text: they are only ever drawn, and never decide where a file is written.
+
+# BYTES as a person reads them.
+fn msg_human(int b) {
+	if (( b < 1024 )); then
+		ret "$b B"
+	elif (( b < 1048576 )); then
+		ret "$(( (b + 512) / 1024 )) KB"
+	else
+		ret "$(( b / 1048576 )).$(( (b % 1048576) * 10 / 1048576 )) MB"
+	fi
+}
+
+# The one line of file J of the open conversation: its name, size and type, as plain text.
+fn msg_fileline(int id, int j) {
+	local nm ty sz s h
+
+	nm := mxs_plain "${MGM[$id][$j]["fname"]}"
+	ty := mxs_plain "${MGM[$id][$j]["ftype"]}"
+	sz=${MGM[$id][$j]["fsize"]-}
+	s="▤ $nm"
+	if [[ $sz =~ ^[1-9][0-9]{0,14}$ ]]; then
+		h := msg_human "$sz"
+		s+="  ·  $h"
+	fi
+	[ -z "$ty" ] || s+="  ·  $ty"
+	ret "$s"
+}
+
+# Whether this terminal draws pictures in pixels (the desktop's own question).
+fn msg_pixels() {
+	command -v dt_imgpix > /dev/null || return 1
+	dt_imgpix
+}
+
+# The size of a small picture in pixels, from the cells of MSG_PIC_ROWS by MSG_PIC_COLS, in
+# MSG_PW and MSG_PH.
+fn msg_picpx() {
+	local g
+	local -a p
+
+	g := dt_imggfx
+	read -ra p <<< "$g"
+	MSG_PW=$(( MSG_PIC_COLS * ${p[1]:-8} ))
+	MSG_PH=$(( MSG_PIC_ROWS * ${p[2]:-16} ))
+}
+
+# The kept copy of the file J is: in Messenger's own folder, under a name made from its
+# address (and its extension when it is a plain one), never from what a sender said. With
+# SMALL its small picture's.
+fn msg_keptpath(int id, int j, small = "") {
+	local k
+
+	if [ -n "$small" ]; then
+		msg_picpx
+		k := mxs_keepname "${MGM[$id][$j]["furi"]}" "${MGM[$id][$j]["fname"]}" "$MSG_PW" "$MSG_PH" || return 1
+	else
+		k := mxs_keepname "${MGM[$id][$j]["furi"]}" "${MGM[$id][$j]["fname"]}" || return 1
+	fi
+	ret "${MG[$id]["dir"]}/files/$k"
+}
+
+# Whether file J's picture is to be drawn now: it was asked for, is here, and the terminal
+# draws pixels. Elsewhere a file is its line and nothing is lost but the picture.
+fn msg_picshown(int id, int j) {
+	local f
+
+	[ -n "${MG[$id]["picask:${MGM[$id][$j]["eid"]}"]-}" ] || return 1
+	[[ ${MGM[$id][$j]["ftype"]-} == image/* ]] || return 1
+	msg_pixels || return 1
+	f := msg_keptpath "$id" "$j" small || return 1
+	[ -f "$f" ]
+}
+
+# The one drawing of a picture in Messenger: FILE in ROWS by COLS cells at row R, column C of
+# the window. The desktop's own (img draw) places pixels, or leaves what it cannot.
+fn msg_picdraw(int id, int r, int c, int rows, int cols, file) {
+	need img 2> /dev/null || return 1
+	dt_imgm
+	img draw "$file" "$r" "$c" "$rows" "$cols" "${DT_IMGARG[@]}" -p "w$id" 2> /dev/null
+}
+
+# The picture of message J at row R (the top row of its block, which is line K), when the
+# whole block is in view from line OFF on.
+fn msg_picat(int id, int j, int r, int c, int k, int off) {
+	local f
+
+	(( k - MSG_PIC_ROWS + 1 >= off )) || return 0
+	msg_picshown "$id" "$j" || return 0
+	f := msg_keptpath "$id" "$j" small || return 0
+	msg_picdraw "$id" "$r" "$c" "$MSG_PIC_ROWS" "$MSG_PIC_COLS" "$f"
+	return 0
+}
+
+# The index in MGM of the chosen message when it is a file, else 1.
+fn msg_chosenfile(int id) {
+	local pk
+
+	pk := msg_pickidx "$id"
+	[ -n "$pk" ] || return 1
+	[ -n "${MGM[$id][$pk]["furi"]-}" ] || return 1
+	ret "$pk"
+}
+
+# A file job is running: one at a time, said plainly.
+fn msg_filebusy(int id) {
+	if dt_jobrunning fetch "$id" > /dev/null; then
+		MG[$id]["status"]="Another file is being fetched: wait for it"
+		return 0
+	fi
+	return 1
+}
+
+# The fetch job's side: it has its own copy of the variables, and reads the token from the
+# account file itself.
+fn msg_filejob() {
+	mxs_fetch_job "$MSG_DIR" "$MSG_URI" "$MSG_FNAME" "$MSG_SAVE" "$MSG_PW" "$MSG_PH"
+}
+
+# Start the fetch of file J, for WHAT: open, save (to SAVE) or pic.
+fn msg_filefetch(int id, int j, what, save = "") {
+	local small=
+
+	[ "$what" != pic ] || small=small
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_URI=${MGM[$id][$j]["furi"]}
+	MSG_FNAME=${MGM[$id][$j]["fname"]}
+	MSG_SAVE=$save
+	MSG_PW=
+	MSG_PH=
+	if [ -n "$small" ]; then
+		msg_picpx
+	fi
+	MG[$id]["fwhat"]=$what
+	MG[$id]["fname"]=${MGM[$id][$j]["fname"]}
+	MG[$id]["feid"]=${MGM[$id][$j]["eid"]}
+	MG[$id]["fsave"]=$save
+	MG[$id]["fpath"] := msg_keptpath "$id" "$j" "$small"
+	if dt_job fetch "$id" msg_fetched msg_filejob; then
+		MG[$id]["status"]="Fetching…"
+	else
+		MG[$id]["status"]="The file could not be fetched: the job could not be started"
+	fi
+	MSG_SAVE=
+}
+
+# o: open the chosen file. A copy that is kept already is opened at once and asks the server
+# nothing; else it is fetched, and opened when it is here.
+fn msg_fileopen(int id) {
+	local j f
+
+	j := msg_chosenfile "$id" || return 0
+	msg_filebusy "$id" && return 0
+	f := msg_keptpath "$id" "$j" || { MG[$id]["status"]="This file has no address that can be fetched"; return 0; }
+	if [ -f "$f" ]; then
+		msg_openpath "$id" "$f" "${MGM[$id][$j]["eid"]}" "${MGM[$id][$j]["fname"]}"
+		return 0
+	fi
+	msg_filefetch "$id" "$j" open
+}
+
+# Whether the desktop has something that opens PATH: the desktop's own answer (dt_openers,
+# on this process's copy of what is declared, as Files asks it): a handler or an opener of
+# the file's type, not one that takes any file. When it cannot be asked, the file is
+# handed over as it was.
+fn msg_opencan(path) {
+	local n
+
+	dt_has dt_openers || return 0
+	dt_openers "$path"
+	# an opener that takes any file (a text editor) is the desktop's last resort for
+	# whatever has no type of its own, not something that opens this: it does not count
+	for n in "${DT_OWLIST[@]}"; do
+		[ "$n" != handler ] || return 0
+		case ${DT_OPENERS[$n]["types"]-} in
+		*" * "* | *" x "*) ;;
+		*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# Open the kept copy PATH of the file of event EID, or, when nothing on the desktop opens it,
+# offer to save it: the file picker comes up at once, to say where to keep it.
+fn msg_openpath(int id, path, eid, name) {
+	local j
+
+	if msg_opencan "$path"; then
+		MG[$id]["status"]="Opened $name"
+		dt_openfile "$path"
+		return 0
+	fi
+	j := msg_idxof "$id" "$eid"
+	if [ -z "$j" ]; then
+		MG[$id]["status"]="Nothing here opens $name: choose it and press s to save it"
+		return 0
+	fi
+	MG[$id]["status"]="Nothing here opens $name: choose where to save it"
+	msg_savepick "$id" "$j"
+}
+
+# s: save the chosen file, where the desktop's file picker says. Its name is only the
+# suggestion there (its last part, as Mail suggests an attachment's).
+fn msg_filesave(int id) {
+	local j nm
+
+	j := msg_chosenfile "$id" || return 0
+	msg_filebusy "$id" && return 0
+	msg_savepick "$id" "$j"
+}
+
+# The file picker for saving file J, its name only the suggestion.
+fn msg_savepick(int id, int j) {
+	local nm
+
+	nm := mxs_plain "${MGM[$id][$j]["fname"]}"
+	nm=${nm##*/}
+	nm=${nm//\\/_}
+	[[ $nm != .* ]] || nm=_${nm#.}
+	[ -n "${nm//[[:space:]]/}" ] || nm=file
+	MG[$id]["saveeid"]=${MGM[$id][$j]["eid"]}
+	dt_filepick save "Save file" "All files:*" "$HOME" "$nm" msg_filesaved "$id"
+}
+
+# The picker's answer for s: the place the person chose, and nothing from the sender.
+fn msg_filesaved(id = "", path = "", type = "") {
+	local j
+
+	[ -n "$path" ] || return 0
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if [[ $path != /* ]]; then
+		MG[$id]["status"]="The file was not saved: choose a place in a folder"
+		return 0
+	fi
+	j := msg_idxof "$id" "${MG[$id]["saveeid"]-}"
+	[ -n "$j" ] || { MG[$id]["status"]="The file was not saved: it is not in view any more"; return 0; }
+	msg_filebusy "$id" && return 0
+	msg_filefetch "$id" "$j" save "$path"
+}
+
+# p: draw the chosen picture small, or take it away again. It is fetched small, once.
+fn msg_picture(int id) {
+	local j eid f
+
+	j := msg_chosenfile "$id" || return 0
+	if [[ ${MGM[$id][$j]["ftype"]-} != image/* ]]; then
+		MG[$id]["status"]="This is not a picture: o opens it"
+		return 0
+	fi
+	if ! msg_pixels; then
+		MG[$id]["status"]="This screen draws no pictures: o opens it"
+		return 0
+	fi
+	eid=${MGM[$id][$j]["eid"]}
+	if [ -n "${MG[$id]["picask:$eid"]-}" ]; then
+		MG[$id]["picask:$eid"]=
+		MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+		return 0
+	fi
+	msg_filebusy "$id" && return 0
+	MG[$id]["picask:$eid"]=1
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	f := msg_keptpath "$id" "$j" small || return 0
+	[ -f "$f" ] || msg_filefetch "$id" "$j" pic
+}
+
+# The fetch is over.
+fn msg_fetched(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why what path
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	what=${MG[$id]["fwhat"]-}
+	path=${MG[$id]["fpath"]-}
+	case $l in
+	fetched*)
+		case $what in
+		open)
+			msg_openpath "$id" "$path" "${MG[$id]["feid"]-}" "${MG[$id]["fname"]}"
+			;;
+		save) MG[$id]["status"]="Saved ${MG[$id]["fsave"]##*/}" ;;
+		pic)
+			MG[$id]["status"]=
+			MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+			;;
+		esac
+		;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		MG[$id]["status"]="The file could not be fetched${why:+: $why}"
+		[ "$what" != pic ] || MG[$id]["picask:${MG[$id]["feid"]-}"]=
+		;;
+	*) MG[$id]["status"]="The file could not be fetched" ;;
+	esac
+	dt_want 0
+}
+
+# f: choose a file with the desktop's file picker, and send it to the open room. A room that
+# is encrypted has no box, and no sending.
+fn msg_attach(int id) {
+	msg_canwrite "$id" || return 0
+	if [ -n "${MG[$id]["fsending"]-}" ]; then
+		MG[$id]["status"]="A file is being sent: wait for it"
+		return 0
+	fi
+	MG[$id]["fsrid"]=${MG[$id]["rid"]}
+	dt_filepick open "Send a file" "All files:*" "$HOME" "" msg_attached "$id"
+}
+
+# The picker's answer for f. The same file to the same room keeps the same key, so sending
+# it again after it failed is the same message, never two.
+fn msg_attached(id = "", path = "", type = "") {
+	local rid=${MG[$id]["fsrid"]-}
+
+	[ -n "$path" ] || return 0
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	[ -n "$rid" ] || return 0
+	if [ ! -f "$path" ] || [ ! -r "$path" ]; then
+		MG[$id]["status"]="Not sent: that file cannot be read"
+		return 0
+	fi
+	if [ -z "${MG[$id]["fkey"]-}" ] || [ "${MG[$id]["fkpath"]-}" != "$path" ] || [ "${MG[$id]["fkrid"]-}" != "$rid" ]; then
+		MG[$id]["fkey"]="hf$EPOCHSECONDS$RANDOM$RANDOM"
+		MG[$id]["fkpath"]=$path
+		MG[$id]["fkrid"]=$rid
+	fi
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_RID=$rid
+	MSG_KEY=${MG[$id]["fkey"]}
+	MSG_FILE=$path
+	if dt_job sendfile "$id" msg_filesent msg_sendfilejob; then
+		MG[$id]["fsending"]=1
+		MG[$id]["status"]="Sending ${path##*/}…"
+	else
+		MG[$id]["status"]="Not sent: it could not be started"
+	fi
+	MSG_FILE=
+}
+
+# The job's side: it has its own copy of the variables above.
+fn msg_sendfilejob() {
+	mxs_sendfile_job "$MSG_DIR" "$MSG_RID" "$MSG_KEY" "$MSG_FILE"
+}
+
+fn msg_filesent(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	MG[$id]["fsending"]=
+	case $l in
+	sent*)
+		MG[$id]["status"]="Sent"
+		[ "$l" != "sent later" ] || { MG[$id]["status"]="Sent: it shows after the next sync"; MG[$id]["last"]=0; }
+		MG[$id]["fkey"]=
+		MG[$id]["pin"]=
+		MG[$id]["pick"]=
+		[ -n "${MG[$id]["thread"]-}" ] || MG[$id]["off"]=0
+		msg_load "$id"
+		;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		MG[$id]["status"]="Not sent. Press f to try again${why:+: $why}"
+		;;
+	*) MG[$id]["status"]="Not sent. Press f to try again" ;;
+	esac
+	dt_want 0
 }
 
 # --- the rooms and the conversation -----------------------------------------
@@ -906,6 +1356,9 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 				console pen "$DT_DIM" "$DT_FACE"
 			elif [ "$kd" = R ] || [ "$kd" = T ]; then
 				console pen "$DT_ACTIVE" "$DT_FACE"
+			elif [ "$kd" = F ]; then
+				console pen "$DT_SELINK" "$DT_WELL"
+				t=" $t "
 			else
 				console pen "$DT_INK" "$DT_FACE"
 			fi
@@ -915,6 +1368,8 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 				console put -p "w$id" "$r" "$x0" "$t"
 			fi
 		fi
+		# the picture of a file, where its block of rows is wholly in view
+		if [ "$kd" = GT ] && [ -n "$m" ]; then msg_picat "$id" "$m" "$r" "$x0" "$k" "$off"; fi
 		# the whole width answers a click: on a thread's line it opens or closes the
 		# thread, on any other it chooses the message
 		x0=$x0s
@@ -926,7 +1381,7 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 }
 
 fn msg_drawrooms(int id, int h, int w) {
-	local lw=$((w / 3)) x0 rw n sel top vis i r t l2 nm hint st pk bot typ txt cur thr
+	local lw=$((w / 3)) x0 rw n sel top vis i r t l2 nm hint st pk bot typ txt cur thr bw
 
 	(( lw >= 20 )) || lw=20
 	(( lw <= 34 )) || lw=34
@@ -1026,16 +1481,24 @@ fn msg_drawrooms(int id, int h, int w) {
 			typ=${MG[$id]["typing"]-}
 			txt=${MG[$id]["compose"]}
 			cur=${MG[$id]["composecur"]:-0}
+			# the box, and at its right end a place to click to send a file (when it fits)
+			bw=$((rw - 2))
+			if (( rw >= 40 )); then
+				bw=$((rw - 2 - 9))
+				console pen "$DT_SELINK" "$DT_WELL"
+				console put -p "w$id" $((h - 2)) $((x0 + rw - 8)) "+ file"
+				dt_wreg "$id" $((h - 2)) $((x0 + rw - 8)) 6 "attach"
+			fi
 			console pen "$DT_ACTIVE" "$DT_FACE" bold
 			console put -p "w$id" $((h - 2)) "$x0" "> "
 			if [ -z "$txt" ] && [ -z "$typ" ]; then
 				console pen "$DT_DIM" "$DT_FACE"
-				t := msg_fit "Write a message…" $((rw - 2))
+				t := msg_fit "Write a message…" "$bw"
 				console put -p "w$id" $((h - 2)) $((x0 + 2)) "$t"
 			else
-				dt_textdraw "$id" $((h - 2)) $((x0 + 2)) $((rw - 2)) "$txt" "$cur" $(( ${#typ} > 0 ? 1 : 0 )) "" ""
+				dt_textdraw "$id" $((h - 2)) $((x0 + 2)) "$bw" "$txt" "$cur" $(( ${#typ} > 0 ? 1 : 0 )) "" ""
 			fi
-			dt_wreg "$id" $((h - 2)) $((x0 + 2)) $((rw - 2)) "box"
+			dt_wreg "$id" $((h - 2)) $((x0 + 2)) "$bw" "box"
 			MG[$id]["bx"]=$((x0 + 2))
 		fi
 	else
@@ -1045,7 +1508,7 @@ fn msg_drawrooms(int id, int h, int w) {
 
 	# the bottom row: how the sync is, and the keys
 	st=${MG[$id]["status"]}
-	hint="Enter: write  [ ]: pick  1-6: react  t: thread  up/down: rooms  /: search  r: sync"
+	hint="Enter: write  [ ]: pick  1-6: react  t: thread  f: file  /: search  r: sync"
 	if [ -n "${MG[$id]["thread"]-}" ]; then
 		hint="Enter: write in thread  [ ]: pick  1-6: react  Esc: close thread  /: search"
 	fi
@@ -1794,6 +2257,10 @@ fn messenger_key(int id, key) {
 	"]") msg_choose "$id" -1 ;;
 	esc | escape) msg_escape "$id" ;;
 	t) msg_thread "$id" ;;
+	o) msg_fileopen "$id" ;;
+	s) msg_filesave "$id" ;;
+	p) msg_picture "$id" ;;
+	f) msg_attach "$id" ;;
 	[1-6]) msg_react "$id" $((key - 1)) ;;
 	down | j) msg_pick "$id" $((sel + 1)) ;;
 	up | k) msg_pick "$id" $((sel - 1)) ;;
@@ -2071,6 +2538,10 @@ fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 			if [ "${MG[$id]["thread"]-}" = "$cur" ]; then msg_thread_set "$id" ""; else msg_thread_set "$id" "$cur"; fi
 			;;
 		emo:*) msg_react "$id" "${tag#emo:}" ;;
+		fopen) msg_fileopen "$id" ;;
+		fsave) msg_filesave "$id" ;;
+		fpic) msg_picture "$id" ;;
+		attach) MG[$id]["typing"]=; msg_attach "$id" ;;
 		thr) msg_thread "$id" ;;
 		msg:*)
 			# a click on a message chooses it for a reply, and on the chosen one lets it go

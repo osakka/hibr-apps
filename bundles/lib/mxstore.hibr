@@ -35,6 +35,15 @@
 #   reacts.db  a row a reaction: room, ts, sender (a person's number), target
 #              (the event id reacted to), key (the emoji) and eid (the reaction's
 #              own event id, by which it is kept once). Made as threads.db is.
+#   files.db   a row a message that is a file (an m.file, m.image, m.audio or m.video
+#              with an mxc:// address): n (the message's number in msgs.db), room, uri,
+#              name, size, type, w and h (0 when the message has none). Made as threads.db
+#              is, beside msgs.db, whose rows and columns are as they were; a store made
+#              before files were kept has none, and its files stay plain messages. The
+#              message's text in msgs.db is the file's name (one line, no control
+#              character: a name is a stranger's text), and a caption after it, so that the
+#              search finds a file by the words of its name. The readers give each file
+#              message its uri, name, size, type, w and h in MXS_MSGS (see mxs_range).
 #   lock/      made by the sync that holds the store; only it writes
 #
 # Rows of msgs.db: n (a number that only grows, the message's), room and sender
@@ -90,6 +99,17 @@
 #                           message
 #   mxs_send_job DIR RID KEY TEXT [REPLY [THREAD]]   the same as a job says it:
 #                           "sent", "sent later" or "error STATUS WHY"
+#   mxs_sendfile DIR RID KEY FILE [NAME [MIME]]
+#                           upload FILE and say it in a room as a file message (a
+#                           picture, a sound, a film or a file by its type), and keep it
+#                           like any message; KEY makes it one message however
+#                           often it is sent (the upload is made again on a retry,
+#                           the message is not). NAME is what the message calls it
+#                           (FILE's own name when not given), only text. The type is
+#                           from FILE's extension (mxs_mime). mxs_sendfile_job says
+#                           it as a job does, as mxs_send_job does.
+#   mxs_plain TEXT          TEXT on one line with no control character, in RET: what a
+#                           stranger's name or caption is made before it is kept or drawn
 #   mxs_react DIR RID KEY TARGET EMOJI   react to the event TARGET and keep the
 #                           reaction; KEY makes it one reaction. mxs_react_job
 #                           says it as a job does, as mxs_send_job does.
@@ -150,7 +170,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.2.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.3.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -234,13 +254,15 @@ declare -gA MXS_RNAME MXS_READ MXS_XC
 # and what mxs_threads, mxs_reacts, mxs_eid and mxs_me say.
 MXS_T=
 MXS_X=
+MXS_F=
+MXS_FN=0
 MXS_ALL=0
 MXS_WC=0
 MXS_TN=0
 MXS_EN=0
 MXS_ETS=0
 MXS_ME=
-declare -gA MXS_WR MXS_WIX MXS_WTH MXS_TC MXS_TL MXS_RC MXS_RO MXS_RM
+declare -gA MXS_WR MXS_WIX MXS_WTH MXS_TC MXS_TL MXS_RC MXS_RO MXS_RM MXS_WF
 declare -ga MXS_TERMS MXS_FLT
 MXS_NM=0
 MXS_NREAD=0
@@ -269,6 +291,52 @@ fn mxs_clip(t, max) {
 		b := bytes len "$t"
 	done
 	ret "$t"
+}
+
+# mxs_filetext NAME CAPTION: the text a file message is kept with: its name, and a
+# caption after it when the caption says more than the name, one line, in RET.
+fn mxs_filetext(name, cap) {
+	local t
+
+	t := mxs_plain "$cap"
+	if [ -n "$t" ] && [ "$t" != "$name" ]; then name="$name  $t"; fi
+	ret "$name"
+}
+
+# mxs_plain TEXT: TEXT as a stranger's name or caption may be shown and kept: on one
+# line, every control character (a line break, a tab, the escape that starts a
+# terminal sequence) a space, in RET. It is never a path: nothing here decides where
+# a file is written.
+fn mxs_plain(t) {
+	t=${t//[[:cntrl:]]/ }
+	ret "$t"
+}
+
+# mxs_mime FILE: the type FILE's extension says, in RET; application/octet-stream for
+# one that is not known. The one table of the types a file is sent as.
+fn mxs_mime(f) {
+	local e=${f##*.} m=application/octet-stream
+
+	[[ $f == *.* ]] || e=
+	case ${e,,} in
+	png) m=image/png ;;
+	jpg | jpeg) m=image/jpeg ;;
+	gif) m=image/gif ;;
+	webp) m=image/webp ;;
+	svg) m=image/svg+xml ;;
+	pdf) m=application/pdf ;;
+	txt | md) m=text/plain ;;
+	csv) m=text/csv ;;
+	html | htm) m=text/html ;;
+	json) m=application/json ;;
+	zip) m=application/zip ;;
+	mp3) m=audio/mpeg ;;
+	ogg) m=audio/ogg ;;
+	wav) m=audio/wav ;;
+	mp4) m=video/mp4 ;;
+	webm) m=video/webm ;;
+	esac
+	ret "$m"
 }
 
 # Any of lock, sign-in and open can be first. Protect new files from the
@@ -457,6 +525,12 @@ fn mxs_open(dir) {
 		[ -z "$MXS_T" ] || MXS_TN := db size "$MXS_T" || MXS_TN=0
 	fi
 	if [ -f "$dir/reacts.db" ]; then MXS_X := db open "$dir/reacts.db" || MXS_X=; fi
+	MXS_F=
+	MXS_FN=0
+	if [ -f "$dir/files.db" ]; then
+		MXS_F := db open "$dir/files.db" || MXS_F=
+		[ -z "$MXS_F" ] || MXS_FN := db size "$MXS_F" || MXS_FN=0
+	fi
 	mxs_load
 }
 
@@ -466,11 +540,14 @@ fn mxs_close() {
 	[ -z "$MXS_P" ] || db close "$MXS_P" 2> /dev/null || :
 	[ -z "$MXS_T" ] || db close "$MXS_T" 2> /dev/null || :
 	[ -z "$MXS_X" ] || db close "$MXS_X" 2> /dev/null || :
+	[ -z "$MXS_F" ] || db close "$MXS_F" 2> /dev/null || :
 	MXS_M=
 	MXS_R=
 	MXS_P=
 	MXS_T=
 	MXS_X=
+	MXS_F=
+	MXS_FN=0
 }
 
 # mxs_extras: threads.db and reacts.db made when the store has not got them (a store
@@ -492,8 +569,15 @@ fn mxs_extras() {
 			MXS_X := db open "$MXS_DIR/reacts.db" || MXS_X=
 		fi
 	fi
-	if [ -z "$MXS_T" ] || [ -z "$MXS_X" ]; then
-		mxs_fail "mxstore: the threads and reactions cannot be kept"
+	if [ -z "$MXS_F" ]; then
+		if [ ! -f "$MXS_DIR/files.db" ]; then
+			MXS_F := db create "$MXS_DIR/files.db" n:int room:int uri:str:255 name:str:255 size:int type:str:128 w:int h:int || MXS_F=
+		else
+			MXS_F := db open "$MXS_DIR/files.db" || MXS_F=
+		fi
+	fi
+	if [ -z "$MXS_T" ] || [ -z "$MXS_X" ] || [ -z "$MXS_F" ]; then
+		mxs_fail "mxstore: the threads, reactions and files cannot be kept"
 		return 1
 	fi
 }
@@ -637,9 +721,9 @@ fn mxs_rseen(int room, int ts) {
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
-	local raw since= st id rid t v src i k type name out uid nm due=0
+	local raw since= st id rid t v src i k type name out uid nm due=0 cv cap
 	local -i room sender n cnt min ts rcnt rmin
-	local -A S rooms J E L RX want MB
+	local -A S rooms J E L RX want MB FM
 
 	mxs_account_read "$MXS_DIR" || return 1
 	mxs_people_names || return 1
@@ -760,6 +844,28 @@ fn mxs_pull() {
 				if [ "${E["content"]["m.relates_to"]["is_falling_back"]-}" = true ]; then L["$cnt"]["reply"]=; fi
 			fi
 			L["$cnt"]["body"]=${E["content"]["body"]-}
+			L["$cnt"]["furi"]=
+			case ${L["$cnt"]["kind"]} in
+			m.file | m.image | m.audio | m.video)
+				# a file: what mxc_filemsg reads of it is kept in files.db, and its text is
+				# its name (one line) and a caption when there is one, for the search
+				json get E["content"] . cv 2> /dev/null || cv=
+				FM=()
+				if [ -n "$cv" ]; then FM := mxc_filemsg "$cv" || FM=(); fi
+					if [ -n "${FM["uri"]-}" ]; then
+					cap=${E["content"]["body"]-}
+					t := mxs_plain "${FM["name"]}"
+					L["$cnt"]["fname"] := mxs_clip "$t" 255
+					L["$cnt"]["furi"]=${FM["uri"]}
+					t := mxs_plain "${FM["type"]}"
+					L["$cnt"]["ftype"] := mxs_clip "$t" 128
+					L["$cnt"]["fsize"]=${FM["size"]-0}
+					L["$cnt"]["fw"]=${FM["w"]-0}
+					L["$cnt"]["fh"]=${FM["h"]-0}
+					L["$cnt"]["body"] := mxs_filetext "${L["$cnt"]["fname"]}" "$cap"
+				fi
+				;;
+			esac
 			if (( cnt == 0 || ts < min )); then min=$ts; fi
 			cnt=$((cnt + 1))
 		done
@@ -776,6 +882,9 @@ fn mxs_pull() {
 			mxs_put "$n" "$room" "$sender" "${L["$k"]["ts"]}" "${L["$k"]["kind"]}" "${L["$k"]["eid"]}" "${L["$k"]["reply"]}" "${L["$k"]["body"]}" || { mxs_fail "mxstore: a message could not be kept"; return 1; }
 			if [ -n "${L["$k"]["thread"]}" ]; then
 				db insert "$MXS_T" "$n" "$room" "${L["$k"]["thread"]}" || { mxs_fail "mxstore: a message could not be kept"; return 1; }
+			fi
+			if [ -n "${L["$k"]["furi"]}" ]; then
+				db insert "$MXS_F" "$n" "$room" "${L["$k"]["furi"]}" "${L["$k"]["fname"]}" "${L["$k"]["fsize"]}" "${L["$k"]["ftype"]}" "${L["$k"]["fw"]}" "${L["$k"]["fh"]}" || { mxs_fail "mxstore: a file could not be kept"; return 1; }
 			fi
 			MXS_NN=$n
 			MXS_SEEN["${L["$k"]["eid"]}"]=1
@@ -799,7 +908,7 @@ fn mxs_pull() {
 		MXS_NAME["$uid"]=${MXS_NEWNAME["$uid"]}
 	done
 	# flush first; the caller saves how far it came only after this
-	db flush "$MXS_M" && db flush "$MXS_R" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_X" || { mxs_fail "mxstore: the store could not be written"; return 1; }
+	db flush "$MXS_M" && db flush "$MXS_R" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_X" && db flush "$MXS_F" || { mxs_fail "mxstore: the store could not be written"; return 1; }
 	command rm -f "$MXS_DIR/names-due"
 }
 
@@ -1050,6 +1159,143 @@ fn mxs_send_job(dir, rid, key, text, reply = "", thread = "") {
 	return "$st"
 }
 
+# mxs_sendfile DIR RID KEY FILE [NAME]: upload FILE and say it in room RID as a file
+# message, and keep it in the store as mxs_send keeps a text (the lock, MXS_KEPT, the
+# statuses and the token are all as there; the token is read from the account file
+# here and is never an argument). KEY makes it one message however often it is sent:
+# the upload is made again on a retry (it is only bytes on the media server) but the
+# server keeps one event for a key. NAME is only text, what the message calls it
+# (FILE's own name when not given): it is made one line (mxs_plain) and decides
+# nothing about any path. A refusal says plainly why in MXS_ERR: 2 the server
+# refused (too large, not allowed), 3 try again, 1 a usage mistake, an encrypted
+# room, or a file that cannot be read.
+fn mxs_sendfile(dir, rid, key, file, name = "") {
+	local st=0 eid got=0 i mime size kind
+	local -i room sender n ts
+	local -A r u
+
+	MXS_KEPT=0
+	mxs_account_read "$dir" || return 1
+	if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+		mxs_fail "The file cannot be read"
+		return 1
+	fi
+	[ -n "$name" ] || name=${file##*/}
+	name := mxs_plain "$name"
+	name := mxs_clip "$name" 255
+	[ -n "${name//[[:space:]]/}" ] || { mxs_fail "The file has no name"; return 1; }
+	mime := mxs_mime "$name"
+	[ "$mime" != application/octet-stream ] || mime := mxs_mime "$file"
+	size=$(wc -c < "$file") || { mxs_fail "The file cannot be read"; return 1; }
+	size=${size//[[:space:]]/}
+	u := mxc_upload "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$file" "$mime"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	r := mxc_sendfile "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$key" "${u["content_uri"]}" "$name" "$size" "$mime"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	eid=${r["event_id"]}
+	for ((i = 0; i < 20; i++)); do
+		if mxs_lock "$dir"; then got=1; break; fi
+		sleep 0.5
+	done
+	(( got )) || return 0
+	if mxs_open "$dir"; then
+		if [ -n "${MXS_RID["$rid"]+x}" ] && [ "${MXS_ENC["$rid"]-0}" != 1 ] && mxs_extras; then
+			room=${MXS_RID["$rid"]}
+			ts=$(( EPOCHSECONDS * 1000 ))
+			mxs_seen "$room" "$(( ts - 3600000 ))"
+			if [ -n "${MXS_SEEN["$eid"]+x}" ]; then
+				MXS_KEPT=1
+			elif mxs_person "$MXS_USER"; then
+				sender=$MXS_ID
+				n=$((MXS_NN + 1))
+				kind=m.file
+				case $mime in image/*) kind=m.image ;; audio/*) kind=m.audio ;; video/*) kind=m.video ;; esac
+				if mxs_put "$n" "$room" "$sender" "$ts" "$kind" "$eid" "" "$name" &&
+				   db insert "$MXS_F" "$n" "$room" "${u["content_uri"]}" "$name" "$size" "$mime" 0 0 > /dev/null &&
+				   db flush "$MXS_M" && db flush "$MXS_P" && db flush "$MXS_F"; then
+					MXS_NN=$n
+					MXS_KEPT=1
+				fi
+			fi
+		fi
+		mxs_close
+	fi
+	mxs_unlock "$dir"
+	return 0
+}
+
+# mxs_sendfile_job DIR RID KEY FILE [NAME]: mxs_sendfile as a job says it, as mxs_send_job
+# does: one line, "sent", "sent later" or "error STATUS WHY".
+fn mxs_sendfile_job(dir, rid, key, file, name = "") {
+	local st=0
+
+	mxs_sendfile "$dir" "$rid" "$key" "$file" "$name" || st=$?
+	if [ "$st" != 0 ]; then
+		echo "error $st $MXS_ERR"
+	elif [ "$MXS_KEPT" = 1 ]; then
+		echo "sent"
+	else
+		echo "sent later"
+	fi
+	return "$st"
+}
+
+# mxs_keepname URI NAME [WIDTH HEIGHT]: the name of the kept copy of the file URI names,
+# in RET: mxc_mediafile's (made from the address alone), and for a whole file the
+# extension of NAME after it when that is plain (1 to 8 letters or digits), so that the
+# desktop's opener knows what it is. Nothing else of NAME is used: a stranger's name
+# never decides a path.
+fn mxs_keepname(uri, name, w = "", h = "") {
+	local k ext
+
+	k := mxc_mediafile "$uri" "$w" "$h" || { mxs_fail "$MXC_ERR"; return 1; }
+	if [ -z "$w" ] && [[ $name == *.* ]]; then
+		ext=${name##*.}
+		if [[ $ext =~ ^[A-Za-z0-9]{1,8}$ ]]; then k+=".${ext,,}"; fi
+	fi
+	ret "$k"
+}
+
+# mxs_fetch_job DIR URI NAME [SAVEAS [WIDTH HEIGHT]]: get the file URI names (whole, or
+# as a small picture WIDTH by HEIGHT) into the folder `files` of the account's, under
+# mxs_keepname's name, as a job says it: one line, "fetched" ("fetched kept" when the copy
+# was there and nothing was asked of the server) or "error STATUS WHY". With SAVEAS, a
+# path the person chose, the kept copy is then copied there and nowhere else. The token
+# is read from the account file here and is never an argument. A kept copy is made
+# private (not executable) before it is handed on.
+fn mxs_fetch_job(dir, uri, name, saveas = "", w = "", h = "") {
+	local k f st=0
+	local -A r
+
+	if ! mxs_account_read "$dir"; then echo "error 1 $MXS_ERR"; return 1; fi
+	k := mxs_keepname "$uri" "$name" "$w" "$h" || { echo "error 1 $MXS_ERR"; return 1; }
+	if ! (umask 077; mkdir -p "$dir/files"); then echo "error 1 the folder for files could not be made"; return 1; fi
+	f="$dir/files/$k"
+	r := mxc_fetch "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$uri" "$f" "$w" "$h"
+	st=$?
+	if [ "$st" != 0 ]; then
+		echo "error $st $MXC_ERR"
+		return "$st"
+	fi
+	chmod 600 "$f" 2> /dev/null || :
+	if [ -n "$saveas" ]; then
+		if ! cp -f -- "$f" "$saveas" 2> /dev/null; then
+			echo "error 1 the file could not be written there"
+			return 1
+		fi
+	fi
+	if [ "${r["kept"]-}" = true ]; then echo "fetched kept"; else echo "fetched"; fi
+	return 0
+}
+
 # mxs_last RID [LIMIT]: the room's newest messages, newest first, in MXS_MSGS.
 # It reads a window of the newest numbers, and widens it until it has enough.
 fn mxs_last(rid, int limit = 20) {
@@ -1072,6 +1318,7 @@ fn mxs_last(rid, int limit = 20) {
 # grow with the history. Each message is whole, and says its room (RID).
 fn mxs_range(int room, int lo, int hi, int limit, dir) {
 	local -i wlo whi span c j k t q
+	local f
 
 	(( hi - 1 <= MXS_NN )) || hi=$((MXS_NN + 1))
 	(( limit > 0 && hi - lo > 1 )) || return 0
@@ -1111,6 +1358,10 @@ fn mxs_range(int room, int lo, int hi, int limit, dir) {
 		MXS_MSGS["$k"]["eid"]=${MXS_WR[$q]["eid"]}
 		MXS_MSGS["$k"]["reply"]=${MXS_WR[$q]["reply"]}
 		MXS_MSGS["$k"]["thread"]=${MXS_WTH["${MXS_WR[$q]["n"]}"]-}
+		# a file message says its address, name, size, type and picture size; others none
+		for f in uri name size type w h; do
+			MXS_MSGS["$k"]["f$f"]=${MXS_WF["${MXS_WR[$q]["n"]}"]["$f"]-}
+		done
 		if [ "${MXS_WR[$q]["long"]}" = 1 ]; then
 			mxs_text "${MXS_WR[$q]["n"]}"
 			MXS_MSGS["$k"]["body"]=$MXS_TXT
@@ -1121,6 +1372,28 @@ fn mxs_range(int room, int lo, int hi, int limit, dir) {
 		t=$((t + 1))
 	done
 	MXS_NM=$k
+}
+
+# mxs_wfiles ROOM LO HI: the file rows of the same window, by the message's number in
+# MXS_WF[N][uri name size type w h]. One query, and none when the store has no file
+# (a reader never makes files.db).
+fn mxs_wfiles(int room, int lo, int hi) {
+	local -i j=0
+	local -A fr
+
+	MXS_WF=()
+	[ -n "$MXS_F" ] && (( MXS_FN > 0 )) || return 0
+	fr=()
+	fr := db query "$MXS_F" where room eq "$room" and n gt "$lo" and n lt "$hi" || return 0
+	while [ -n "${fr[$j]["n"]+x}" ]; do
+		MXS_WF["${fr[$j]["n"]}"]["uri"]=${fr[$j]["uri"]}
+		MXS_WF["${fr[$j]["n"]}"]["name"]=${fr[$j]["name"]}
+		MXS_WF["${fr[$j]["n"]}"]["size"]=${fr[$j]["size"]}
+		MXS_WF["${fr[$j]["n"]}"]["type"]=${fr[$j]["type"]}
+		MXS_WF["${fr[$j]["n"]}"]["w"]=${fr[$j]["w"]}
+		MXS_WF["${fr[$j]["n"]}"]["h"]=${fr[$j]["h"]}
+		j=$((j + 1))
+	done
 }
 
 # mxs_window ROOM LO HI: the room's messages numbered above LO and below HI, oldest
@@ -1144,6 +1417,7 @@ fn mxs_window(int room, int lo, int hi) {
 			j=$((j + 1))
 		done
 	fi
+	mxs_wfiles "$room" "$lo" "$hi"
 	j=0
 	while [ -n "${MXS_WR[$j]["n"]+x}" ]; do
 		if (( MXS_ALL )) || [ -z "${MXS_WTH["${MXS_WR[$j]["n"]}"]+x}" ]; then
