@@ -26,7 +26,7 @@
 # chooses it for a reply. A message that is not sent keeps its text in the box,
 # and sending it again is the same message (the same key), never two. An
 # encrypted room has no box. What is written in a room and not sent stays with
-# that room while the window is open.
+# that room until the session ends.
 #
 # Files (ticket 5172). A file somebody sent is one line in the room, in a thread and in a
 # search hit: its name, its size and its type. Nothing is fetched, opened or drawn by
@@ -57,8 +57,8 @@
 # hit in a thread opens the room with the thread unfolded, at the hit. A thread's
 # messages are not mixed into the room: the store leaves them out of the room's reader.
 #
-# Unread and who is writing (ticket 5173). The window syncs every MSG_EVERY seconds while it
-# is open (a short round that does not wait), so what is new comes within a few seconds. A
+# Unread and who is writing (ticket 5173). Messenger syncs every MSG_EVERY seconds
+# even with no window (a short round that does not wait). A
 # room with messages unread is in bold, with how many at the right end of its name; the
 # account's read position is the server's (a receipt), so reading on another device clears
 # it here and reading here clears it there. A room opens where the person stopped: at the
@@ -70,7 +70,7 @@
 # send, leave the box or the room. A new message in a room that is not the one open and in
 # front is one notification of the desktop's own, a room at a time, and not for the person's
 # own messages nor the first time the rooms are read; a click on one brings the window to the
-# front, in front already or not, and opens the room it spoke of (msg_noteopen). No key is taken for any of it: a room is chosen as always, by
+# front, in front already or not, and opens the room it spoke of (msg_show). No key is taken for any of it: a room is chosen as always, by
 # up and down, or by a click on it.
 #
 # The search (/): one field, and whatever is typed is read by the library
@@ -85,7 +85,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.6.2
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.7.0
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -109,7 +109,26 @@ declare -gA MGQ
 declare -gA MGH
 declare -ga MGT
 
-# Seconds between one sync and the next while the window is open: a short round, so that
+# Messenger has one account (msg_dir) and at most one window (once).
+MSG_WINDOW=
+MSG_ROOM=
+MSG_ME=
+MSG_CHECKED=
+MSG_LAST=0
+MSG_BASE=
+declare -gA MSG_SEEN
+declare -gA MSG_DRAFT
+# A send may finish after close. Keep its retry key with the pending draft.
+declare -gA MSG_SEND
+# The bar reads these on startup and from msg_bar_changed on change.
+# MSG_WINDOW is empty while closed. msg_show [room] opens or raises,
+# msg_hide closes while keeping drafts in this process.
+MSG_SIGNED=0
+MSG_CONNECTED=0
+MSG_UNREAD=0
+MSG_NEWEST=
+
+# Seconds between syncs, with or without a window: a short round, so that
 # new messages, what is unread and who is writing come within a few seconds. Each round is
 # one sync that does not wait (the store's lock is held no longer than before, and a send
 # waits for it no longer), so a send is not made worse by it. HUITRIX_EVERY sets another
@@ -204,6 +223,7 @@ fn msg_fit(t, int n) {
 fn messenger_open(int id, arg = "") {
 	local d
 
+	MSG_WINDOW=$id
 	d := msg_dir
 	MG[$id]["dir"]=$d
 	MG[$id]["sel"]=0
@@ -217,12 +237,13 @@ fn messenger_open(int id, arg = "") {
 	MG[$id]["composecur"]=0
 	MG[$id]["typing"]=
 	MG[$id]["pick"]=
-	MG[$id]["sending"]=
 	if [ -z "${MXS_LIBDONE-}" ]; then
 		MG[$id]["mode"]=nolib
 		return 0
 	fi
-	if [ -f "$d/account" ]; then
+	[ -n "$MSG_CHECKED" ] || msg_session
+	if [ "$MSG_SIGNED" = 1 ]; then
+		MG[$id]["rid"]=${arg:-$MSG_ROOM}
 		msg_enter "$id"
 	else
 		msg_form "$id"
@@ -231,13 +252,20 @@ fn messenger_open(int id, arg = "") {
 }
 
 fn messenger_close(int id) {
+	if [ "$MSG_WINDOW" = "$id" ]; then
+		if [ "${MG[$id]["mode"]-}" = rooms ]; then
+			msg_save "$id"
+			MSG_ROOM=${MG[$id]["rid"]-}
+		fi
+		MSG_WINDOW=
+	fi
 	unset MG["$id"] MGR["$id"] MGM["$id"] MGL["$id"] MGQ["$id"] MGH["$id"]
 	dt_searchfree "$id"
 	return 0
 }
 
 fn messenger_idle(int id) {
-	msg_tick "$id"
+	[ "${MG[$id]["mode"]-}" != rooms ] || msg_live "$id"
 	msg_sq_idle "$id"
 }
 
@@ -262,12 +290,12 @@ fn msg_form(int id) {
 	MG[$id]["busy"]=
 }
 
-# The rooms: read what is kept, and sync.
+# Opening a window reads the account without changing its sync schedule.
 fn msg_enter(int id) {
 	MG[$id]["mode"]=rooms
 	MG[$id]["status"]=
 	msg_load "$id"
-	msg_sync "$id"
+	msg_restore "$id"
 }
 
 fn messenger_draw(int id, int h, int w, int row, int col) {
@@ -286,7 +314,7 @@ fn messenger_draw(int id, int h, int w, int row, int col) {
 		;;
 	signin) msg_drawform "$id" "$h" "$w" ;;
 	rooms)
-		msg_tick "$id"
+		msg_live "$id"
 		msg_sq_edge "$id"
 		if msg_sq_showing "$id"; then
 			msg_drawsearch "$id" "$h" "$w"
@@ -413,6 +441,17 @@ fn msg_signinjob() {
 fn msg_signed(int n, int st) {
 	local id=${DTJ[$n]["tag"]} l why
 
+	if [ "$st" = 0 ]; then
+		msg_session
+		if [ -n "$MSG_WINDOW" ]; then
+			MG[$MSG_WINDOW]["pass"]=
+			MG[$MSG_WINDOW]["passcur"]=0
+			MG[$MSG_WINDOW]["busy"]=
+			msg_enter "$MSG_WINDOW"
+		fi
+		msg_sync
+		return 0
+	fi
 	[ -n "${MG[$id]["mode"]-}" ] || return 0
 	l := dt_joblast "$n"
 	MG[$id]["busy"]=
@@ -425,27 +464,23 @@ fn msg_signed(int n, int st) {
 		MG[$id]["passcur"]=0
 		;;
 	esac
-	if [ "$st" = 0 ]; then
-		msg_enter "$id"
-	else
-		why=
-		case $l in
-		certificate*)
-			# plain words, and where to go: the button that takes the file
-			if [ -n "${MG[$id]["ca"]-}" ]; then
-				MG[$id]["status"]=$'This certificate file does not fit this server.\nChoose another one with the button below.'
-			else
-				MG[$id]["status"]=$'This computer does not know this server\'s certificate.\nChoose the file its people gave you (button below).'
-			fi
-			MG[$id]["focus"]=choose
-			dt_want 0
-			return 0
-			;;
-		error*) why=${l#error }; why=${why#* } ;;
-		esac
-		MG[$id]["status"]="Could not sign in${why:+: $why}"
-		MG[$id]["focus"]=pass
-	fi
+	why=
+	case $l in
+	certificate*)
+		# plain words, and where to go: the button that takes the file
+		if [ -n "${MG[$id]["ca"]-}" ]; then
+			MG[$id]["status"]=$'This certificate file does not fit this server.\nChoose another one with the button below.'
+		else
+			MG[$id]["status"]=$'This computer does not know this server\'s certificate.\nChoose the file its people gave you (button below).'
+		fi
+		MG[$id]["focus"]=choose
+		dt_want 0
+		return 0
+		;;
+	error*) why=${l#error }; why=${why#* } ;;
+	esac
+	MG[$id]["status"]="Could not sign in${why:+: $why}"
+	MG[$id]["focus"]=pass
 	dt_want 0
 }
 
@@ -467,69 +502,126 @@ fn msg_chosen(id = "", path = "", type = "") {
 
 # --- the sync ---------------------------------------------------------------
 
-# QUIET: the round of the clock, which does not say "Syncing…" every few seconds.
-fn msg_sync(int id, quiet = "") {
-	[ -n "${MG[$id]["mode"]-}" ] || return 0
-	if dt_jobrunning sync "$id" > /dev/null; then
-		return 0
-	fi
-	MG[$id]["last"]=$EPOCHSECONDS
-	if dt_job sync "$id" msg_synced mxs_sync_job "${MG[$id]["dir"]}"; then
-		[ -n "$quiet" ] || MG[$id]["status"]="Syncing…"
-	else
-		MG[$id]["status"]="The sync could not be started"
-	fi
-}
-
-fn msg_synced(int n, int st) {
-	local id=${DTJ[$n]["tag"]} l why
-
-	[ -n "${MG[$id]["mode"]-}" ] || return 0
-	l := dt_joblast "$n"
-	case $l in
-	synced)
-		MG[$id]["status"]="Up to date"
-		# a picture that could not be fetched is tried again after a sync
-		MG[$id]["avgen"]=$(( ${MG[$id]["avgen"]:-0} + 1 ))
-		;;
-	"error 4"*)
-		msg_form "$id"
-		MG[$id]["status"]="Your session has ended: sign in again"
-		dt_want 0
-		return 0
-		;;
-	"error 5"*) MG[$id]["status"]="Another sync is running" ;;
-	error*)
-		why=${l#error }
-		why=${why#* }
-		MG[$id]["status"]="Could not sync${why:+: $why}"
-		;;
-	*) MG[$id]["status"]="Could not sync" ;;
-	esac
-	msg_load "$id"
-	dt_want 0
-}
-
-# Every msg_every seconds, and asks for the frame that will be due. Each time it also
-# does what is due of the live things (msg_live).
-fn msg_tick(int id) {
-	local ev w
-
-	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
-	ev := msg_every
-	if (( EPOCHSECONDS - ${MG[$id]["last"]:-0} >= ev )); then
-		msg_sync "$id" quiet
-	fi
-	msg_live "$id"
-	w=$(( (ev - (EPOCHSECONDS - ${MG[$id]["last"]:-0})) * 1000 + 500 ))
-	(( w >= 500 )) || w=500
-	dt_want "$w"
+# One main account per process. A window can come and go while a job runs.
+# Only publish a changed snapshot to the optional menu bar part.
+fn msg_state(signed, connected, count, newest) {
+	if [ "$MSG_SIGNED" = "$signed" ] && [ "$MSG_CONNECTED" = "$connected" ] &&
+	   [ "$MSG_UNREAD" = "$count" ] && [ "$MSG_NEWEST" = "$newest" ]; then return 0; fi
+	MSG_SIGNED=$signed
+	MSG_CONNECTED=$connected
+	MSG_UNREAD=$count
+	MSG_NEWEST=$newest
+	if dt_has msg_bar_changed; then msg_bar_changed; fi
 	return 0
 }
 
-# What is due of the live things: who is writing is forgotten when nothing more is heard,
-# the person's own "is writing" is taken back when they are not writing, the open room is
-# said to be read, and the room a notification spoke of opens once the window is in front.
+fn msg_summary(connected) {
+	local i u count=0 newest=
+
+	for ((i = 0; i < MXS_NR; i++)); do
+		[ "${MXS_ROOMS[$i]["enc"]}" != 1 ] || continue
+		u=${MXS_ROOMS[$i]["unread"]:-0}
+		(( u > 0 )) || continue
+		count=$((count + u))
+		[ -n "$newest" ] || newest=${MXS_ROOMS[$i]["rid"]}
+	done
+	msg_state 1 "$connected" "$count" "$newest"
+}
+
+fn msg_session() {
+	local d
+
+	MSG_CHECKED=1
+	d := msg_dir
+	if [ -n "${MXS_LIBDONE-}" ] && mxs_me "$d"; then
+		MSG_ME=$MXS_ME
+		dt_ticker msg_tick
+		msg_state 1 0 0 ""
+	else
+		msg_state 0 0 0 ""
+	fi
+}
+
+fn msg_sync(quiet = "") {
+	local id=$MSG_WINDOW d
+
+	[ "$MSG_SIGNED" = 1 ] || return 0
+	d := msg_dir
+	if dt_jobrunning sync main > /dev/null; then return 0; fi
+	MSG_LAST=$EPOCHSECONDS
+	if dt_job sync main msg_synced mxs_sync_job "$d"; then
+		[ -z "$id" ] || [ -n "$quiet" ] || MG[$id]["status"]="Syncing…"
+	else
+		msg_state 1 0 "$MSG_UNREAD" "$MSG_NEWEST"
+		[ -z "$id" ] || MG[$id]["status"]="The sync could not be started"
+	fi
+	return 0
+}
+
+fn msg_synced(int n, int st) {
+	local id=$MSG_WINDOW l why status connected=0
+
+	l := dt_joblast "$n"
+	case $l in
+	synced)
+		status="Up to date"
+		connected=1
+		[ -z "$id" ] || MG[$id]["avgen"]=$(( ${MG[$id]["avgen"]:-0} + 1 ))
+		;;
+	"error 4"*)
+		if [ -n "$id" ]; then
+			MG[$id]["compose"]=
+			MG[$id]["composecur"]=0
+			MG[$id]["rid"]=
+		fi
+		MSG_ME=
+		MSG_BASE=
+		MSG_SEEN=()
+		MSG_DRAFT=()
+		MSG_SEND=()
+		MSG_ROOM=
+		msg_state 0 0 0 ""
+		if [ -n "$id" ]; then
+			msg_form "$id"
+			MG[$id]["status"]="Your session has ended: sign in again"
+			dt_want 0
+		fi
+		return 0
+		;;
+	"error 5"*) status="Another sync is running" ;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		status="Could not sync${why:+: $why}"
+		;;
+	*) status="Could not sync" ;;
+	esac
+	[ -z "$id" ] || MG[$id]["status"]=$status
+	if msg_snapshot "$id"; then
+		msg_notify
+		msg_summary "$connected"
+	else
+		msg_state 1 "$connected" "$MSG_UNREAD" "$MSG_NEWEST"
+	fi
+	[ -z "$id" ] || dt_want 0
+	return 0
+}
+
+# A job wakes the loop when it finishes. Never poll a slow job.
+fn msg_tick() {
+	local ev w
+
+	[ "$MSG_SIGNED" = 1 ] || return 0
+	ev := msg_every
+	if (( EPOCHSECONDS - MSG_LAST >= ev )); then
+		msg_sync quiet
+	fi
+	w=$(( (ev - (EPOCHSECONDS - MSG_LAST)) * 1000 + 500 ))
+	(( w > 0 )) && dt_want "$w"
+	return 0
+}
+
+# Only a window has typing and read receipts.
 fn msg_live(int id) {
 	local lim=${MG[$id]["twuntil"]:-0}
 
@@ -542,18 +634,29 @@ fn msg_live(int id) {
 
 # The rooms, and the chosen room's newest messages; the store opened, read, closed.
 fn msg_load(int id) {
-	local d=${MG[$id]["dir"]} i f want=${MG[$id]["rid"]-} found=0 group pos=0
+	if msg_snapshot "$id"; then msg_summary "$MSG_CONNECTED"; fi
+}
 
+# Read once, in store order for the bar and notes, grouped for a window.
+fn msg_snapshot(id) {
+	local d i f want found=-1 fallback=0 group pos=0
+
+	d := msg_dir
+	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 1
+	mxs_open "$d" || return 1
+	mxs_rooms
+	if [ -z "$id" ]; then
+		mxs_close
+		return 0
+	fi
+	MG[$id]["me"]=$MSG_ME
+	want=${MG[$id]["rid"]-}
 	unset MGR["$id"] MGM["$id"]
 	MG[$id]["n"]=0
 	MG[$id]["nm"]=0
 	# what the search showed beside its hits is read again when it is drawn
 	MG[$id]["pvn"]=
 	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
-	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 0
-	mxs_open "$d" || return 0
-	if mxs_me "$d"; then MG[$id]["me"]=$MXS_ME; fi
-	mxs_rooms
 	# Preserve newest-first order within each section and selection by id.
 	for group in 1 0; do
 		for ((i = 0; i < MXS_NR; i++)); do
@@ -561,19 +664,20 @@ fn msg_load(int id) {
 			for f in rid name enc ts who body eid from unread firstu rpe; do
 				MGR[$id][$pos]["$f"]=${MXS_ROOMS[$i]["$f"]}
 			done
+			if [ "${MXS_ROOMS[$i]["rid"]}" = "$MSG_ROOM" ]; then fallback=$pos; fi
 			if [ -n "$want" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$want" ]; then found=$pos; fi
 			pos=$((pos + 1))
 		done
 		if [ "$group" = 1 ]; then MG[$id]["people"]=$pos; fi
 	done
 	MG[$id]["n"]=$MXS_NR
+	(( found >= 0 )) || found=$fallback
 	MG[$id]["sel"]=$found
 	# the room that is open for the first time (or again, after another) opens where
 	# the person stopped reading
 	if (( MXS_NR > 0 )) && [ "${MG[$id]["furid"]-}" != "${MGR[$id][$found]["rid"]}" ]; then msg_arrive "$id"; fi
 	if (( MXS_NR > 0 )); then msg_readroom "$id"; fi
 	mxs_close
-	msg_notify "$id"
 	return 0
 }
 
@@ -589,51 +693,53 @@ fn msg_arrive(int id) {
 	[ -z "${MG[$id]["fu"]}" ] || MG[$id]["ufocus"]=1
 }
 
-# A new message in a room that is not the one open and in front gives one notification of
-# the desktop's own: who wrote, in which room, and the beginning of the words, each as plain
-# text. The newest message of each room is remembered, so that one sync with many messages
-# gives one notification a room; the person's own messages give none, nor does the first
-# time the rooms are read (the baseline, nbase). A click on it opens the room it spoke of
-# (msg_noteopen).
-fn msg_notify(int id) {
-	local i rid eid from nm who body open=${MG[$id]["rid"]-} me=${MG[$id]["me"]-} base=${MG[$id]["nbase"]-} front=1
+# Only the sync callback advances the baseline, even with no window.
+fn msg_notify() {
+	local i rid eid from nm who body open= id=$MSG_WINDOW
 
-	[ -z "${DT_FOCUS-}" ] || [ "$DT_FOCUS" = "$id" ] || front=
-	for ((i = 0; i < ${MG[$id]["n"]:-0}; i++)); do
-		rid=${MGR[$id][$i]["rid"]}
-		eid=${MGR[$id][$i]["eid"]-}
+	if [ -n "$id" ] && [ "${DT_FOCUS:-$id}" = "$id" ]; then open=${MG[$id]["rid"]-}; fi
+	for ((i = 0; i < MXS_NR; i++)); do
+		rid=${MXS_ROOMS[$i]["rid"]}
+		eid=${MXS_ROOMS[$i]["eid"]-}
 		[ -n "$eid" ] || continue
-		from=${MGR[$id][$i]["from"]-}
-		if [ -n "$base" ] && [ "${MG[$id]["ne:$rid"]-}" != "$eid" ] && [ "$from" != "$me" ] && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
-			if [ "$rid" != "$open" ] || [ -z "$front" ]; then
-				nm=${MGR[$id][$i]["name"]}
-				nm := mxs_plain "$nm"
-				who := mxs_plain "${MGR[$id][$i]["who"]}"
-				body := mxs_plain "${MGR[$id][$i]["body"]}"
-				(( ${#body} <= MSG_NOTE_MAX )) || body="${body:0:$((MSG_NOTE_MAX - 1))}…"
-				if command -v dt_notifyfrom > /dev/null; then
-					# a click on it calls msg_noteopen in this app, with the window and the room
-					dt_notifyfrom "Messenger" "$who in $nm: $body" msg_noteopen "$id" "$rid"
-				fi
+		from=${MXS_ROOMS[$i]["from"]-}
+		if [ -n "$MSG_BASE" ] && [ "${MSG_SEEN[$rid]-}" != "$eid" ] && [ "$from" != "$MSG_ME" ] &&
+		   [ "${MXS_ROOMS[$i]["enc"]}" != 1 ] && [ "$rid" != "$open" ]; then
+			nm := mxs_plain "${MXS_ROOMS[$i]["name"]}"
+			who := mxs_plain "${MXS_ROOMS[$i]["who"]}"
+			body := mxs_plain "${MXS_ROOMS[$i]["body"]}"
+			(( ${#body} <= MSG_NOTE_MAX )) || body="${body:0:$((MSG_NOTE_MAX - 1))}…"
+			if command -v dt_notifyfrom > /dev/null; then
+				dt_notifyfrom "Messenger" "$who in $nm: $body" msg_show "$rid"
 			fi
 		fi
-		MG[$id]["ne:$rid"]=$eid
+		MSG_SEEN[$rid]=$eid
 	done
-	MG[$id]["nbase"]=1
+	MSG_BASE=1
 }
 
-# A click on a notification (the desktop calls this in the app, with what msg_notify gave
-# it): the window comes to the front, whether it was in front or not, and the room the
-# notification spoke of opens.
-fn msg_noteopen(id = "", rid = "") {
-	local i
+# A launch of a once-only app drops its argument when a window exists.
+fn msg_show(rid = "") {
+	local i id=$MSG_WINDOW
 
-	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if [ -z "$id" ]; then
+		dt_launch messenger "$rid"
+		return 0
+	fi
 	dt_raise "$id"
-	for ((i = 0; i < ${MG[$id]["n"]:-0}; i++)); do
-		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then msg_pick "$id" "$i"; break; fi
-	done
+	if [ -n "$rid" ] && [ "${MG[$id]["mode"]-}" = rooms ]; then
+		for ((i = 0; i < ${MG[$id]["n"]:-0}; i++)); do
+			[ "${MGR[$id][$i]["rid"]}" = "$rid" ] || continue
+			dt_searchclear "$id"
+			msg_pick "$id" "$i"
+			break
+		done
+	fi
 	dt_want 0
+}
+
+fn msg_hide() {
+	[ -z "$MSG_WINDOW" ] || dt_wantclose "$MSG_WINDOW"
 }
 
 # The chosen room's newest messages into MGM, the store being open; or, when the room
@@ -933,16 +1039,28 @@ fn msg_when(int ms) {
 	ret "$tm"
 }
 
+# A draft belongs to a room for this process's lifetime.
+fn msg_save(int id) {
+	local rid=${MG[$id]["rid"]-}
+	[ -n "$rid" ] || return 0
+	MSG_DRAFT[$rid]=${MG[$id]["compose"]}
+	MG[$id]["c:$rid"]=${MG[$id]["composecur"]}
+}
+
+fn msg_restore(int id) {
+	local rid=${MG[$id]["rid"]-}
+	[ -n "$rid" ] || return 0
+	MG[$id]["compose"]=${MSG_DRAFT[$rid]-}
+	MG[$id]["composecur"]=${MG[$id]["c:$rid"]:-${#MG[$id]["compose"]}}
+}
+
 # Choose room I: it shows at once.
 fn msg_pick(int id, int i) {
 	local n=${MG[$id]["n"]:-0} d=${MG[$id]["dir"]}
 
 	(( i >= 0 && i < n )) || return 0
 	# what was being written stays with the room it was written in
-	if [ -n "${MG[$id]["rid"]-}" ]; then
-		MG[$id]["d:${MG[$id]["rid"]}"]=${MG[$id]["compose"]}
-		MG[$id]["c:${MG[$id]["rid"]}"]=${MG[$id]["composecur"]}
-	fi
+	msg_save "$id"
 	MG[$id]["sel"]=$i
 	MG[$id]["off"]=0
 	MG[$id]["pick"]=
@@ -955,8 +1073,7 @@ fn msg_pick(int id, int i) {
 		msg_readroom "$id"
 		mxs_close
 	fi
-	MG[$id]["compose"]=${MG[$id]["d:${MG[$id]["rid"]}"]-}
-	MG[$id]["composecur"]=${MG[$id]["c:${MG[$id]["rid"]}"]-0}
+	msg_restore "$id"
 	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
 }
 
@@ -1777,7 +1894,7 @@ fn msg_filesent(int n, int st) {
 	case $l in
 	sent*)
 		MG[$id]["status"]="Sent"
-		[ "$l" != "sent later" ] || { MG[$id]["status"]="Sent: it shows after the next sync"; MG[$id]["last"]=0; }
+		[ "$l" != "sent later" ] || { MG[$id]["status"]="Sent: it shows after the next sync"; MSG_LAST=0; }
 		MG[$id]["fkey"]=
 		MG[$id]["pin"]=
 		MG[$id]["pick"]=
@@ -2831,8 +2948,9 @@ fn messenger_key(int id, key) {
 	# while the list of who reacted is up, every key is the list's
 	if [ -n "${MG[$id]["whom"]-}" ] && ! msg_sq_showing "$id"; then msg_whonav "$id" "$key"; return 0; fi
 	if [ -n "${MG[$id]["typing"]-}" ] && ! msg_sq_showing "$id"; then
-		# in the box every key is a letter (/ too), but the ones that read further back
-		case $key in pageup | pagedown) ;; *) msg_boxkey "$id" "$key"; return 0 ;; esac
+		# in the box every key is a letter (/ too), but keys
+		# the field declines still belong to the desktop (including Close)
+		case $key in pageup | pagedown) ;; *) msg_boxkey "$id" "$key"; return $? ;; esac
 	fi
 	# enter opens the hit the cursor is on, with the bar up or not
 	if msg_sq_showing "$id" && [ "$key" = enter ] && (( ${MG[$id]["nh"]:-0} > 0 )); then
@@ -2869,7 +2987,7 @@ fn messenger_key(int id, key) {
 		MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} - step ))
 		(( ${MG[$id]["off"]} >= 0 )) || MG[$id]["off"]=0
 		;;
-	r) msg_sync "$id" ;;
+	r) msg_sync ;;
 	enter) msg_writing "$id" ;;
 	*) return 1 ;;
 	esac
@@ -2925,12 +3043,12 @@ fn msg_boxkey(int id, key) {
 	local res
 
 	# while a message goes, the box holds still
-	[ -z "${MG[$id]["sending"]}" ] || { case $key in esc | escape) MG[$id]["typing"]= ;; esac; return 0; }
+	[ -z "${MSG_SEND["sending"]-}" ] || { case $key in esc | escape) MG[$id]["typing"]= ;; esac; return 0; }
 	case $key in
 	enter) msg_send "$id"; return 0 ;;
 	esc | escape) MG[$id]["typing"]=; return 0 ;;
 	esac
-	res := dt_textkey "${MG[$id]["compose"]}" "${MG[$id]["composecur"]}" "$key" || return 0
+	res := dt_textkey "${MG[$id]["compose"]}" "${MG[$id]["composecur"]}" "$key" || return 1
 	MG[$id]["compose"]=${res% *}
 	MG[$id]["composecur"]=${res##* }
 	msg_tyon "$id"
@@ -3051,21 +3169,21 @@ fn msg_send(int id) {
 	# when that one is in the thread (else it answers the thread's first message)
 	pk := msg_pickidx "$id"
 	if [ -n "$pk" ] && { [ -z "$thr" ] || [ -n "${MGM[$id][$pk]["ind"]}" ]; }; then reply=${MGM[$id][$pk]["eid"]}; fi
-	if [ -z "${MG[$id]["skey"]-}" ] || [ "${MG[$id]["stext"]-}" != "$txt" ] || [ "${MG[$id]["sreply"]-}" != "$reply" ] || [ "${MG[$id]["sthr"]-}" != "$thr" ] || [ "${MG[$id]["srid"]-}" != "${MG[$id]["rid"]}" ]; then
-		MG[$id]["skey"]="hx$EPOCHSECONDS$RANDOM$RANDOM"
-		MG[$id]["stext"]=$txt
-		MG[$id]["sreply"]=$reply
-		MG[$id]["sthr"]=$thr
-		MG[$id]["srid"]=${MG[$id]["rid"]}
+	if [ -z "${MSG_SEND["key"]-}" ] || [ "${MSG_SEND["text"]-}" != "$txt" ] || [ "${MSG_SEND["reply"]-}" != "$reply" ] || [ "${MSG_SEND["thr"]-}" != "$thr" ] || [ "${MSG_SEND["rid"]-}" != "${MG[$id]["rid"]}" ]; then
+		MSG_SEND["key"]="hx$EPOCHSECONDS$RANDOM$RANDOM"
+		MSG_SEND["text"]=$txt
+		MSG_SEND["reply"]=$reply
+		MSG_SEND["thr"]=$thr
+		MSG_SEND["rid"]=${MG[$id]["rid"]}
 	fi
 	MSG_DIR=${MG[$id]["dir"]}
 	MSG_RID=${MG[$id]["rid"]}
-	MSG_KEY=${MG[$id]["skey"]}
+	MSG_KEY=${MSG_SEND["key"]}
 	MSG_TEXT=$txt
 	MSG_REPLY=$reply
 	MSG_THREAD=$thr
 	if dt_job send "$id" msg_sent msg_sendjob; then
-		MG[$id]["sending"]=1
+		MSG_SEND["sending"]=$id
 		MG[$id]["status"]="Sending…"
 	else
 		MG[$id]["status"]="Not sent: it could not be started. Your text is kept"
@@ -3161,7 +3279,7 @@ fn msg_reacted(int n, int st) {
 	case $l in
 	sent*)
 		MG[$id]["status"]="Reacted"
-		[ "$l" != "sent later" ] || { MG[$id]["status"]="Reacted: it shows after the next sync"; MG[$id]["last"]=0; }
+		[ "$l" != "sent later" ] || { MG[$id]["status"]="Reacted: it shows after the next sync"; MSG_LAST=0; }
 		MG[$id]["pick"]=
 		msg_load "$id"
 		;;
@@ -3176,27 +3294,29 @@ fn msg_reacted(int n, int st) {
 }
 
 fn msg_sent(int n, int st) {
-	local id=${DTJ[$n]["tag"]} l why rid
+	local id=$MSG_WINDOW l why rid=${MSG_SEND["rid"]-}
 
-	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	[ "${MSG_SEND["sending"]-}" = "${DTJ[$n]["tag"]}" ] || return 0
 	l := dt_joblast "$n"
-	rid=${MG[$id]["srid"]-}
-	MG[$id]["sending"]=
+	MSG_SEND["sending"]=
+	if [[ $l == sent* ]]; then
+		MSG_DRAFT[$rid]=
+		MSG_SEND=()
+		[ "$l" != "sent later" ] || MSG_LAST=0
+	fi
+	[ -n "$id" ] || return 0
 	case $l in
 	sent*)
 		MG[$id]["status"]="Sent"
-		[ "$l" != "sent later" ] || { MG[$id]["status"]="Sent: it shows after the next sync"; MG[$id]["last"]=0; }
+		[ "$l" != "sent later" ] || MG[$id]["status"]="Sent: it shows after the next sync"
 		if [ "${MG[$id]["rid"]-}" = "$rid" ]; then
 			MG[$id]["compose"]=
 			MG[$id]["composecur"]=0
 			MG[$id]["pick"]=
 			# a message said in a thread leaves the room where it is
 			[ -n "${MG[$id]["thread"]-}" ] || MG[$id]["off"]=0
-		else
-			MG[$id]["d:$rid"]=
-			MG[$id]["c:$rid"]=0
 		fi
-		MG[$id]["skey"]=
+		MG[$id]["c:$rid"]=0
 		# the room shows its newest messages again, where the sent one is
 		MG[$id]["pin"]=
 		msg_load "$id"
