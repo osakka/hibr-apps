@@ -85,7 +85,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.7.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.7.1
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -710,7 +710,12 @@ fn msg_notify() {
 			body := mxs_plain "${MXS_ROOMS[$i]["body"]}"
 			(( ${#body} <= MSG_NOTE_MAX )) || body="${body:0:$((MSG_NOTE_MAX - 1))}…"
 			if command -v dt_notifyfrom > /dev/null; then
-				dt_notifyfrom "Messenger" "$who in $nm: $body" msg_show "$rid"
+				# a 1:1 is called by the other person, so "WHO in ROOM" would say the name twice
+				if [ "${MXS_ROOMS[$i]["direct"]-0}" = 1 ]; then
+					dt_notifyfrom "Messenger" "$who: $body" msg_show "$rid"
+				else
+					dt_notifyfrom "Messenger" "$who in $nm: $body" msg_show "$rid"
+				fi
 			fi
 		fi
 		MSG_SEEN[$rid]=$eid
