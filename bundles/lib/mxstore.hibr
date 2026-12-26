@@ -150,7 +150,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.2.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.2.1
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -271,12 +271,20 @@ fn mxs_clip(t, max) {
 	ret "$t"
 }
 
+# Any of lock, sign-in and open can be first. Protect new files from the
+# start and repair permissions on directories made by older versions.
+fn mxs_folder(dir) {
+	(umask 077; mkdir -p "$dir") && chmod 700 "$dir" && return 0
+	mxs_fail "mxstore: the account folder could not be made private"
+	return 1
+}
+
 # Take the lock: a folder made atomically, with the pid that holds it; one whose
 # holder has gone is taken over (as Mail's sync does).
 fn mxs_lock(dir) {
 	local pid=
 
-	mkdir -p "$dir" || return 1
+	mxs_folder "$dir" || return 1
 	if ! mkdir "$dir/lock" 2> /dev/null; then
 		read -r pid 2> /dev/null < "$dir/lock/pid" || :
 		if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
@@ -322,14 +330,28 @@ fn mxs_account_read(dir) {
 	fi
 }
 
-# mxs_address TEXT: the server's address as a person types it, in RET: http:// and
-# https:// stay as typed, and anything else (host, host:port) is https:// before it.
-# The one place that says so; what mxs_signin keeps is the address made here.
+# Each account field must fit on one line, including values from login.
+fn mxs_fields(...fields) {
+	local field
+
+	for field in "${fields[@]}"; do
+		if [[ $field == *$'\n'* ]] || [[ $field == *$'\r'* ]]; then
+			mxs_fail "An account field contains a line break"
+			return 1
+		fi
+	done
+	return 0
+}
+
+# Bare addresses use HTTPS. Check explicit HTTP before starting a job.
 fn mxs_address(t) {
+	mxs_fields "$t" || return 1
 	case $t in
-	http://* | https://* | "") ret "$t" ;;
-	*) ret "https://$t" ;;
+	http://* | https://*) mxc_server "$t" || { mxs_fail "$MXC_ERR"; return 1; } ;;
+	"") ;;
+	*) t="https://$t" ;;
 	esac
+	ret "$t"
 }
 
 # mxs_signin DIR SERVER CA USER PASSWORD DEVICE: sign in, and keep the account
@@ -341,14 +363,17 @@ fn mxs_signin(dir, server, ca, user, pass, device) {
 	local st
 	local -A r
 
-	server := mxs_address "$server"
-	mkdir -p "$dir" || { mxs_fail "mxstore: the folder cannot be made"; return 1; }
+	MXC_CODE=
+	server := mxs_address "$server" || return 1
+	mxs_fields "$ca" "$user" || return 1
+	mxs_folder "$dir" || return 1
 	r := mxc_login "$server" "$ca" "$user" "$pass" "$device"
 	st=$?
 	if [ "$st" != 0 ]; then
 		mxs_fail "$MXC_ERR"
 		return "$st"
 	fi
+	mxs_fields "${r["user_id"]-$user}" "${r["device_id"]-}" "${r["access_token"]}" || return 3
 	(
 		umask 077
 		printf 'server=%s\nca=%s\nuser=%s\ndevice=%s\ntoken=%s\n' "$server" "$ca" "${r["user_id"]-$user}" "${r["device_id"]-}" "${r["access_token"]}" > "$dir/account.tmp"
@@ -399,7 +424,7 @@ fn mxs_load() {
 
 # mxs_open DIR: open the store, making it the first time.
 fn mxs_open(dir) {
-	mkdir -p "$dir" || { mxs_fail "mxstore: the folder cannot be made"; return 1; }
+	mxs_folder "$dir" || return 1
 	MXS_DIR=$dir
 	if [ -f "$dir/msgs.db" ]; then
 		MXS_M := db open "$dir/msgs.db"
@@ -703,7 +728,8 @@ fn mxs_pull() {
 			E=()
 			json parse E "$v" 2> /dev/null || continue
 			[ -n "${E["event_id"]-}" ] || continue
-			ts=${E["origin_server_ts"]-0}
+			# Keep untimed events, as when the field is absent.
+			ts := mxc_ms "${E["origin_server_ts"]-}" 0
 			if [ "${E["type"]-}" = m.reaction ]; then
 				# a reaction: an annotation of one event, with an emoji
 				[ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.annotation ] || continue

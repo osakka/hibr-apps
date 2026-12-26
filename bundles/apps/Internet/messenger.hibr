@@ -52,7 +52,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.2.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.2.1
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -298,8 +298,12 @@ fn msg_do(int id) {
 		MG[$id]["status"]="The server, the user and the password are all needed"
 		return 0
 	fi
+	if ! mxs_address "$s"; then
+		MG[$id]["status"]=$MXS_ERR
+		return 0
+	fi
 	MSG_DIR=${MG[$id]["dir"]}
-	MSG_SERVER=$s
+	MSG_SERVER=$RET
 	MSG_CA=${MG[$id]["ca"]-}
 	MSG_USER=$u
 	MSG_PASS=$p
