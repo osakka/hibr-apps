@@ -12,7 +12,7 @@
 strict
 
 
-app appearance "The Control Panel pane for how the desktop looks" 2.17.6
+app appearance "The Control Panel pane for how the desktop looks" 2.17.7
 command -v cp_pane > /dev/null && cp_pane appearance "Appearance" "◐"
 
 CP_THEME="${CP_THEME-classic}"
@@ -92,6 +92,10 @@ fn cp_colours(t, ...more) {
 		DT_BUTTONFACE "${CP_CO["$t"]["buttonface"]}" \
 		DT_BUTTONLIGHT "${CP_CO["$t"]["buttonlight"]}" \
 		DT_BUTTONDARK "${CP_CO["$t"]["buttondark"]}" \
+		DT_PANEOWN "${CP_CO["$t"]["pane"]}" \
+		DT_CARDOWN "${CP_CO["$t"]["card"]}" \
+		DT_MINEOWN "${CP_CO["$t"]["mine"]}" \
+		DT_SOFTOWN "${CP_CO["$t"]["soft"]}" \
 		"${more[@]}"
 	return 0
 }
