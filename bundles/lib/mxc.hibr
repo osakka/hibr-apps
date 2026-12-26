@@ -41,7 +41,10 @@
 # Nothing prints. Every call answers with a status, and on failure says why in
 # MXC_ERR (words, never a token), the server's error code in MXC_CODE, the
 # HTTP status in MXC_HTTP (empty when none came), and for a rate limit the wait
-# the server asked for, in milliseconds, in MXC_RETRY:
+# the server asked for, in milliseconds, in MXC_RETRY. When the secure connection
+# failed for the server's certificate (the status is 3, no answer came), MXC_CODE is
+# CERTIFICATE, which no Matrix server says (theirs begin M_): the caller may offer
+# the person a CA file to pass as CA. The status:
 #   0  it worked; the answer is in RET (`x := mxc_whoami ...`)
 #   1  a usage mistake: nothing was sent
 #   2  no: the server refused, and asking again as it is will not change that
@@ -137,7 +140,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages and writing" 0.2.1
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages and writing" 0.3.0
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -266,6 +269,9 @@ fn mxc_req(m, server, ca, tok, path, body = "", to = 60, file = "", mime = "appl
 	R := fetch "$m" "${server%/}$path" -i "${opt[@]}" 2> /dev/null || :
 	c=${R["status"]-0}
 	if [ "$c" = 0 ]; then
+		# fetch says "(its certificate?)" when the secure connection failed before any answer:
+		# the one case a person can mend, by giving the certificate file of their server's authority
+		case ${R["error"]-} in *"(its certificate?)"*) MXC_CODE=CERTIFICATE ;; esac
 		mxc_fail 3 "mxc: no answer from the server${R["error"]:+: ${R["error"]}}"
 		return 3
 	fi

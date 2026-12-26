@@ -52,7 +52,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.1.3
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.2.0
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -85,9 +85,10 @@ MSG_NARROW=80
 MSG_HITS_MAX=100
 # How many hits one frame reads the conversation of, in a narrow window.
 MSG_CTX_STEP=4
-MSG_ORDER=(server user pass ok)
+MSG_ORDER=(server user pass ok choose)
 MSG_DIR=
 MSG_SERVER=
+MSG_CA=
 MSG_USER=
 MSG_PASS=
 # What the send job is given (it has its own copy, as the sign in job has).
@@ -179,6 +180,7 @@ fn msg_form(int id) {
 	MG[$id]["usercur"]=0
 	MG[$id]["pass"]=
 	MG[$id]["passcur"]=0
+	MG[$id]["ca"]=
 	MG[$id]["focus"]=server
 	MG[$id]["busy"]=
 }
@@ -243,16 +245,26 @@ fn msg_drawform(int id, int h, int w) {
 	done
 	console pen "$DT_DIM" "$DT_FACE"
 	dt_tput "$id" "$r" 2 "The server's address, then your Matrix id, as @you:example.org"
-	r=$((r + 2))
+	# the certificate file the person chose, said where they can see it; there is none until they do
+	if [ -n "${MG[$id]["ca"]-}" ]; then
+		console pen "$DT_INK" "$DT_FACE"
+		t := msg_fit "Certificate: ${MG[$id]["ca"]##*/}" $((w - 4))
+		console put -p "w$id" $((r + 1)) 2 "$t"
+	fi
+	r=$((r + 3))
 	if [ -n "${MG[$id]["busy"]}" ]; then
 		console pen "$DT_DIM" "$DT_FACE"
 		console put -p "w$id" "$r" 2 "${MG[$id]["busy"]}"
 	elif [ -n "${MG[$id]["status"]}" ]; then
+		# a status may be several lines: each on a row of its own, never cut into the next
 		console pen "$DT_BAD" "$DT_FACE"
-		t := msg_fit "${MG[$id]["status"]}" $((w - 4))
-		console put -p "w$id" "$r" 2 "$t"
+		while IFS= read -r k; do
+			t := msg_fit "$k" $((w - 4))
+			console put -p "w$id" "$r" 2 "$t"
+			r=$((r + 1))
+		done <<< "${MG[$id]["status"]}"
 	fi
-	dt_dlgbtns "$id" "$h" "$w" "$f" ok "Sign in"
+	dt_dlgbtns "$id" "$h" "$w" "$f" ok "Sign in" choose "Certificate…"
 }
 
 fn msg_formkey(int id, k) {
@@ -265,7 +277,10 @@ fn msg_formkey(int id, k) {
 		return 0
 	fi
 	case $k in
-	enter) msg_do "$id"; return 0 ;;
+	enter)
+		if [ "$f" = choose ]; then msg_cafile "$id"; else msg_do "$id"; fi
+		return 0
+		;;
 	esac
 	case $f in server | user | pass) ;; *) return 1 ;; esac
 	res := dt_textkey "${MG[$id]["$f"]}" "${MG[$id]["${f}cur"]}" "$k" || return 1
@@ -285,6 +300,7 @@ fn msg_do(int id) {
 	fi
 	MSG_DIR=${MG[$id]["dir"]}
 	MSG_SERVER=$s
+	MSG_CA=${MG[$id]["ca"]-}
 	MSG_USER=$u
 	MSG_PASS=$p
 	if dt_job signin "$id" msg_signed msg_signinjob; then
@@ -301,9 +317,12 @@ fn msg_do(int id) {
 fn msg_signinjob() {
 	local st=0
 
-	mxs_signin "$MSG_DIR" "$MSG_SERVER" "" "$MSG_USER" "$MSG_PASS" "Messenger on hibr" || st=$?
+	mxs_signin "$MSG_DIR" "$MSG_SERVER" "$MSG_CA" "$MSG_USER" "$MSG_PASS" "Messenger on hibr" || st=$?
 	if [ "$st" = 0 ]; then
 		echo "signed"
+	elif [ "${MXC_CODE-}" = CERTIFICATE ]; then
+		# the one failure the person can mend: said apart, so that the window says what to do
+		echo "certificate $st"
 	else
 		echo "error $st $MXS_ERR"
 	fi
@@ -316,16 +335,52 @@ fn msg_signed(int n, int st) {
 	[ -n "${MG[$id]["mode"]-}" ] || return 0
 	l := dt_joblast "$n"
 	MG[$id]["busy"]=
-	MG[$id]["pass"]=
-	MG[$id]["passcur"]=0
+	# The password goes, but not when the secure connection failed for the certificate: nothing was
+	# sent, and the person is about to choose a file and sign in again, not to type it all anew.
+	case $l in
+	certificate*) ;;
+	*)
+		MG[$id]["pass"]=
+		MG[$id]["passcur"]=0
+		;;
+	esac
 	if [ "$st" = 0 ]; then
 		msg_enter "$id"
 	else
 		why=
-		case $l in error*) why=${l#error }; why=${why#* } ;; esac
+		case $l in
+		certificate*)
+			# plain words, and where to go: the button that takes the file
+			if [ -n "${MG[$id]["ca"]-}" ]; then
+				MG[$id]["status"]=$'This certificate file does not fit this server.\nChoose another one with the button below.'
+			else
+				MG[$id]["status"]=$'This computer does not know this server\'s certificate.\nChoose the file its people gave you (button below).'
+			fi
+			MG[$id]["focus"]=choose
+			dt_want 0
+			return 0
+			;;
+		error*) why=${l#error }; why=${why#* } ;;
+		esac
 		MG[$id]["status"]="Could not sign in${why:+: $why}"
 		MG[$id]["focus"]=pass
 	fi
+	dt_want 0
+}
+
+# The certificate file, chosen with the desktop's own file picker (as Mail's Save Attachment).
+# It starts where the person last chose from, and the answer comes to msg_chosen. (Not msg_choose: that one picks a message to reply to.)
+fn msg_cafile(int id) {
+	[ -z "${MG[$id]["busy"]}" ] || return 0
+	dt_filepick open "Certificate file" "Certificates:pem crt cer|All files:*" "" "" msg_chosen "$id"
+}
+
+fn msg_chosen(id = "", path = "", type = "") {
+	[ -n "$path" ] || return 0
+	[ "${MG[$id]["mode"]-}" = signin ] || return 0
+	MG[$id]["ca"]=$path
+	MG[$id]["status"]=
+	MG[$id]["focus"]=ok
 	dt_want 0
 }
 
@@ -1998,6 +2053,7 @@ fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 			MG[$id]["${tag}cur"]=$cur
 			;;
 		ok) MG[$id]["focus"]=ok; msg_do "$id" ;;
+		choose) MG[$id]["focus"]=choose; msg_cafile "$id" ;;
 		esac
 		;;
 	rooms)

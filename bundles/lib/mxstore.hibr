@@ -150,7 +150,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.1.4
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.2.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -322,12 +322,26 @@ fn mxs_account_read(dir) {
 	fi
 }
 
+# mxs_address TEXT: the server's address as a person types it, in RET: http:// and
+# https:// stay as typed, and anything else (host, host:port) is https:// before it.
+# The one place that says so; what mxs_signin keeps is the address made here.
+fn mxs_address(t) {
+	case $t in
+	http://* | https://* | "") ret "$t" ;;
+	*) ret "https://$t" ;;
+	esac
+}
+
 # mxs_signin DIR SERVER CA USER PASSWORD DEVICE: sign in, and keep the account
-# as a file of the person's, mode 0600. The password is not kept.
+# as a file of the person's, mode 0600. The password is not kept. SERVER is as a
+# person types it (mxs_address); CA is a file of certificates to trust for it, or "".
+# A secure connection that failed for the server's certificate leaves MXC_CODE
+# CERTIFICATE (see lib/mxc.hibr).
 fn mxs_signin(dir, server, ca, user, pass, device) {
 	local st
 	local -A r
 
+	server := mxs_address "$server"
 	mkdir -p "$dir" || { mxs_fail "mxstore: the folder cannot be made"; return 1; }
 	r := mxc_login "$server" "$ca" "$user" "$pass" "$device"
 	st=$?
