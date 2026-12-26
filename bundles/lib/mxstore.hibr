@@ -169,7 +169,9 @@
 #                           MXS_RC[TARGET][EMOJI] how many people gave it, in
 #                           MXS_RO[TARGET] the emojis, tab between, in the order
 #                           they came, and MXS_RM[TARGET][EMOJI] 1 when person
-#                           ME gave it
+#                           ME gave it, and MXS_RW[TARGET][EMOJI] the ids of who
+#                           gave it, tab between, in the order they came (`?` for
+#                           a sender the store has no id for)
 #   mxs_eid RID EID         the number and time of the message with that event id,
 #                           in MXS_EN and MXS_ETS; 1 when the room has none. It
 #                           reads the room's messages whole, so it is for the one
@@ -216,7 +218,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.5.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.5.1
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -308,7 +310,7 @@ MXS_TN=0
 MXS_EN=0
 MXS_ETS=0
 MXS_ME=
-declare -gA MXS_WR MXS_WIX MXS_WTH MXS_TC MXS_TL MXS_RC MXS_RO MXS_RM MXS_WF
+declare -gA MXS_WR MXS_WIX MXS_WTH MXS_TC MXS_TL MXS_RC MXS_RO MXS_RM MXS_RW MXS_WF
 declare -ga MXS_TERMS MXS_FLT
 MXS_NM=0
 MXS_NREAD=0
@@ -2051,6 +2053,7 @@ fn mxs_reacts(rid, int ts, me) {
 	MXS_RC=()
 	MXS_RO=()
 	MXS_RM=()
+	MXS_RW=()
 	[ -n "${MXS_RID["$rid"]+x}" ] || return 1
 	[ -n "$MXS_X" ] || return 0
 	room=${MXS_RID["$rid"]}
@@ -2069,6 +2072,8 @@ fn mxs_reacts(rid, int ts, me) {
 			MXS_RO["$t"]=${MXS_RO["$t"]-}${MXS_RO["$t"]:+$'\t'}$k
 		fi
 		MXS_RC["$t"]["$k"]=$(( ${MXS_RC["$t"]["$k"]} + 1 ))
+		# who gave it, in the order they came (a sender the store has no id for is `?`)
+		MXS_RW["$t"]["$k"]=${MXS_RW["$t"]["$k"]-}${MXS_RW["$t"]["$k"]:+$'\t'}${uid:-?}
 		if [ "$uid" = "$me" ]; then MXS_RM["$t"]["$k"]=1; fi
 	done
 }

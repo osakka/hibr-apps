@@ -47,7 +47,11 @@
 # brackets), and under a thread's first message one line says how many answers there
 # are and who wrote last. With a message chosen, 1 to 6 give it an emoji (a click on
 # the emoji in the row above the box does too) and t opens its thread (so does a click
-# on the thread's line, or on `t: thread`). An open thread's messages are drawn in
+# on the thread's line, or on `t: thread`). Where there is room (MSG_AV_MIN columns), a reaction's
+# line is two rows: each emoji once, with how many gave it (yours in brackets), and each person who
+# gave it as the small picture or initials of msg_avatar (those who do not fit are counted, `+3`);
+# w, or a click on it, lists who gave each one by name, with the picture over the id, and Esc, w or a
+# click outside it closes the list and the room is as it was. An open thread's messages are drawn in
 # under it; the box then writes into it, a message chosen in it is answered in it, and
 # Esc, or a click on the line again, folds it and the room is where it was. A search
 # hit in a thread opens the room with the thread unfolded, at the hit. A thread's
@@ -81,7 +85,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.5.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.6.1
 # needs: lib/mxstore
 # modules: db bytes fetch
 
@@ -770,12 +774,14 @@ fn msg_keeprow(int id, int dst, int j, ind) {
 # that are yours, tab between) and, of a thread's first message, how many answers
 # there are (tc) and who wrote last (tl). Two queries for the whole view.
 fn msg_decorate(int id) {
-	local j n=${MG[$id]["nm"]:-0} rid=${MG[$id]["rid"]-} e k lo= ts= line mine uid
+	local j n=${MG[$id]["nm"]:-0} rid=${MG[$id]["rid"]-} e k lo= ts= line mine uid gl ul f
 	local -a ks
 
 	for ((j = 0; j < n; j++)); do
 		MGM[$id][$j]["rx"]=
 		MGM[$id][$j]["mine"]=
+		MGM[$id][$j]["rwho"]=
+		MGM[$id][$j]["rwu"]=
 		MGM[$id][$j]["tc"]=0
 		MGM[$id][$j]["tl"]=
 		if [ -z "${MGM[$id][$j]["ind"]}" ] && { [ -z "$lo" ] || (( ${MGM[$id][$j]["n"]} < lo )); }; then lo=${MGM[$id][$j]["n"]}; fi
@@ -797,16 +803,27 @@ fn msg_decorate(int id) {
 		IFS=$'\t' read -ra ks <<< "${MXS_RO["$e"]}"
 		line=
 		mine=
+		gl=
+		ul=
 		for k in "${ks[@]}"; do
+			f=0
 			if [ -n "${MXS_RM["$e"]["$k"]+x}" ]; then
+				f=1
 				line+="${line:+  }[$k ${MXS_RC["$e"]["$k"]}]"
 				mine+="${mine:+ }$k"
 			else
 				line+="${line:+  }$k ${MXS_RC["$e"]["$k"]}"
 			fi
+			# who gave it: a line for each emoji, the emoji, 1 when it is yours, and the ids, tab between
+			[ -z "$gl" ] || gl+=$'\n'
+			gl+="$k"$'\t'"$f"$'\t'"${MXS_RW["$e"]["$k"]-}"
+			[ -z "$ul" ] || ul+=" "
+			ul+=${MXS_RW["$e"]["$k"]//$'\t'/ }
 		done
 		MGM[$id][$j]["rx"]=$line
 		MGM[$id][$j]["mine"]=$mine
+		MGM[$id][$j]["rwho"]=$gl
+		MGM[$id][$j]["rwu"]=$ul
 	done
 }
 
@@ -892,6 +909,13 @@ fn msg_drawoffer(int id, int row, int x0, int rw, int pk) {
 	if (( c + ${#lab} <= x0 + rw )); then
 		console put -p "w$id" "$row" "$c" "$lab"
 		dt_wreg "$id" "$row" "$c" "${#lab}" "thr"
+		c=$((c + ${#lab} + 2))
+	fi
+	# who gave its reactions, when it has some
+	lab="w: who"
+	if [ -n "${MGM[$id][$pk]["rwho"]-}" ] && (( c + ${#lab} <= x0 + rw )); then
+		console put -p "w$id" "$row" "$c" "$lab"
+		dt_wreg "$id" "$row" "$c" "${#lab}" "who:$pk"
 	fi
 }
 
@@ -1025,7 +1049,11 @@ fn msg_layout(int id, int rw, int av = 0) {
 		# under the message: its reactions, and what its thread is
 		tc=${MGM[$id][$j]["tc"]:-0}
 		s=${MGM[$id][$j]["rx"]-}
-		if [ -n "$s" ]; then
+		if [ -n "$s" ] && (( av )); then
+			# where there is room for pictures: two rows, drawn by msg_rxdraw (R the upper, S the lower)
+			btxt+=("" "")
+			bkind+=(R S)
+		elif [ -n "$s" ]; then
 			(( ${#s} <= rw )) || s="${s:0:$((rw - 1))}…"
 			btxt+=("$s")
 			bkind+=(R)
@@ -1237,6 +1265,171 @@ fn msg_avatar(int id, int r, int c, uid, who, av) {
 	return 0
 }
 
+# Who gave the reactions of message M of the conversation (the rows R and S, which are two rows
+# from row R down), at column X0 and RW wide: each emoji once ([ ] round it when it is yours, with
+# how many under it), then the people who gave it, each drawn by msg_avatar, the same person the
+# same way as beside their words. The people who do not fit are counted, `+3`; w lists them all.
+fn msg_rxdraw(int id, int r, int x0, int rw, int m) {
+	local g k mine n c=$x0 end=$((x0 + rw)) avail all shown extra i u nm a lab lw cc
+	local -a f gl
+
+	mapfile -t gl <<< "${MGM[$id][$m]["rwho"]-}"
+	for g in "${gl[@]}"; do
+		f=()
+		IFS=$'\t' read -ra f <<< "$g"
+		k=${f[0]}
+		mine=${f[1]}
+		n=$(( ${#f[@]} - 2 ))
+		lab=" $k "
+		if [ "$mine" = 1 ]; then lab="[$k]"; fi
+		lw := str width "$lab"
+		avail=$((end - c - lw - 1))
+		(( avail >= MSG_AV_COLS )) || break
+		all=$(( (avail + 1) / (MSG_AV_COLS + 1) ))
+		shown=$n
+		extra=0
+		if (( n > all )); then
+			shown=$(( (avail - 3) / (MSG_AV_COLS + 1) ))
+			(( shown >= 0 )) || shown=0
+			extra=$((n - shown))
+		fi
+		if [ "$mine" = 1 ]; then
+			console pen "$DT_ACTIVE" "$DT_FACE" bold
+		else
+			console pen "$DT_DIM" "$DT_FACE"
+		fi
+		console put -p "w$id" "$r" "$c" "$lab"
+		console pen "$DT_DIM" "$DT_FACE"
+		console put -p "w$id" "$((r + 1))" "$c" " ×$n"
+		cc=$((c + lw + 1))
+		for ((i = 0; i < shown; i++)); do
+			u=${f[$((i + 2))]}
+			nm := mxs_who "$u"
+			a := mxs_avatar "$u"
+			msg_avatar "$id" "$r" "$cc" "$u" "$nm" "$a"
+			cc=$((cc + MSG_AV_COLS + 1))
+		done
+		if (( extra > 0 )); then
+			console pen "$DT_DIM" "$DT_FACE"
+			console put -p "w$id" "$r" "$cc" "+$extra"
+			cc=$((cc + 4))
+		fi
+		c=$((cc + 1))
+	done
+}
+
+# w, or a click on a reaction: the list of who gave each reaction of a message (MG whom is its
+# event id; whotop the first line shown). Nothing of the room moves: the choice, the place and the
+# box are as they were, and Esc, w or a click outside the list closes it.
+fn msg_who(int id, int j) {
+	[ -n "${MGM[$id][$j]["rwho"]-}" ] || { MG[$id]["status"]="Nobody has reacted to this message"; return 0; }
+	MG[$id]["whom"]=${MGM[$id][$j]["eid"]}
+	MG[$id]["whotop"]=0
+	MG[$id]["whobox"]=
+	return 0
+}
+
+# w with a message chosen.
+fn msg_whokey(int id) {
+	local pk
+
+	pk := msg_pickidx "$id"
+	if [ -z "$pk" ]; then
+		MG[$id]["status"]="Choose a message first ([ ] pick), then w shows who reacted"
+		return 0
+	fi
+	msg_who "$id" "$pk"
+}
+
+# A key while the list is up: it is the list's, and nothing else is done.
+fn msg_whonav(int id, key) {
+	local top=${MG[$id]["whotop"]:-0}
+
+	case $key in
+	esc | escape | w) MG[$id]["whom"]= ;;
+	down | j) MG[$id]["whotop"]=$((top + 1)) ;;
+	up | k) (( top <= 0 )) || MG[$id]["whotop"]=$((top - 1)) ;;
+	esac
+	return 0
+}
+
+# The list, over the conversation (rows 2 to BOT, from column X0, RW wide): a title, then each
+# emoji with how many gave it and under it each person, with their picture or initials and their
+# name ("you" for the account) over their id. It is drawn last, so it stands over what is under it.
+fn msg_whodraw(int id, int bot, int x0, int rw) {
+	local e=${MG[$id]["whom"]-} me=${MG[$id]["me"]-} m g k mine n i u nm a t row top ne=0 ht bw bx more=
+	local -a f gl ents
+
+	[ -n "$e" ] || return 0
+	m := msg_idxof "$id" "$e"
+	if [ -z "$m" ] || [ -z "${MGM[$id][$m]["rwho"]-}" ]; then
+		MG[$id]["whom"]=
+		return 0
+	fi
+	(( bot >= 5 )) || return 0
+	mapfile -t gl <<< "${MGM[$id][$m]["rwho"]}"
+	for g in "${gl[@]}"; do
+		f=()
+		IFS=$'\t' read -ra f <<< "$g"
+		ents[$ne]="E"$'\t'"${f[0]}"$'\t'"${f[1]}"$'\t'"$(( ${#f[@]} - 2 ))"
+		ne=$((ne + 1))
+		for ((i = 2; i < ${#f[@]}; i++)); do
+			ents[$ne]="P"$'\t'"${f[$i]}"
+			ne=$((ne + 1))
+		done
+	done
+	bw=$rw
+	(( bw <= 44 )) || bw=44
+	bx=$((x0 + (rw - bw) / 2))
+	top=${MG[$id]["whotop"]:-0}
+	(( top < ne )) || top=$((ne - 1))
+	(( top >= 0 )) || top=0
+	MG[$id]["whotop"]=$top
+	MG[$id]["whobox"]="2 $bot $bx $((bx + bw - 1))"
+	console pen "$DT_INK" "$DT_WELL"
+	t := str pad "" "$bw"
+	for ((row = 2; row <= bot; row++)); do
+		console put -p "w$id" "$row" "$bx" "$t"
+	done
+	row=3
+	for ((i = top; i < ne; i++)); do
+		IFS=$'\t' read -ra f <<< "${ents[$i]}"
+		if [ "${f[0]}" = E ]; then ht=1; else ht=2; fi
+		if (( row + ht - 1 > bot )); then more=1; break; fi
+		if [ "${f[0]}" = E ]; then
+			if [ "${f[2]}" = 1 ]; then
+				console pen "$DT_ACTIVE" "$DT_WELL" bold
+			else
+				console pen "$DT_INK" "$DT_WELL" bold
+			fi
+			t := msg_fit " ${f[1]}  ${f[3]}" $((bw - 1))
+			console put -p "w$id" "$row" "$bx" "$t"
+		else
+			u=${f[1]}
+			nm := mxs_who "$u"
+			a := mxs_avatar "$u"
+			msg_avatar "$id" "$row" $((bx + 1)) "$u" "$nm" "$a"
+			t=$nm
+			if [ "$u" = "$me" ]; then t="$nm (you)"; fi
+			console pen "$DT_INK" "$DT_WELL" bold
+			t := msg_fit "$t" $((bw - MSG_AV_COLS - 3))
+			console put -p "w$id" "$row" $((bx + MSG_AV_COLS + 2)) "$t"
+			if [ "$nm" != "$u" ]; then
+				console pen "$DT_DIM" "$DT_WELL"
+				t := msg_fit "$u" $((bw - MSG_AV_COLS - 3))
+				console put -p "w$id" "$((row + 1))" $((bx + MSG_AV_COLS + 2)) "$t"
+			fi
+		fi
+		row=$((row + ht))
+	done
+	console pen "$DT_ACTIVE" "$DT_WELL" bold
+	t=" Who gave them  (Esc: close"
+	[ -z "$more" ] || t+=", down: more"
+	t+=")"
+	t := msg_fit "$t" "$bw"
+	console put -p "w$id" 2 "$bx" "$t"
+}
+
 # The job's side: each address on its own line is fetched as a small picture and kept; one that
 # cannot be does not stop the others. It has its own copy of the variables.
 fn msg_avjob() {
@@ -1254,24 +1447,34 @@ fn msg_avjob() {
 # fetched). One job at a time; a picture that was tried and is not here is not tried again until
 # the next sync (avgen). The conversation is drawn as it is meanwhile.
 fn msg_avstart(int id) {
-	local j k a list= n=${MG[$id]["nm"]:-0} d=${MG[$id]["dir"]-} me=${MG[$id]["me"]-}
+	local j k a u list= want= n=${MG[$id]["nm"]:-0} d=${MG[$id]["dir"]-} me=${MG[$id]["me"]-}
 	local -A once
+	local -a us
 
 	[ -n "$d" ] || return 0
 	msg_pixels || return 0
 	if dt_jobrunning avatar "$id" > /dev/null; then return 0; fi
 	msg_avpx
+	# who is drawn: who speaks (the account's own picture is never drawn beside its words, so not
+	# fetched) and who reacted (the account too, for it is drawn there)
 	for ((j = 0; j < n; j++)); do
 		a=${MGM[$id][$j]["av"]-}
+		if [ -n "$a" ] && [ "${MGM[$id][$j]["uid"]-}" != "$me" ]; then want+="$a"$'\n'; fi
+		us=()
+		read -ra us <<< "${MGM[$id][$j]["rwu"]-}"
+		for u in "${us[@]}"; do
+			a := mxs_avatar "$u"
+			[ -z "$a" ] || want+="$a"$'\n'
+		done
+	done
+	while IFS= read -r a; do
 		[ -n "$a" ] || continue
-		# the account's own picture is never drawn in the room (somebody else's is), so not fetched
-		[ "${MGM[$id][$j]["uid"]-}" != "$me" ] || continue
 		[ -z "${once["$a"]+x}" ] || continue
 		once["$a"]=1
 		[ "${MG[$id]["avbad:$a"]-}" != "${MG[$id]["avgen"]:-0}" ] || continue
 		k := mxs_keepname "$a" "" "$MSG_AW" "$MSG_AH" || continue
 		[ -f "$d/files/$k" ] || list+="$a"$'\n'
-	done
+	done <<< "$want"
 	[ -n "$list" ] || return 0
 	MSG_DIR=$d
 	MSG_AVLIST=$list
@@ -1722,12 +1925,20 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 		if [ "$kd" = H ] && [ -n "$m" ] && [ -n "${MGL[$id][$k]["a"]-}" ] && (( k - 1 >= off )); then
 			msg_avatar "$id" "$r" "$x0b" "${MGM[$id][$m]["uid"]}" "${MGM[$id][$m]["who"]}" "${MGM[$id][$m]["av"]-}"
 		fi
+		# who gave a message's reactions, as small pictures, where both of its rows are in view
+		if [ "$kd" = R ] && [ -n "$m" ] && (( av )) && (( k - 1 >= off )); then msg_rxdraw "$id" "$r" "$x0" "$rw" "$m"; fi
 		# the whole width answers a click: on a thread's line it opens or closes the
-		# thread, on any other it chooses the message
+		# thread, on a reaction it lists who gave them, on any other it chooses the message
 		x0=$x0s
 		rw=$rws
 		if (( rep )) && [ -n "$m" ]; then
-			if [ "$kd" = T ]; then dt_wreg "$id" "$r" "$x0b" "$rwb" "thread:$m"; else dt_wreg "$id" "$r" "$x0b" "$rwb" "msg:$m"; fi
+			if [ "$kd" = T ]; then
+				dt_wreg "$id" "$r" "$x0b" "$rwb" "thread:$m"
+			elif [ "$kd" = R ] || [ "$kd" = S ]; then
+				dt_wreg "$id" "$r" "$x0b" "$rwb" "who:$m"
+			else
+				dt_wreg "$id" "$r" "$x0b" "$rwb" "msg:$m"
+			fi
 		fi
 	done
 }
@@ -1838,6 +2049,7 @@ fn msg_drawrooms(int id, int h, int w) {
 			tw=${MG[$id]["tw"]-}
 			[ -z "$tw" ] || bot=$((bot - 1))
 			msg_drawconv "$id" 1 "$bot" "$x0" "$rw" "$nm" 0 1
+			msg_whodraw "$id" "$bot" "$x0" "$rw"
 			if [ -n "$tw" ]; then
 				console pen "$DT_DIM" "$DT_FACE"
 				t := msg_fit "$tw" "$rw"
@@ -2615,6 +2827,8 @@ fn messenger_key(int id, key) {
 	rooms) ;;
 	*) return 1 ;;
 	esac
+	# while the list of who reacted is up, every key is the list's
+	if [ -n "${MG[$id]["whom"]-}" ] && ! msg_sq_showing "$id"; then msg_whonav "$id" "$key"; return 0; fi
 	if [ -n "${MG[$id]["typing"]-}" ] && ! msg_sq_showing "$id"; then
 		# in the box every key is a letter (/ too), but the ones that read further back
 		case $key in pageup | pagedown) ;; *) msg_boxkey "$id" "$key"; return 0 ;; esac
@@ -2641,6 +2855,7 @@ fn messenger_key(int id, key) {
 	"]") msg_choose "$id" -1 ;;
 	esc | escape) msg_escape "$id" ;;
 	t) msg_thread "$id" ;;
+	w) msg_whokey "$id" ;;
 	o) msg_fileopen "$id" ;;
 	s) msg_filesave "$id" ;;
 	p) msg_picture "$id" ;;
@@ -2997,7 +3212,15 @@ fn msg_sent(int n, int st) {
 
 fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 	local tag cur
+	local -a wb
 
+	# while the list of who reacted is up, a click in it does nothing and a click anywhere else
+	# closes it, and is no more than that
+	if [ "${MG[$id]["mode"]-}" = rooms ] && [ -n "${MG[$id]["whom"]-}" ]; then
+		read -ra wb <<< "${MG[$id]["whobox"]-}"
+		if [ -z "${wb[0]-}" ] || (( r < wb[0] || r > wb[1] || c < wb[2] || c > wb[3] )); then MG[$id]["whom"]=; fi
+		return 0
+	fi
 	tag := dt_hit "$id" "$r" "$c" || return 0
 	case ${MG[$id]["mode"]} in
 	signin)
@@ -3024,6 +3247,7 @@ fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 			cur=${MGM[$id]["${tag#thread:}"]["eid"]-}
 			if [ "${MG[$id]["thread"]-}" = "$cur" ]; then msg_thread_set "$id" ""; else msg_thread_set "$id" "$cur"; fi
 			;;
+		who:*) MG[$id]["typing"]=; msg_who "$id" "${tag#who:}" ;;
 		emo:*) msg_react "$id" "${tag#emo:}" ;;
 		fopen) msg_fileopen "$id" ;;
 		fsave) msg_filesave "$id" ;;
