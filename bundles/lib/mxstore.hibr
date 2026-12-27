@@ -75,6 +75,10 @@
 #              time of the receipt). It is the server's position: a sync that brings the
 #              account's own receipt (from this device or another) replaces the room's
 #              line, and so does mxs_markread. Written as typing is.
+#   done-NAME  empty mark left by mxs_once after a one-time upgrade. The
+#              first sync removes duplicate messages and reactions from
+#              older stores before setting done-events. Search reads the
+#              surviving message rows directly.
 #   lock/      made by the sync that holds the store; only it writes
 #
 # Rows of msgs.db: n (a number that only grows, the message's), room and sender
@@ -256,7 +260,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.2
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -1438,6 +1442,68 @@ fn mxs_title(rid) {
 	fi
 }
 
+# mxs_once NAME FUNCTION: under the sync lock. The function must flush its
+# work and be safe to restart. The existence of the empty file is the mark.
+fn mxs_once(name, work) {
+	[ ! -f "$MXS_DIR/done-$name" ] || return 0
+	if "$work" && : > "$MXS_DIR/done-$name"; then return 0; fi
+	mxs_fail "mxstore: could not finish upgrading $name"
+	return 1
+}
+
+# Before 0.9.1 a send and its echo could both be kept. Walk in insertion
+# order, by stable db record number (including across holes on a retry).
+# Keep all pieces with the first n. Even a tail left after a stopped delete
+# has the event id. Flush dependent rows before touching the messages so
+# that a retry can always discover which numbers still need cleaning.
+fn mxs_clean_events() {
+	local h key eid n rec
+	local -i left start i count=0
+	local -A first drop rows
+	local -a remove
+
+	for h in "$MXS_M" "$MXS_X" "$MXS_T" "$MXS_F" "$MXS_FM"; do
+		if [ "$h" != "$MXS_M" ] && [ "$h" != "$MXS_X" ] && (( count == 0 )); then break; fi
+		first=()
+		left := db size "$h" || return 1
+		start=1
+		while (( left > 0 )); do
+			rows := db query "$h" -n limit 512 from "$start" || return 1
+			for ((i = 0; i < ${#rows[@]}; i++)); do
+				rec=${rows[$i]["#"]}
+				if [ "$h" = "$MXS_M" ] || [ "$h" = "$MXS_X" ]; then
+					eid=${rows[$i]["eid"]}
+					[ -n "$eid" ] || continue
+					key="${rows[$i]["room"]}:$eid"
+					n=${rows[$i]["n"]-$rec}
+					if [ -z "${first["$key"]+x}" ]; then
+						first["$key"]=$n
+						continue
+					fi
+					if [ "$h" = "$MXS_M" ]; then
+						[ "${first["$key"]}" != "$n" ] || continue
+						drop["$n"]=1
+						remove[$count]=$rec
+						count=$((count + 1))
+						continue
+					fi
+				else
+					n=${rows[$i]["n"]}
+					[ -n "${drop["$n"]+x}" ] || continue
+				fi
+				db delete "$h" "$rec" > /dev/null || return 1
+			done
+			start=$((rec + 1))
+			left=$((left - i))
+		done
+		if [ "$h" != "$MXS_M" ]; then db flush "$h" || return 1; fi
+	done
+	for ((i = 0; i < count; i++)); do
+		db delete "$MXS_M" "${remove[$i]}" > /dev/null || return 1
+	done
+	db flush "$MXS_M" || return 1
+}
+
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
@@ -1450,6 +1516,7 @@ fn mxs_pull() {
 	mxs_account_read "$MXS_DIR" || return 1
 	mxs_people_names || return 1
 	mxs_extras || return 1
+	mxs_once events mxs_clean_events || return 1
 	[ ! -f "$MXS_DIR/names-due" ] || due=1
 	# a store that has kept no pictures yet asks every room for its members, once
 	[ -f "$MXS_DIR/avatars" ] || due=1
