@@ -176,7 +176,10 @@
 #                           say TEXT in a room (REPLY: the event answered;
 #                           THREAD: the first event of the thread it is said
 #                           in) and keep it like any message; KEY makes it one
-#                           message
+#                           message. Typed with marks (**bold**, a list, a link),
+#                           it goes with its form too, as mxs_form makes it
+#   mxs_form TEXT           the form TEXT is sent in, in RET: HTML as hibr's md
+#                           writes it safely, or nothing when TEXT has no marks
 #   mxs_send_job DIR RID KEY TEXT [REPLY [THREAD]]   the same as a job says it:
 #                           "sent", "sent later" or "error STATUS WHY"
 #   mxs_sendfile DIR RID KEY FILE [NAME [MIME]]
@@ -269,7 +272,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.4
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.5
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -2343,6 +2346,29 @@ fn mxs_sync_job(dir) {
 	return "$st"
 }
 
+# mxs_form TEXT: the form a person's TEXT is sent in, in RET, or nothing when it has no marks
+# (it then goes as its words alone, as ever). hibr's md does all of it (ticket 17016): md lines
+# says whether there are marks, a letter other than p (words) or h (HTML typed, which is only
+# words here) being one, and md html -s writes the form, in its way for text a person typed:
+# HTML in it is written as the characters typed, and a link or a picture is one only to http,
+# https or mailto (mods/md/README.md of hibr, 0.99.634 and later). Nothing is added to what md
+# makes, nothing of TEXT is run or fetched, and without md the text goes as its words alone.
+fn mxs_form(text) {
+	local s h=
+	local -a st
+
+	need md 2> /dev/null || { ret ""; return 0; }
+	st=()
+	st := md lines -t "$text" || st=()
+	for s in "${st[@]}"; do
+		if [[ $s == *[!ph[:space:]]* ]]; then
+			h := md html -s -t "$text" || h=
+			break
+		fi
+	done
+	ret "$h"
+}
+
 # mxs_send DIR RID KEY TEXT [REPLY]: say TEXT in room RID as the account (REPLY is
 # the event answered), and keep it in the store like any other message, so the
 # search finds it. KEY makes it one message however often it is sent: the server
@@ -2353,16 +2379,19 @@ fn mxs_sync_job(dir) {
 # is not free for ten seconds the message is sent and not kept, and the next sync
 # brings it (MXS_KEPT says which: 1 kept, 0 not). 0 when it was sent; else the
 # status of mxc_say (2 the server refused, 3 try again; the text was not sent), 1
-# for a usage mistake or an encrypted room.
+# for a usage mistake or an encrypted room. TEXT typed with marks goes with its
+# form as well (mxs_form), and the form is kept beside it as a sync keeps one, so
+# one's own message is shown with its form at once.
 MXS_KEPT=0
 fn mxs_send(dir, rid, key, text, reply = "", thread = "") {
-	local st=0 eid got=0 i
+	local st=0 eid got=0 i form
 	local -i room sender n ts
 	local -A r
 
 	MXS_KEPT=0
 	mxs_account_read "$dir" || return 1
-	r := mxc_say "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$key" "$text" "" "$reply" "$thread"
+	form := mxs_form "$text"
+	r := mxc_say "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$key" "$text" "$form" "$reply" "$thread"
 	st=$?
 	if [ "$st" != 0 ]; then
 		mxs_fail "$MXC_ERR"
@@ -2389,7 +2418,8 @@ fn mxs_send(dir, rid, key, text, reply = "", thread = "") {
 				# message falls back on is not a reply
 				if mxs_put "$n" "$room" "$sender" "$ts" m.text "$eid" "$reply" "$text" &&
 				   { [ -z "$thread" ] || db insert "$MXS_T" "$n" "$room" "$thread" > /dev/null; } &&
-				   db flush "$MXS_M" && db flush "$MXS_P" && db flush "$MXS_T"; then
+				   { [ -z "$form" ] || mxs_putform "$n" "$room" "$form" > /dev/null; } &&
+				   db flush "$MXS_M" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_FM"; then
 					MXS_NN=$n
 					MXS_KEPT=1
 				fi
