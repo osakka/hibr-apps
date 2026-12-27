@@ -50,8 +50,10 @@
 #
 # How a message is shown (ticket 15966). A message that came with a `formatted_body` (the format
 # org.matrix.custom.html, as Worca's and most clients' do) is shown as it was written to be read: its
-# lists, quotes, headings and links laid out, and none of its marks. In the open room its bold, italic
-# and code are drawn by the desktop's dt_putstyled (hibr 0.99.631, which Mail uses too). The library keeps that form beside the message (forms.db) and lays it out
+# lists, quotes, headings and links laid out, and none of its marks. In the open room and in a search
+# hit's conversation its bold, italic, struck words, code, links and quotes are drawn by the desktop's
+# dt_putstyled (hibr 0.99.631, which Mail uses too); the chosen message, and the hit that was opened,
+# are in the selection's one pen (ticket 19017). The library keeps that form beside the message (forms.db) and lays it out
 # with hibr's html module (mxs_render); it is a stranger's text, so a script, a style, a colour and a
 # picture's address are never taken, nothing is fetched or run, and a link opens only when the person
 # asks. A message without it is its plain `body`, as before. The search finds the words of `body`, and
@@ -118,7 +120,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.1
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.2
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -2733,7 +2735,7 @@ fn msg_filesent(int n, int st) {
 # bar beside it, and is brought to the middle once. With MARKS the words the search
 # is for are marked wherever they are.
 fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int rep = 0) {
-	local t nl vm off i r k who tm p m pk= kd x0s=$x0 rws=$rw x0b=$x0 rwb=$rw av=0
+	local t nl vm off i r k who tm p m pk= kd sty x0s=$x0 rws=$rw x0b=$x0 rwb=$rw av=0
 
 	# REP: the open room, where a message may be chosen to reply to (its rows are
 	# registered as msg:N, and the chosen one is drawn in the selection's colours)
@@ -2866,10 +2868,16 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 				console pen "$DT_INK" "$DT_FACE"
 			fi
 			# this path draws the search's conversation alone, whose found words are marked (msg_putmarked):
-			# a message that came in HTML is in one pen here, its links underlined by msg_linkreg. The open
-			# room draws its bold, italic and code on the block, with dt_putstyled (msg_drawblk).
+			# a message that came in HTML has its bold, italic, code, links and quotes, drawn by the
+			# desktop's dt_putstyled on the window's ground, as the open room has them on its block
+			# (msg_drawblk). The hit that was opened stays in the selection's one pen, as the chosen
+			# message does there: dt_putstyled has no pens for DT_ACTIVE (ticket 19017).
+			sty=
+			[ -n "$p" ] || sty=${MGL[$id][$k]["ls"]-}
 			if (( marks )); then
-				msg_putmarked "$id" "$r" "$x0" "$t"
+				msg_putmarked "$id" "$r" "$x0" "$t" "$sty"
+			elif [ -n "$sty" ] && dt_has dt_putstyled; then
+				dt_putstyled "$id" "$r" "$x0" "$t" "$sty"
 			else
 				console put -p "w$id" "$r" "$x0" "$t"
 			fi
@@ -3712,19 +3720,30 @@ fn msg_sq_terms(int id) {
 	done
 }
 
-# TEXT at row R, column C in the pen as it is, with the words of MGT in it marked.
-fn msg_putmarked(int id, int r, int c, t) {
-	local low=${t,,} s term pre pos adv
+# TEXT at row R, column C with the words of MGT in it marked: in the pen as it is, or, with STYLES
+# (a style letter for each character, as html lines gives them), each run in its own look by the
+# desktop's dt_putstyled on the window's ground. A mark stands where its words are in columns, not
+# in characters, so a glyph two columns wide before it moves nothing (ticket 19017).
+fn msg_putmarked(int id, int r, int c, t, styles = "") {
+	local low=${t,,} s term pre pos adv at cols wide=
 
-	console put -p "w$id" "$r" "$c" "$t"
+	if [ -n "$styles" ] && dt_has dt_putstyled; then
+		dt_putstyled "$id" "$r" "$c" "$t" "$styles"
+	else
+		console put -p "w$id" "$r" "$c" "$t"
+	fi
 	(( ${#MGT[@]} > 0 )) || return 0
+	cols := str width "$t"
+	[ "$cols" = "${#t}" ] || wide=1
 	console pen "$DT_FACE" "$DT_INK" bold
 	for term in "${MGT[@]}"; do
 		s=$low
 		pos=0
 		while [[ $s == *"$term"* ]]; do
 			pre=${s%%"$term"*}
-			console put -p "w$id" "$r" $((c + pos + ${#pre})) "${t:$((pos + ${#pre})):${#term}}"
+			at=$((pos + ${#pre}))
+			if [ -n "$wide" ]; then at := str width "${t:0:$at}"; fi
+			console put -p "w$id" "$r" $((c + at)) "${t:$((pos + ${#pre})):${#term}}"
 			adv=$((${#pre} + ${#term}))
 			s=${s:$adv}
 			pos=$((pos + adv))
