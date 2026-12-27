@@ -118,7 +118,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.8.1
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.0
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -127,17 +127,19 @@ command -v dt_app > /dev/null && dt_app messenger "Messenger" 32 110 once "☺"
 
 # What the person chose (ticket 14423), kept where the Control Panel shows it (the Messenger pane,
 # control-panel/messengerset.hibr), each with the beginning the owner chose on ticket 14407:
+#   MSG_ATSTART   1 to sync at desktop sign-in if there is an account
 #   MSG_SHOWPICS  1 or 0: people's pictures beside their words (0: nothing stands there)
 #   MSG_PICSIZE   small (2 rows by 4 columns) or large (4 by 8)
 #   MSG_REACTS    pictures, names or number: how a reaction shows who gave it
 #   MSG_SENTPICS  ask (a picture somebody sent is drawn when p asks) or once (drawn by itself,
 #                 fetched in the background; it is never opened by itself)
+MSG_ATSTART="${MSG_ATSTART-1}"
 MSG_SHOWPICS="${MSG_SHOWPICS-1}"
 MSG_PICSIZE="${MSG_PICSIZE-small}"
 MSG_REACTS="${MSG_REACTS-pictures}"
 MSG_SENTPICS="${MSG_SENTPICS-ask}"
 command -v dt_keep > /dev/null &&
-	dt_keep MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
+	dt_keep MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
 
 # The library comes from the catalogue (# needs: above). A checkout of huitrix is
 # used as it stands, for its tests and for whoever works on it, when
@@ -162,6 +164,7 @@ MSG_WINDOW=
 MSG_ROOM=
 MSG_ME=
 MSG_CHECKED=
+MSG_EXITING=
 MSG_LAST=0
 MSG_BASE=
 declare -gA MSG_SEEN
@@ -293,6 +296,7 @@ fn msg_fit(t, int n) {
 fn messenger_open(int id, arg = "") {
 	local d
 
+	MSG_EXITING=
 	MSG_WINDOW=$id
 	d := msg_dir
 	MG[$id]["dir"]=$d
@@ -357,7 +361,7 @@ fn messenger_find(int id) {
 # left out, when the command cannot be done just now (a menu that changes shape cannot be
 # learned), and shows the letter that does it beside its words.
 MSG_COMMANDS=(write reply react thread who older newer nextlink openlink open save picture attach find sync
-	signout settings prevroom nextroom firstroom lastroom searchroom searchfrom)
+	signout settings exit prevroom nextroom firstroom lastroom searchroom searchfrom)
 
 fn msg_cmd(int id, what) {
 	local sel=${MG[$id]["sel"]:-0}
@@ -380,6 +384,7 @@ fn msg_cmd(int id, what) {
 	sync) msg_sync ;;
 	signout) msg_signout "$id" ;;
 	settings) dt_panelpane messenger ;;
+	exit) msg_exit ;;
 	prevroom) msg_pick "$id" $((sel - 1)) ;;
 	nextroom) msg_pick "$id" $((sel + 1)) ;;
 	firstroom) msg_pick "$id" 0 ;;
@@ -394,8 +399,7 @@ fn msg_cmd(int id, what) {
 fn msg_can(int id, what) {
 	local pk n=${MG[$id]["n"]:-0}
 
-	# the pane of settings needs no session: it is offered before the sign in too
-	[ "$what" != settings ] || return 0
+	case $what in settings | exit) return 0 ;; esac
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 1
 	# with the search up the rooms and the messages are the search's: only these go on
 	if msg_sq_showing "$id"; then
@@ -447,6 +451,7 @@ fn messenger_menus() {
 	msg_mi "$id" "Sign Out${GL[ellipsis]}" o "" signout
 	dt_sep
 	dt_item "Close Window" w dt_close_focused
+	msg_mi "$id" "Exit" x "" exit
 	dt_editmenu
 	dt_menu "Room"
 	msg_mi "$id" "Write a Message" w Enter write
@@ -816,6 +821,7 @@ fn msg_signinjob() {
 fn msg_signed(int n, int st) {
 	local id=${DTJ[$n]["tag"]} l why
 
+	[ -z "$MSG_EXITING" ] || return 0
 	if [ "$st" = 0 ]; then
 		msg_session
 		if [ -n "$MSG_WINDOW" ]; then
@@ -903,6 +909,22 @@ fn msg_summary(connected) {
 	msg_state 1 "$connected" "$count" "$newest"
 }
 
+# A restored window may already have checked the account.
+fn msg_atstart() {
+	[ "$MSG_ATSTART" = 1 ] && [ -z "$MSG_CHECKED" ] || return 0
+	msg_session
+}
+command -v dt_atstart > /dev/null && dt_atstart msg_atstart
+
+# A job can outlive the window. Let it finish without restarting or notifying.
+fn msg_exit() {
+	MSG_EXITING=1
+	MSG_CHECKED=
+	dt_untick msg_tick
+	[ -z "$MSG_WINDOW" ] || dt_del "$MSG_WINDOW"
+	return 0
+}
+
 fn msg_session() {
 	local d
 
@@ -946,6 +968,8 @@ fn msg_sync(quiet = "") {
 
 fn msg_synced(int n, int st) {
 	local id=$MSG_WINDOW l why connected=0
+
+	[ -z "$MSG_EXITING" ] || return 0
 
 	MSG_SYNC_VISIBLE=
 	MSG_SYNC_ERROR=

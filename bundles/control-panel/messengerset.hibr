@@ -4,6 +4,7 @@
 #
 # messengerset -- the Control Panel pane for Messenger (ticket 14423): the few things a person may
 # choose, each with the beginning the owner chose on ticket 14407, and nothing else.
+#   Open at Desktop Start   on: sync if an account is signed in
 #   Show People's Pictures   on: a picture, or their initials, stands beside what somebody says
 #   Picture Size             Small (2 rows by 4 columns) or Large (4 by 8)
 #   Reactions Show           Pictures, Names or A Number: how a reaction says who gave it
@@ -14,10 +15,11 @@
 
 strict
 
-app messengerset "The Control Panel pane for Messenger" 1.0
+app messengerset "The Control Panel pane for Messenger" 1.1
 command -v cp_pane > /dev/null && cp_pane messengerset "Messenger" "☺" app
 
 # What the pane changes, declared here so it loads on its own under strict.
+declare -g MSG_ATSTART="${MSG_ATSTART-1}"
 declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}" MSG_PICSIZE="${MSG_PICSIZE-small}"
 declare -g MSG_REACTS="${MSG_REACTS-pictures}" MSG_SENTPICS="${MSG_SENTPICS-ask}"
 
@@ -62,6 +64,10 @@ fn messengerset_rows(int w) {
 	local n=0
 
 	dt_has messenger_open || { cp_absent "$w" Messenger; ret 1; }
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Open at Desktop Start"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_ATSTART" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_ATSTART; n=$((n + 1))
 	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Show People's Pictures"
 	CP[$w][$n]["wtype"]=bool
 	CP[$w][$n]["val"]=off; [ "$MSG_SHOWPICS" = 1 ] && CP[$w][$n]["val"]=on
@@ -83,7 +89,7 @@ fn messengerset_rows(int w) {
 
 fn messengerset_do(int w, k, int dir) {
 	case $k in
-	MSG_SHOWPICS) cp_toggle "$k" ;;
+	MSG_ATSTART | MSG_SHOWPICS) cp_toggle "$k" ;;
 	esac
 	return 0
 }
