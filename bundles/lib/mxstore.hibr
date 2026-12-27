@@ -256,7 +256,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.1
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -1714,7 +1714,9 @@ fn mxs_pull() {
 		# the room's messages are kept unless it is encrypted: decided from the
 		# stored mark (MXS_ENC), since a later sync says nothing of encryption
 		if [ "${MXS_ENC["$rid"]-0}" = 1 ]; then continue; fi
-		(( cnt == 0 )) || mxs_seen "$room" "$min"
+		# what this account sent is kept already, with this computer's clock and in whole seconds (mxs_send),
+		# so it stands a little before or after the server's time for it: a day back is looked through
+		(( cnt == 0 )) || mxs_seen "$room" "$(( min - 86400000 ))"
 		for ((k = 0; k < cnt; k++)); do
 			if [ -n "${MXS_SEEN["${L["$k"]["eid"]}"]+x}" ]; then continue; fi
 			mxs_person "${L["$k"]["sender"]}" || return 1
@@ -1736,7 +1738,8 @@ fn mxs_pull() {
 		(( rcnt > 0 )) || continue
 		# the reactions: one query for the room (the ids kept from the earliest one
 		# on), then each that is new
-		mxs_rseen "$room" "$rmin"
+		# one's own reaction was kept with the clock here too (mxs_react): a day back, as for messages
+		mxs_rseen "$room" "$(( rmin - 86400000 ))"
 		for ((k = 0; k < rcnt; k++)); do
 			if [ -n "${MXS_SEEN["${RX["$k"]["eid"]}"]+x}" ]; then continue; fi
 			mxs_person "${RX["$k"]["sender"]}" || return 1
@@ -2438,7 +2441,7 @@ fn mxs_wfiles(int room, int lo, int hi) {
 # number). The thread rows of the same window are one query, never one a message.
 fn mxs_window(int room, int lo, int hi) {
 	local -i j=0 c=0
-	local -A tr
+	local -A tr had=()
 
 	MXS_WR=()
 	MXS_WIX=()
@@ -2456,6 +2459,14 @@ fn mxs_window(int room, int lo, int hi) {
 	mxs_wfiles "$room" "$lo" "$hi"
 	j=0
 	while [ -n "${MXS_WR[$j]["n"]+x}" ]; do
+		# an event is one message: stores written before 0.9.1 may hold one's own message twice
+		if [ -n "${MXS_WR[$j]["eid"]}" ]; then
+			if [ -n "${had["${MXS_WR[$j]["eid"]}"]+x}" ]; then
+				j=$((j + 1))
+				continue
+			fi
+			had["${MXS_WR[$j]["eid"]}"]=1
+		fi
 		if (( MXS_ALL )) || [ -z "${MXS_WTH["${MXS_WR[$j]["n"]}"]+x}" ]; then
 			MXS_WIX["$c"]=$j
 			c=$((c + 1))

@@ -207,7 +207,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.7.0
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.7.1
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -232,6 +232,8 @@ MXC_TYPE=
 MXC_RETRY=
 MXC_V3=/_matrix/client/v3
 MXC_MEDIA=/_matrix/media/v3
+# where a file is fetched from, with the token, since Matrix 1.11; servers refuse the old way by now
+MXC_FETCH=/_matrix/client/v1/media
 
 # Display text only. Keep one space per control so words stay separate
 # and offsets into old, overlapping message rows remain valid. In a body,
@@ -1244,12 +1246,19 @@ fn mxc_fetch(server, ca, tok, uri, file, width = "", height = "", method = "scal
 	json parse Q '{"kept":true}'
 	if ! [ -f "$file" ]; then
 		json parse Q '{"kept":false}'
-		path="$MXC_MEDIA/download/$m"
-		[ -z "$q" ] || path="$MXC_MEDIA/thumbnail/$m?$q"
+		path="download/$m"
+		[ -z "$q" ] || path="thumbnail/$m?$q"
 		part="$file.part$$"
 		rm -f "$part"
 		s=0
-		out := mxc_req GET "$server" "$ca" "$tok" "$path" "" 120 "" "" "$part" || s=$?
+		out := mxc_req GET "$server" "$ca" "$tok" "$MXC_FETCH/$path" "" 120 "" "" "$part" || s=$?
+		# a server from before 1.11 does not know that call, and says so (M_UNRECOGNIZED): then the old one is
+		# asked. One that answers an unknown call with a bare 404 is not: it cannot be told from a file that is gone
+		if [ "$s" -ne 0 ] && [ "$MXC_CODE" = M_UNRECOGNIZED ]; then
+			rm -f "$part"
+			s=0
+			out := mxc_req GET "$server" "$ca" "$tok" "$MXC_MEDIA/$path" "" 120 "" "" "$part" || s=$?
+		fi
 		if [ "$s" -ne 0 ]; then
 			rm -f "$part"
 			return "$s"
