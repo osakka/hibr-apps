@@ -78,7 +78,15 @@
 #   done-NAME  empty mark left by mxs_once after a one-time upgrade. The
 #              first sync removes duplicate messages and reactions from
 #              older stores before setting done-events. Search reads the
-#              surviving message rows directly.
+#              surviving message rows directly. done-forms: the forms of the
+#              messages kept before forms were (0.9.0) are filled in (mxs_fill_forms).
+#   forms-due  there while that fill-in has work left (ticket 18987): a line a room
+#              still to walk back, ROOM TAB FROM (the /messages position to go on
+#              from; at first the sync's next_batch when the fill-in began), and at
+#              most one line `wait TAB MS`, the time before which it asks the
+#              server nothing. Written whole and moved into place, by the sync only.
+#              A room's line goes when it is walked back past the oldest message the
+#              store keeps; the file goes when done-forms is written.
 #   lock/      made by the sync that holds the store; only it writes
 #
 # Rows of msgs.db: n (a number that only grows, the message's), room and sender
@@ -116,7 +124,8 @@
 #   mxs_signout DIR         end this session on the server, then forget the account (its
 #                           token goes); what was read stays. mxs_signout_job says it
 #                           in one line, "signedout" or "error STATUS WHY"
-#   mxs_sync_once DIR       lock, pull what is new, keep it, flush, save since
+#   mxs_sync_once DIR       lock, pull what is new, keep it, flush, save since, then a
+#                           few pages of the forms fill-in while it has work left
 #   mxs_presence_load DIR   read once for all rooms, even with the store closed.
 #                           MXS_PRESENCE[USER][presence status_msg]. Missing means
 #                           unknown. A silent server can leave old states here.
@@ -260,7 +269,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.2
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.3
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -338,6 +347,17 @@ MXS_TOKEN=
 MXS_ID=0
 declare -gA MXS_RID MXS_RREC MXS_ENC MXS_PID MXS_UID MXS_SEEN MXS_INFO MXS_MSGS MXS_RIDOF MXS_C MXS_NAME MXS_PREC MXS_NEWNAME
 declare -gA MXS_RNAME MXS_READ MXS_XC MXS_TITLES MXS_CHATS MXS_AV MXS_NEWAV
+# one event as mxs_event read it, and 1 in MXS_FRESH when the sync is a store's first (it
+# had no `since`: every message it keeps has its form, so there is nothing to fill in)
+declare -gA MXS_EV
+MXS_FRESH=0
+# The forms fill-in (mxs_fill_forms): how many pages of a room's history one sync asks for at
+# most, how many events a page, and how long it waits after the server could not answer and
+# did not say how long (milliseconds).
+# Few: the sync holds the store's lock meanwhile, and a tag action is refused while it does.
+MXS_FILL_PAGES=2
+MXS_FILL_LIMIT=50
+MXS_FILL_REST=60000
 # threads.db and reacts.db (handles; empty when the store has not made them yet),
 # what mxs_range read last (MXS_WR the rows, MXS_WIX which of them it keeps, MXS_WTH
 # the thread of each), 1 in MXS_ALL when the thread's own messages are wanted too,
@@ -1285,17 +1305,22 @@ fn mxs_linkmisleads(words, u) {
 	[ "$w" != "$h" ]
 }
 
-# mxs_seen ROOM TS: in MXS_SEEN, the ids of ROOM's messages kept from TS on. One
-# query for the room, never one for each event.
-fn mxs_seen(int room, int ts) {
+# mxs_seen ROOM TS [TO]: in MXS_SEEN, the ids of ROOM's messages kept from TS on (and up to
+# TO, when it is above 0), each with the message's number. One query for the room, never one
+# for each event.
+fn mxs_seen(int room, int ts, to = 0) {
 	local i
 	local -A r
 
 	MXS_SEEN=()
 	r=()
-	r := db query "$MXS_M" where room eq "$room" and ts ge "$ts" and pos eq 0 || return 0
+	if (( to > 0 )); then
+		r := db query "$MXS_M" where room eq "$room" and ts ge "$ts" and ts le "$to" and pos eq 0 || return 0
+	else
+		r := db query "$MXS_M" where room eq "$room" and ts ge "$ts" and pos eq 0 || return 0
+	fi
 	for i in "${!r[@]}"; do
-		MXS_SEEN["${r[$i]["eid"]}"]=1
+		MXS_SEEN["${r[$i]["eid"]}"]=${r[$i]["n"]}
 	done
 }
 
@@ -1444,9 +1469,16 @@ fn mxs_title(rid) {
 
 # mxs_once NAME FUNCTION: under the sync lock. The function must flush its
 # work and be safe to restart. The existence of the empty file is the mark.
+# A function that does its work a part at a time returns 3 while some is left (3 is
+# "try again" in this library, see the statuses above): then no mark is made, nothing
+# has failed, and the next sync goes on with it.
 fn mxs_once(name, work) {
+	local st=0
+
 	[ ! -f "$MXS_DIR/done-$name" ] || return 0
-	if "$work" && : > "$MXS_DIR/done-$name"; then return 0; fi
+	"$work" || st=$?
+	if [ "$st" = 3 ]; then return 0; fi
+	if [ "$st" = 0 ] && : > "$MXS_DIR/done-$name"; then return 0; fi
 	mxs_fail "mxstore: could not finish upgrading $name"
 	return 1
 }
@@ -1504,14 +1536,243 @@ fn mxs_clean_events() {
 	db flush "$MXS_M" || return 1
 }
 
+# mxs_event EVENT: one event of a room's timeline (its JSON text) read as the store keeps it, in
+# MXS_EV: what (msg or react), eid, sender and ts; for a message kind, reply, thread, body, form
+# (its formatted_body, when it came in HTML) and furi, fname, ftype, fsize, fw and fh (furi empty
+# when it is no file); for a reaction target and key. 1 when it is neither, or an id of it is not
+# clean. The one reader of events: the sync's (mxs_pull) and the forms fill-in's (mxs_fill_forms).
+fn mxs_event(v) {
+	local t cv cap
+	local -A E FM
+
+	MXS_EV=()
+	json parse E "$v" 2> /dev/null || return 1
+	[ -n "${E["event_id"]-}" ] || return 1
+	mxc_clean_field "${E["event_id"]}" || return 1
+	mxc_clean_field "${E["sender"]-}" || return 1
+	mxc_clean_field "${E["content"]["m.relates_to"]["event_id"]-}" || return 1
+	mxc_clean_field "${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}" || return 1
+	MXS_EV["eid"]=${E["event_id"]}
+	MXS_EV["sender"]=${E["sender"]-}
+	# Keep untimed events, as when the field is absent.
+	MXS_EV["ts"] := mxc_ms "${E["origin_server_ts"]-}" 0
+	if [ "${E["type"]-}" = m.reaction ]; then
+		# a reaction: an annotation of one event, with an emoji
+		[ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.annotation ] || return 1
+		[ -n "${E["content"]["m.relates_to"]["event_id"]-}" ] || return 1
+		[ -n "${E["content"]["m.relates_to"]["key"]-}" ] || return 1
+		MXS_EV["what"]=react
+		MXS_EV["target"]=${E["content"]["m.relates_to"]["event_id"]}
+		t := mxs_plain "${E["content"]["m.relates_to"]["key"]}"
+		MXS_EV["key"] := mxs_clip "$t" 64
+		return 0
+	fi
+	[ "${E["type"]-}" = m.room.message ] || return 1
+	[ "${E["content"]["m.relates_to"]["rel_type"]-}" != m.replace ] || return 1
+	MXS_EV["what"]=msg
+	MXS_EV["kind"] := mxs_plain "${E["content"]["msgtype"]-}"
+	MXS_EV["reply"]=${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}
+	MXS_EV["thread"]=
+	if [ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.thread ]; then
+		# a thread's message: it says which thread, and when it answers no
+		# message in particular (the fallback for clients without threads)
+		MXS_EV["thread"]=${E["content"]["m.relates_to"]["event_id"]-}
+		if [ "${E["content"]["m.relates_to"]["is_falling_back"]-}" = true ]; then MXS_EV["reply"]=; fi
+	fi
+	MXS_EV["body"]=${E["content"]["body"]-}
+	# the form it came in, when it came in HTML (a stranger's: only kept here)
+	MXS_EV["form"]=
+	if [ "${E["content"]["format"]-}" = org.matrix.custom.html ]; then
+		MXS_EV["form"]=${E["content"]["formatted_body"]-}
+	fi
+	MXS_EV["furi"]=
+	MXS_EV["fname"]=
+	MXS_EV["ftype"]=
+	MXS_EV["fsize"]=0
+	MXS_EV["fw"]=0
+	MXS_EV["fh"]=0
+	case ${MXS_EV["kind"]} in
+	m.file | m.image | m.audio | m.video)
+		# a file: what mxc_filemsg reads of it is kept in files.db, and its text is
+		# its name (one line) and a caption when there is one, for the search
+		json get E["content"] . cv 2> /dev/null || cv=
+		FM=()
+		if [ -n "$cv" ]; then FM := mxc_filemsg "$cv" || FM=(); fi
+		if [ -n "${FM["uri"]-}" ]; then
+			cap=${E["content"]["body"]-}
+			t := mxs_plain "${FM["name"]}"
+			MXS_EV["fname"] := mxs_clip "$t" 255
+			MXS_EV["furi"]=${FM["uri"]}
+			t := mxs_plain "${FM["type"]}"
+			MXS_EV["ftype"] := mxs_clip "$t" 128
+			MXS_EV["fsize"]=${FM["size"]-0}
+			MXS_EV["fw"]=${FM["w"]-0}
+			MXS_EV["fh"]=${FM["h"]-0}
+			MXS_EV["body"] := mxs_filetext "${MXS_EV["fname"]}" "$cap"
+		fi
+		;;
+	esac
+}
+
+# mxs_fill_forms: the forms fill-in (ticket 18987), under the sync lock, after the sync is saved.
+# A store kept before forms were (0.9.0) has the messages of then with their `body` alone, and
+# shows the marks of their Markdown. Each room's history is read again, newest first, from where
+# the sync stood when the fill-in began back past the oldest message the store keeps: at most
+# MXS_FILL_PAGES pages a sync, so that no sync waits long for it. Every event is read by the
+# sync's own reader (mxs_event), and a message the store keeps that came in HTML and has no
+# form yet gets one (mxs_putform, the sync's keeper). A message without formatted_body, or one
+# the store does not keep, is left as it is. Where it stands is kept in forms-due (see the
+# header) after the pages' forms are flushed, so a fill-in that was stopped goes on from there
+# (the pages of a sync that was cut short are read again, and give nothing twice). When the
+# server asks for a rest (retry_after_ms) or cannot answer, nothing is asked before then.
+# 0 when it is done, 3 while some is left (see mxs_once), 1 when the store could not be written.
+fn mxs_fill_forms() {
+	local f="$MXS_DIR/forms-due" rid from out end v lo t k line
+	local -i i id pages=0 st wait=0 now cnt pmin wmin=0 wmax=0 ts n nlo nhi j
+	local -a rooms froms left
+	local -A P W have gone r
+
+	if [ ! -f "$f" ]; then
+		# the first sync of a store keeps every message with its form: nothing to fill in
+		if [ "$MXS_FRESH" = 1 ]; then return 0; fi
+		[ -n "$MXS_NEXT" ] || return 3
+		out=
+		for ((id = 1; id <= ${#MXS_RIDOF[@]}; id++)); do
+			rid=${MXS_RIDOF["$id"]-}
+			[ -n "$rid" ] || continue
+			[ "${MXS_ENC["$rid"]-0}" != 1 ] || continue
+			out+="$rid"$'\t'"$MXS_NEXT"$'\n'
+		done
+		printf '%s' "$out" > "$f.tmp" && mv "$f.tmp" "$f" || { mxs_fail "mxstore: where the forms fill-in stands could not be kept"; return 1; }
+	fi
+	while IFS=$'\t' read -r rid from || [ -n "$rid" ]; do
+		[ -n "$rid" ] || continue
+		if [ "$rid" = wait ]; then
+			if [[ $from =~ ^[0-9]{1,15}$ ]]; then wait=$from; fi
+			continue
+		fi
+		rooms+=("$rid")
+		froms+=("$from")
+	done < "$f"
+	now=$(( EPOCHSECONDS * 1000 ))
+	# the server asked for a rest, or could not answer: nothing is asked of it before then. A time
+	# further ahead than a day is no server's (this computer's clock was set back): it is not kept
+	if (( wait > now && wait <= now + 86400000 )); then return 3; fi
+	wait=0
+	[ -n "$MXS_FM" ] || { mxs_fail "mxstore: the forms cannot be kept"; return 1; }
+	for ((i = 0; i < ${#rooms[@]} && pages < MXS_FILL_PAGES; i++)); do
+		rid=${rooms[$i]}
+		id=${MXS_RID["$rid"]-0}
+		lo=
+		if (( id > 0 )) && [ "${MXS_ENC["$rid"]-0}" != 1 ]; then
+			lo := db min "$MXS_M" ts where room eq "$id" || lo=
+		fi
+		# a room the store keeps no message of, or no longer reads, has nothing to fill in
+		if ! [[ $lo =~ ^[0-9]+$ ]]; then
+			gone["$i"]=1
+			continue
+		fi
+		while (( pages < MXS_FILL_PAGES )) && [ -z "${gone["$i"]-}" ]; do
+			from=${froms[$i]}
+			pages=$((pages + 1))
+			out := mxc_messages "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$rid" "$from" "$MXS_FILL_LIMIT"
+			st=$?
+			if [ "$st" = 1 ] || [ "$st" = 2 ]; then
+				# the server will not page this room back: its messages stay as they are
+				gone["$i"]=1
+				break
+			fi
+			if [ "$st" != 0 ]; then
+				# not now: a limit of the server's (it says how long), no answer, or the session
+				# ended (the next sync says so). The fill-in rests; the sync is not failed.
+				wait=$MXS_FILL_REST
+				if [[ ${MXC_RETRY-} =~ ^[0-9]{1,9}$ ]] && (( MXC_RETRY > 0 )); then wait=$MXC_RETRY; fi
+				wait=$(( now + wait ))
+				pages=$MXS_FILL_PAGES
+				break
+			fi
+			P=()
+			json parse P "$out" 2> /dev/null || { gone["$i"]=1; break; }
+			t := json type P .chunk 2> /dev/null || t=
+			end=${P["end"]-}
+			W=()
+			cnt=0
+			pmin=-1
+			if [ "$t" = array ]; then
+				for k in "${!P["chunk"][@]}"; do
+					json get P["chunk"]["$k"] . v
+					mxs_event "$v" || continue
+					[ "${MXS_EV["what"]}" = msg ] || continue
+					ts=${MXS_EV["ts"]}
+					if (( pmin < 0 || ts < pmin )); then pmin=$ts; fi
+					[ -n "${MXS_EV["form"]}" ] || continue
+					if (( cnt == 0 || ts < wmin )); then wmin=$ts; fi
+					if (( cnt == 0 || ts > wmax )); then wmax=$ts; fi
+					W["$cnt"]["eid"]=${MXS_EV["eid"]}
+					W["$cnt"]["form"]=${MXS_EV["form"]}
+					cnt=$((cnt + 1))
+				done
+			fi
+			if (( cnt > 0 )); then
+				# which of them the store keeps, by number (a day either side, as the sync looks), and
+				# which of those have a form already: one query each, for the room
+				mxs_seen "$id" "$(( wmin - 86400000 ))" "$(( wmax + 86400000 ))"
+				nlo=0
+				nhi=0
+				for ((j = 0; j < cnt; j++)); do
+					n=${MXS_SEEN["${W[$j]["eid"]}"]-0}
+					(( n > 0 )) || continue
+					if (( nlo == 0 || n < nlo )); then nlo=$n; fi
+					if (( n > nhi )); then nhi=$n; fi
+				done
+				have=()
+				if (( nlo > 0 )); then
+					r=()
+					r := db query "$MXS_FM" where room eq "$id" and n ge "$nlo" and n le "$nhi" || r=()
+					for k in "${!r[@]}"; do have["${r[$k]["n"]}"]=1; done
+				fi
+				for ((j = 0; j < cnt; j++)); do
+					n=${MXS_SEEN["${W[$j]["eid"]}"]-0}
+					(( n > 0 )) || continue
+					[ -z "${have["$n"]-}" ] || continue
+					mxs_putform "$n" "$id" "${W[$j]["form"]}" || { mxs_fail "mxstore: a form could not be kept"; return 1; }
+					have["$n"]=1
+				done
+				db flush "$MXS_FM" || { mxs_fail "mxstore: the store could not be written"; return 1; }
+			fi
+			# the room is done at its start (no `end`), or past the oldest message the store keeps. An
+			# empty page with an `end` is not the start: the Matrix specification says to go on from
+			# it (the server may have left out what this account may not see). A position the server
+			# gives again, or one that is not clean, ends the room too, so that no walk goes round.
+			if (( pmin >= 0 && pmin < lo )) || [ -z "$end" ] || [ "$end" = "$from" ] || ! mxc_clean_field "$end"; then
+				gone["$i"]=1
+			else
+				froms[$i]=$end
+			fi
+		done
+	done
+	left=()
+	for ((i = 0; i < ${#rooms[@]}; i++)); do
+		[ -z "${gone["$i"]-}" ] || continue
+		left+=("${rooms[$i]}"$'\t'"${froms[$i]}")
+	done
+	# where it stands, written whole and moved into place; empty when it is done
+	out=
+	if (( wait > 0 )); then out="wait"$'\t'"$wait"$'\n'; fi
+	for line in "${left[@]}"; do out+=$line$'\n'; done
+	printf '%s' "$out" > "$f.tmp" && mv "$f.tmp" "$f" || { mxs_fail "mxstore: where the forms fill-in stands could not be kept"; return 1; }
+	(( ${#left[@]} > 0 )) || return 0
+	return 3
+}
+
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
 fn mxs_pull() {
-	local raw since= st id rid t v src i k type out uid nm due=0 cv cap ev av
+	local raw since= st id rid t v src i k type out uid nm due=0 ev av
 	local seed= data key status titles chats tag_data tags_dirty=0
 	local presence_loaded=0 presence_dirty=0
 	local -i room sender n cnt min ts rcnt rmin
-	local -A rooms J E L RX want MB FM changed
+	local -A rooms J L RX want MB changed
 
 	mxs_account_read "$MXS_DIR" || return 1
 	mxs_people_names || return 1
@@ -1523,6 +1784,9 @@ fn mxs_pull() {
 	if [ -f "$MXS_DIR/since" ]; then
 		read -r since < "$MXS_DIR/since" || :
 	fi
+	# a store's first sync: what it keeps comes with its forms (see mxs_fill_forms)
+	MXS_FRESH=0
+	[ -n "$since" ] || MXS_FRESH=1
 	MXS_TITLES=()
 	if [ -s "$MXS_DIR/titles" ]; then
 		{
@@ -1707,73 +1971,16 @@ fn mxs_pull() {
 		rmin=0
 		for i in "${!J["rooms"]["join"]["$rid"]["timeline"]["events"][@]}"; do
 			json get J["rooms"]["join"]["$rid"]["timeline"]["events"]["$i"] . v
-			E=()
-			json parse E "$v" 2> /dev/null || continue
-			[ -n "${E["event_id"]-}" ] || continue
-			mxc_clean_field "${E["event_id"]}" || continue
-			mxc_clean_field "${E["sender"]-}" || continue
-			mxc_clean_field "${E["content"]["m.relates_to"]["event_id"]-}" || continue
-			mxc_clean_field "${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}" || continue
-			# Keep untimed events, as when the field is absent.
-			ts := mxc_ms "${E["origin_server_ts"]-}" 0
-			if [ "${E["type"]-}" = m.reaction ]; then
-				# a reaction: an annotation of one event, with an emoji
-				[ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.annotation ] || continue
-				[ -n "${E["content"]["m.relates_to"]["event_id"]-}" ] || continue
-				[ -n "${E["content"]["m.relates_to"]["key"]-}" ] || continue
-				RX["$rcnt"]["eid"]=${E["event_id"]}
-				RX["$rcnt"]["sender"]=${E["sender"]-}
-				RX["$rcnt"]["ts"]=$ts
-				RX["$rcnt"]["target"]=${E["content"]["m.relates_to"]["event_id"]}
-				t := mxs_plain "${E["content"]["m.relates_to"]["key"]}"
-				t := mxs_clip "$t" 64
-				RX["$rcnt"]["key"]=$t
+			# the one reader of an event (the forms fill-in reads with it too)
+			mxs_event "$v" || continue
+			ts=${MXS_EV["ts"]}
+			if [ "${MXS_EV["what"]}" = react ]; then
+				for key in eid sender ts target key; do RX["$rcnt"]["$key"]=${MXS_EV["$key"]}; done
 				if (( rcnt == 0 || ts < rmin )); then rmin=$ts; fi
 				rcnt=$((rcnt + 1))
 				continue
 			fi
-			[ "${E["type"]-}" = m.room.message ] || continue
-			[ "${E["content"]["m.relates_to"]["rel_type"]-}" != m.replace ] || continue
-			L["$cnt"]["eid"]=${E["event_id"]}
-			L["$cnt"]["sender"]=${E["sender"]-}
-			L["$cnt"]["ts"]=$ts
-			L["$cnt"]["kind"] := mxs_plain "${E["content"]["msgtype"]-}"
-			L["$cnt"]["reply"]=${E["content"]["m.relates_to"]["m.in_reply_to"]["event_id"]-}
-			L["$cnt"]["thread"]=
-			if [ "${E["content"]["m.relates_to"]["rel_type"]-}" = m.thread ]; then
-				# a thread's message: it says which thread, and when it answers no
-				# message in particular (the fallback for clients without threads)
-				L["$cnt"]["thread"]=${E["content"]["m.relates_to"]["event_id"]-}
-				if [ "${E["content"]["m.relates_to"]["is_falling_back"]-}" = true ]; then L["$cnt"]["reply"]=; fi
-			fi
-			L["$cnt"]["body"]=${E["content"]["body"]-}
-			# the form it came in, when it came in HTML (a stranger's: only kept here)
-			L["$cnt"]["form"]=
-			if [ "${E["content"]["format"]-}" = org.matrix.custom.html ]; then
-				L["$cnt"]["form"]=${E["content"]["formatted_body"]-}
-			fi
-			L["$cnt"]["furi"]=
-			case ${L["$cnt"]["kind"]} in
-			m.file | m.image | m.audio | m.video)
-				# a file: what mxc_filemsg reads of it is kept in files.db, and its text is
-				# its name (one line) and a caption when there is one, for the search
-				json get E["content"] . cv 2> /dev/null || cv=
-				FM=()
-				if [ -n "$cv" ]; then FM := mxc_filemsg "$cv" || FM=(); fi
-					if [ -n "${FM["uri"]-}" ]; then
-					cap=${E["content"]["body"]-}
-					t := mxs_plain "${FM["name"]}"
-					L["$cnt"]["fname"] := mxs_clip "$t" 255
-					L["$cnt"]["furi"]=${FM["uri"]}
-					t := mxs_plain "${FM["type"]}"
-					L["$cnt"]["ftype"] := mxs_clip "$t" 128
-					L["$cnt"]["fsize"]=${FM["size"]-0}
-					L["$cnt"]["fw"]=${FM["w"]-0}
-					L["$cnt"]["fh"]=${FM["h"]-0}
-					L["$cnt"]["body"] := mxs_filetext "${L["$cnt"]["fname"]}" "$cap"
-				fi
-				;;
-			esac
+			for key in eid sender ts kind reply thread body form furi fname ftype fsize fw fh; do L["$cnt"]["$key"]=${MXS_EV["$key"]}; done
 			if (( cnt == 0 || ts < min )); then min=$ts; fi
 			cnt=$((cnt + 1))
 		done
@@ -1864,6 +2071,12 @@ fn mxs_sync_once(dir) {
 			mxs_save_since "$dir" "$MXS_NEXT"
 			st=$?
 		fi
+		# then, once what is new is kept, a few pages of the forms fill-in while it has work left
+		if [ "$st" = 0 ]; then
+			mxs_once forms mxs_fill_forms
+			st=$?
+		fi
+		if [ -f "$dir/done-forms" ]; then command rm -f "$dir/forms-due"; fi
 		mxs_close
 	else
 		st=1
