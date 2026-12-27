@@ -60,7 +60,7 @@
 # a hit's conversation is drawn in the same form. With a message chosen, l goes to its next link and
 # says where it leads, u opens it (so does a click on its words); when the words read as another
 # address than the one it leads to, that is said first and the second u or click opens it. Only
-# http and https links open.
+# http and https links open. Other addresses in the layout read as plain words, and l says why.
 #
 # Threads and reactions (as the owner chose, way B: a thread unfolds in place, under
 # its first message, inside the conversation, and there is no third column). Under a
@@ -120,7 +120,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.2
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.3
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -1618,7 +1618,9 @@ fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 		if [ -z "$isf" ] && [ -n "${MGM[$id][$j]["form"]-}" ] && mxs_render "${MGM[$id][$j]["form"]}" "$rw"; then
 			rf=1
 			for ((ri = 0; ri < MXS_RLN; ri++)); do
-				bsty[${#btxt[@]}]=${MXS_RL[$ri]["s"]}
+				# Draw links as words first. msg_linkreg alone underlines the ones it
+				# registers for clicks. Keep every address for l, including refusals.
+				bsty[${#btxt[@]}]=${MXS_RL[$ri]["s"]//l/p}
 				blnk[${#btxt[@]}]=${MXS_RL[$ri]["a"]}
 				btxt+=("${MXS_RL[$ri]["t"]}")
 				bkind+=(B)
