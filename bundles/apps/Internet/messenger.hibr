@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.628
+# hibr: 0.99.631
 #
 # messenger -- huitrix, a Matrix chat client for the hibr desktop. The first time it
 # asks for a server and an account; after that it shows two columns: the rooms,
@@ -28,6 +28,13 @@
 # encrypted room has no box. What is written in a room and not sent stays with
 # that room until the session ends.
 #
+# Menus (ticket 17248). Every command is in the menus, in the desktop's order (File, Edit, Room,
+# Message, Window), each with its key beside its words; what cannot be done just now is dim,
+# not gone. The right button on a room, a message or the line with a person's name opens a
+# menu of what can be done with it (Shift+F10 does, of what is chosen). The keys stay. The one
+# list of commands is MSG_COMMANDS and every way to one goes through msg_cmd; the bottom row
+# says what is happening, not the keys.
+#
 # Files (ticket 5172). A file somebody sent is one line in the room, in a thread and in a
 # search hit: its name, its size and its type. Nothing is fetched, opened or drawn by
 # itself. With a file chosen, o opens it (it is fetched in the background, kept in the
@@ -40,6 +47,18 @@
 # after a failure is the same message, never two. A name, a caption and a type are a
 # stranger's text: drawn as plain text, and never what decides where a file is written.
 # A file is found by the words of its name in the search, and the hit opens its room.
+#
+# How a message is shown (ticket 15966). A message that came with a `formatted_body` (the format
+# org.matrix.custom.html, as Worca's and most clients' do) is shown as it was written to be read: its
+# lists, quotes, headings and links laid out, and none of its marks. In the open room its bold, italic
+# and code are drawn by the desktop's dt_putstyled (hibr 0.99.631, which Mail uses too). The library keeps that form beside the message (forms.db) and lays it out
+# with hibr's html module (mxs_render); it is a stranger's text, so a script, a style, a colour and a
+# picture's address are never taken, nothing is fetched or run, and a link opens only when the person
+# asks. A message without it is its plain `body`, as before. The search finds the words of `body`, and
+# a hit's conversation is drawn in the same form. With a message chosen, l goes to its next link and
+# says where it leads, u opens it (so does a click on its words); when the words read as another
+# address than the one it leads to, that is said first and the second u or click opens it. Only
+# http and https links open.
 #
 # Threads and reactions (as the owner chose, way B: a thread unfolds in place, under
 # its first message, inside the conversation, and there is no third column). Under a
@@ -82,14 +101,43 @@
 # opens it in its room, at that message. In a window narrower than MSG_NARROW the
 # hits are small conversations at full width. Escape leaves the search and the room
 # that was open is as it was. Nothing of how a field is read is in this file.
+#
+# The look (ticket 19801, the drawing the owner chose on ticket 19001). The window is laid out
+# on the desktop's grounds (hibr 0.99.631), and mixes no colour of its own. The list is a pane
+# (DT_PANE): a heading for people and one for rooms, each with a row of air under it, and each
+# room in two rows and one of air: its face, its name, the time of its newest message at the
+# right (cut before the name is), what was said last, and how many are unread filled in the
+# accent; the chosen room is on DT_CARD with a bar beside it, in the accent while the list has
+# the keys. The open room has a head of its own, clear of the frame (its face, its name, what
+# it is), one quiet line for each new day, and what one person wrote in a row on one block
+# (DT_CARD), name and time once; the person's own on DT_MINE at the right, its time outside the
+# block. Reactions are one row of buttons under their block. The box is a ground of its own,
+# with the bar of the accent while it has the keys. Both sides have the desktop's scrollbar.
+# Below about 28 rows or 90 columns the head and the box have one row each. The search, the
+# sign in form and the list of who reacted are as they were.
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.7.2
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.8.0
 # needs: lib/mxstore
-# modules: db bytes fetch
+# modules: db bytes fetch html
+# part: control-panel/messengerset.hibr
 
-command -v dt_app > /dev/null && dt_app messenger "Messenger" 26 100 once "☺"
+command -v dt_app > /dev/null && dt_app messenger "Messenger" 32 110 once "☺"
+
+# What the person chose (ticket 14423), kept where the Control Panel shows it (the Messenger pane,
+# control-panel/messengerset.hibr), each with the beginning the owner chose on ticket 14407:
+#   MSG_SHOWPICS  1 or 0: people's pictures beside their words (0: nothing stands there)
+#   MSG_PICSIZE   small (2 rows by 4 columns) or large (4 by 8)
+#   MSG_REACTS    pictures, names or number: how a reaction shows who gave it
+#   MSG_SENTPICS  ask (a picture somebody sent is drawn when p asks) or once (drawn by itself,
+#                 fetched in the background; it is never opened by itself)
+MSG_SHOWPICS="${MSG_SHOWPICS-1}"
+MSG_PICSIZE="${MSG_PICSIZE-small}"
+MSG_REACTS="${MSG_REACTS-pictures}"
+MSG_SENTPICS="${MSG_SENTPICS-ask}"
+command -v dt_keep > /dev/null &&
+	dt_keep MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
 
 # The library comes from the catalogue (# needs: above). A checkout of huitrix is
 # used as it stands, for its tests and for whoever works on it, when
@@ -194,18 +242,36 @@ MSG_AV_COLORS=("#2b6cb0" "#276749" "#975a16" "#9b2c2c" "#553c9a" "#97266d" "#086
 # What the picture job is given (it has its own copy): the addresses to fetch, one a line, and
 # the size of a small picture in pixels; MSG_DIR is the file job's.
 MSG_AVLIST=
+# the same for the pictures people sent: an address, a tab and a name a line, and the size in MSG_PW and MSG_PH
+MSG_SLIST=
 MSG_AW=
 MSG_AH=
 # The few emojis a message is reacted to with: the keys 1 to 6, and the places the
 # row above the box offers (the one place that says which).
 MSG_EMOJIS=("👍" "😄" "🎉" "👀" "✅" "🙏")
 # What a row of MGM holds, as msg_keep moves rows about.
-MSG_FIELDS=(who time eid qwho qbody reply body n ts ind furi fname fsize ftype fw fh uid av)
+MSG_FIELDS=(who time eid qwho qbody reply body form n ts ind furi fname fsize ftype fw fh uid av)
 # How far a thread's messages are drawn in from the room's, in columns.
 MSG_INDENT=3
 
 # The account's folder.
 fn msg_dir() { ret "${XDG_DATA_HOME:-$HOME/.local/share}/hibr/huitrix/main"; }
+
+# The size of a person's picture as the person chose it (MSG_PICSIZE): the cells it takes, and the
+# narrowest conversation, in columns, that has room for it and its words. Called before anything
+# that reads MSG_AV_ROWS, MSG_AV_COLS or MSG_AV_MIN, so a change in the Control Panel is followed
+# at once.
+fn msg_avsize() {
+	if [ "${MSG_PICSIZE-small}" = large ]; then
+		MSG_AV_ROWS=4
+		MSG_AV_COLS=8
+		MSG_AV_MIN=44
+	else
+		MSG_AV_ROWS=2
+		MSG_AV_COLS=4
+		MSG_AV_MIN=40
+	fi
+}
 
 # The time now, in seconds. HUITRIX_NOW fixes it, so that a test has its own day.
 fn msg_now() { ret "${HUITRIX_NOW:-$EPOCHSECONDS}"; }
@@ -269,6 +335,7 @@ fn messenger_close(int id) {
 }
 
 fn messenger_idle(int id) {
+	msg_settings "$id"
 	[ "${MG[$id]["mode"]-}" != rooms ] || msg_live "$id"
 	msg_sq_idle "$id"
 }
@@ -278,6 +345,314 @@ fn messenger_find(int id) {
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
 	dt_searchopen "$id"
 	return 0
+}
+
+# --- commands, menus and the right button -----------------------------------
+#
+# Everything the window can do is one name of MSG_COMMANDS, and every way to it goes through
+# msg_cmd: the keys (messenger_key), the menus (messenger_menus) and the menus of the right
+# button (messenger_context). A command with no item in a menu is not a command here:
+# tests/messenger/menus holds this list against the text of the menus, and fails when a name
+# is in one and not the other. msg_mi is the one way an item is made: it is dimmed, never
+# left out, when the command cannot be done just now (a menu that changes shape cannot be
+# learned), and shows the letter that does it beside its words.
+MSG_COMMANDS=(write reply react thread who older newer nextlink openlink open save picture attach find sync
+	signout settings prevroom nextroom firstroom lastroom searchroom searchfrom)
+
+fn msg_cmd(int id, what) {
+	local sel=${MG[$id]["sel"]:-0}
+
+	case $what in
+	write) msg_writing "$id" ;;
+	reply) msg_reply "$id" ;;
+	react) msg_reactask "$id" ;;
+	thread) msg_thread "$id" ;;
+	who) msg_whokey "$id" ;;
+	older) msg_choose "$id" 1 ;;
+	newer) msg_choose "$id" -1 ;;
+	nextlink) msg_linknext "$id" ;;
+	openlink) msg_linkopen "$id" ;;
+	open) msg_fileopen "$id" ;;
+	save) msg_filesave "$id" ;;
+	picture) msg_picture "$id" ;;
+	attach) MG[$id]["typing"]=; msg_attach "$id" ;;
+	find) messenger_find "$id" ;;
+	sync) msg_sync ;;
+	signout) msg_signout "$id" ;;
+	settings) dt_panelpane messenger ;;
+	prevroom) msg_pick "$id" $((sel - 1)) ;;
+	nextroom) msg_pick "$id" $((sel + 1)) ;;
+	firstroom) msg_pick "$id" 0 ;;
+	lastroom) msg_pick "$id" $(( ${MG[$id]["n"]:-0} - 1 )) ;;
+	searchroom) msg_searchfor "$id" "${MGR[$id][$sel]["name"]-}" ;;
+	searchfrom) msg_searchfor "$id" "${MG[$id]["ctxwho"]-}" ;;
+	esac
+	return 0
+}
+
+# Whether the command can be done just now (0), or the item is dimmed (1).
+fn msg_can(int id, what) {
+	local pk n=${MG[$id]["n"]:-0}
+
+	# the pane of settings needs no session: it is offered before the sign in too
+	[ "$what" != settings ] || return 0
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 1
+	# with the search up the rooms and the messages are the search's: only these go on
+	if msg_sq_showing "$id"; then
+		case $what in find | sync | signout) return 0 ;; esac
+		return 1
+	fi
+	case $what in
+	find | sync | signout) return 0 ;;
+	prevroom | nextroom | firstroom | lastroom | searchroom) (( n > 0 )) ; return $? ;;
+	esac
+	msg_canwrite "$id" || return 1
+	case $what in
+	write | attach | reply | older | newer) return 0 ;;
+	esac
+	pk := msg_pickidx "$id"
+	[ -n "$pk" ] || return 1
+	case $what in
+	who) [ -n "${MGM[$id][$pk]["rwho"]-}" ]; return $? ;;
+	open | save) [ -n "${MGM[$id][$pk]["furi"]-}" ]; return $? ;;
+	picture) [[ ${MGM[$id][$pk]["ftype"]-} == image/* ]]; return $? ;;
+	nextlink) [ -n "${MGM[$id][$pk]["form"]-}" ]; return $? ;;
+	openlink) [ -n "${MG[$id]["lsel"]-}" ]; return $? ;;
+	esac
+	return 0
+}
+
+# One item: LABEL, the letter that picks it while the menu is open, and the key it has in the
+# window (shown beside the words; empty for none).
+fn msg_mi(int id, label, key, acc, what) {
+	if msg_can "$id" "$what"; then
+		dt_item "$label" "$key" msg_cmd "$id" "$what"
+	else
+		dt_dim "$label"
+	fi
+	[ -z "$acc" ] || dt_rowaccel "$acc"
+	return 0
+}
+
+# The bar: File, Edit, the room's and the message's own, Window (the desktop's order). Nothing
+# is left out while the window is on its sign in: its items are there, dim.
+fn messenger_menus() {
+	local id=$DT_FOCUS
+
+	dt_menu "File"
+	msg_mi "$id" "Send a File${GL[ellipsis]}" f f attach
+	dt_sep
+	msg_mi "$id" "Sync Now" s r sync
+	msg_mi "$id" "Settings${GL[ellipsis]}" t "" settings
+	msg_mi "$id" "Sign Out${GL[ellipsis]}" o "" signout
+	dt_sep
+	dt_item "Close Window" w dt_close_focused
+	dt_editmenu
+	dt_menu "Room"
+	msg_mi "$id" "Write a Message" w Enter write
+	msg_mi "$id" "Search${GL[ellipsis]}" s / find
+	dt_sep
+	msg_mi "$id" "Previous Room" p "↑" prevroom
+	msg_mi "$id" "Next Room" n "↓" nextroom
+	msg_mi "$id" "First Room" f Home firstroom
+	msg_mi "$id" "Last Room" l End lastroom
+	msg_menu_message "$id"
+}
+
+# The Message menu, and the menu of the right button on a message: the same items, since
+# they are the same commands, said once.
+fn msg_menu_message(int id) {
+	local th="Open Thread"
+
+	[ -z "${MG[$id]["thread"]-}" ] || th="Close Thread"
+	dt_menu "Message"
+	msg_mi "$id" "Reply" r "" reply
+	msg_mi "$id" "React${GL[ellipsis]}" a "" react
+	msg_mi "$id" "$th" t t thread
+	msg_mi "$id" "Who Reacted" w w who
+	dt_sep
+	msg_mi "$id" "Next Link" l l nextlink
+	msg_mi "$id" "Open Link" u u openlink
+	dt_sep
+	msg_mi "$id" "Open File" o o open
+	msg_mi "$id" "Save File As${GL[ellipsis]}" s s save
+	msg_mi "$id" "Show Picture" p p picture
+	dt_sep
+	msg_mi "$id" "Older Message" d "[" older
+	msg_mi "$id" "Newer Message" e "]" newer
+}
+
+# The right button on a room: what can be done with it.
+fn msg_menu_room(int id) {
+	dt_menu "Room"
+	msg_mi "$id" "Write a Message" w Enter write
+	msg_mi "$id" "Search in this Room${GL[ellipsis]}" s "" searchroom
+	dt_sep
+	msg_mi "$id" "Sync Now" y r sync
+}
+
+# The right button on a person (the line with their name): who they are, and what is theirs.
+fn msg_menu_person(int id) {
+	local pk who uid
+
+	pk := msg_pickidx "$id"
+	who=${MGM[$id][$pk]["who"]-}
+	uid=${MGM[$id][$pk]["uid"]-}
+	MG[$id]["ctxwho"]=$who
+	dt_menu "Person"
+	dt_dim "${uid:-$who}"
+	dt_sep
+	msg_mi "$id" "Search Messages from $who${GL[ellipsis]}" s "" searchfrom
+}
+
+# The menu of the right button: of what it was pressed on (messenger_mouse). Opened by key
+# (Shift+F10), of the message that is chosen, else of the room.
+fn messenger_context(int id) {
+	local ctx=${MG[$id]["ctx"]-} pk
+
+	if [ -z "$ctx" ]; then
+		pk := msg_pickidx "$id"
+		ctx=room
+		[ -z "$pk" ] || ctx=message
+	fi
+	case $ctx in
+	person) msg_menu_person "$id" ;;
+	message) msg_menu_message "$id" ;;
+	*) msg_menu_room "$id" ;;
+	esac
+}
+
+# A right press at row R, column C of the window: choose what is under it, as a left press
+# does, and open the menu of it at the pointer (as Files does).
+fn msg_rightclick(int id, int r, int c) {
+	local tag k cur
+
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	if [ -n "${MG[$id]["whom"]-}" ]; then MG[$id]["whom"]=; return 0; fi
+	MG[$id]["ctx"]=
+	tag := dt_hit "$id" "$r" "$c" || return 0
+	case $tag in
+	room:*)
+		msg_pick "$id" "${tag#room:}"
+		MG[$id]["ctx"]=room
+		;;
+	msg:* | per:* | thread:* | who:*)
+		msg_canwrite "$id" || return 0
+		k=${tag#*:}
+		cur=${MGM[$id][$k]["eid"]-}
+		[ -n "$cur" ] || return 0
+		MG[$id]["typing"]=
+		MG[$id]["pick"]=$cur
+		MG[$id]["ctx"]=message
+		case $tag in per:*) MG[$id]["ctx"]=person ;; esac
+		;;
+	*) return 0 ;;
+	esac
+	dt_context_open messenger "$id" $((${DT[$id]["row"]} + r)) $((${DT[$id]["col"]} + c))
+	return 0
+}
+
+# Edit > Paste, and the emoji of Edit > Emoji (the desktop's panel pastes what was chosen
+# into a window with a _paste): into the box, where the cursor is. Nothing where there is no
+# box. A new line is a space: a message is one line here.
+fn messenger_paste(int id, text, op = "") {
+	local c=${MG[$id]["compose"]-} cur=${MG[$id]["composecur"]:-0}
+
+	msg_canwrite "$id" || return 0
+	[ -z "${MG[$id]["sending"]-}" ] || return 0
+	text=${text//$'\n'/ }
+	(( cur <= ${#c} )) || cur=${#c}
+	MG[$id]["compose"]="${c:0:$cur}$text${c:$cur}"
+	MG[$id]["composecur"]=$((cur + ${#text}))
+	MG[$id]["typing"]=1
+	msg_tyon "$id"
+	return 0
+}
+
+# Reply: the chosen message is answered (the newest one when none is chosen), and the box has
+# the keyboard.
+fn msg_reply(int id) {
+	local pk
+
+	msg_canwrite "$id" || return 0
+	pk := msg_pickidx "$id"
+	[ -n "$pk" ] || msg_choose "$id" 1
+	msg_writing "$id"
+}
+
+# React: the desktop's panel of emojis opens by the box; and if it is not there yet (an older
+# desktop), the few emojis of the keys 1 to 6 as a list. The choice comes to msg_emojipicked.
+fn msg_reactask(int id) {
+	local pk r=${MG[$id]["by"]:-1} c=${MG[$id]["bx"]:-1}
+
+	msg_canwrite "$id" || return 0
+	pk := msg_pickidx "$id"
+	if [ -z "$pk" ]; then
+		MG[$id]["status"]="Choose a message first, then react to it"
+		return 0
+	fi
+	if command -v dt_emoji > /dev/null; then
+		dt_emoji "$id" "$r" "$c" msg_emojipicked
+	else
+		dt_droplist "$id" "$r" "$c" msg_emojipicked "${MSG_EMOJIS[@]}"
+	fi
+	return 0
+}
+
+fn msg_emojipicked(int? id = "", emoji = "") {
+	[ -z "$emoji" ] || msg_reactwith "$id" "$emoji"
+	return 0
+}
+
+# The search bar up with Q in it, as if it had been typed: a person's name or a room's.
+fn msg_searchfor(int id, q) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	[ -n "$q" ] || return 0
+	dt_searchopen "$id"
+	dt_searchset "$id" "$q"
+	msg_sq_new "$id" "$q"
+	return 0
+}
+
+# Sign out: this session ends on the server and the account is forgotten here (what was read
+# stays on this computer). It is a job, as the sign in is; the sign in form comes back.
+fn msg_signout(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	dt_jobrunning signout "$id" > /dev/null && return 0
+	MSG_DIR=${MG[$id]["dir"]}
+	if dt_job signout "$id" msg_signedout msg_signoutjob; then
+		MG[$id]["status"]="Signing out…"
+	else
+		MG[$id]["status"]="It could not be started"
+	fi
+	return 0
+}
+
+# The job's side: it has its own copy of the variables.
+fn msg_signoutjob() {
+	mxs_signout_job "$MSG_DIR"
+}
+
+fn msg_signedout(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	case $l in
+	signedout*)
+		MG[$id]["typing"]=
+		MG[$id]["compose"]=
+		MG[$id]["composecur"]=0
+		msg_form "$id"
+		MG[$id]["status"]="You are signed out. What was read stays on this computer"
+		;;
+	*)
+		why=${l#error }
+		why=${why#* }
+		MG[$id]["status"]="Could not sign out${why:+: $why}"
+		;;
+	esac
+	dt_want 0
 }
 
 # The sign in form, empty.
@@ -303,14 +678,10 @@ fn msg_enter(int id) {
 }
 
 fn messenger_draw(int id, int h, int w, int row, int col) {
-	local r blank
-
 	dt_wclear "$id"
+	# the body is rows 1 to H and columns 1 to W (row 0 and column 0 are the frame's), in one fill
 	console pen "$DT_INK" "$DT_FACE"
-	blank := str pad "" "$w"
-	for ((r = 1; r < h; r++)); do
-		console put -p "w$id" "$r" 0 "$blank"
-	done
+	console fill -p "w$id" 1 1 "$h" "$w" " "
 	case ${MG[$id]["mode"]} in
 	nolib)
 		console pen "$DT_DIM" "$DT_FACE"
@@ -828,6 +1199,7 @@ fn msg_keep(int id) {
 
 	unset MGM["$id"]
 	MGAT=()
+	mxs_forms || :
 	for ((j = 0; j < MXS_NM; j++)); do MGAT["${MXS_MSGS[$j]["eid"]}"]=$j; done
 	# the room's messages; with a thread open, a thread's own are left to it
 	for ((j = 0; j < MXS_NM; j++)); do
@@ -844,6 +1216,7 @@ fn msg_keep(int id) {
 			MG[$id]["thread"]=
 		else
 			mxs_thread "${MG[$id]["rid"]}" "$thr" || :
+			mxs_forms || :
 			k=$MXS_NM
 			for ((j = n - 1; j >= r; j--)); do
 				for f in "${MSG_FIELDS[@]}"; do MGM[$id][$((j + k))]["$f"]=${MGM[$id][$j]["$f"]-}; done
@@ -857,6 +1230,7 @@ fn msg_keep(int id) {
 	MG[$id]["nm"]=$n
 	msg_decorate "$id"
 	msg_avstart "$id"
+	msg_sentstart "$id"
 }
 
 # MXS_MSGS[J] as row DST of MGM: who, when, the text and its number, what it answers
@@ -883,6 +1257,8 @@ fn msg_keeprow(int id, int dst, int j, ind) {
 		fi
 	fi
 	MGM[$id][$dst]["body"]=$body
+	# the form it came in (HTML, a stranger's; drawn by msg_layout through mxs_render), empty when none
+	MGM[$id][$dst]["form"]=${MXS_FRM["${MXS_MSGS[$j]["n"]}"]-}
 	MGM[$id][$dst]["n"]=${MXS_MSGS[$j]["n"]}
 	MGM[$id][$dst]["ts"]=${MXS_MSGS[$j]["ts"]}
 	MGM[$id][$dst]["ind"]=$ind
@@ -1103,15 +1479,27 @@ fn msg_pick(int id, int i) {
 # The open conversation as lines to draw, newest at index 0 (the bottom), each a
 # header (who and when) or a body line, wrapped to RW characters. The lines of the
 # message that was opened from a hit (pin) are marked p, and plo and phi say which.
-fn msg_layout(int id, int rw, int av = 0) {
+# With BLK, 1 (the open room, ticket 19801), what one person wrote in a row is one block:
+# the name and the time once, at the oldest of it (msg_samerun), a blank row of the block
+# between two texts, and one quiet line above the oldest message of each day (D). Each line
+# of a message then says which block it is of (b), whether it is the person's own (o),
+# whether it is drawn on the block (g) and how wide the block's widest text is (w); the
+# text is wrapped four columns narrower, for the block's edges.
+fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf fu=${MG[$id]["fu"]-} avs me=${MG[$id]["me"]-}
-	local n=${MG[$id]["nm"]:-0}
+	local n=${MG[$id]["nm"]:-0} grp=0 sm= cont= own= rf ri
 	local -a parts btxt bkind
+	# of a message that came in HTML: the style letters and the links of each of its lines, by index in btxt
+	local -A bsty blnk
 
 	# with AV, 1, every line stands that far in from the left, where a person's picture is
 	# (it is drawn by msg_drawconv, where a message begins a run of one person's)
 	if (( av )); then
 		rw=$((rw - MSG_AV_COLS - 1))
+		rw0=$rw
+	fi
+	if (( blk )); then
+		rw=$((rw - 4))
 		rw0=$rw
 	fi
 	unset MGL["$id"]
@@ -1125,18 +1513,35 @@ fn msg_layout(int id, int rw, int av = 0) {
 	for ((j = 0; j < n; j++)); do
 		btxt=()
 		bkind=()
+		bsty=()
+		blnk=()
 		# a thread's message is drawn in, so it is narrower
 		ind=${MGM[$id][$j]["ind"]-}
 		rw=$rw0
 		[ -z "$ind" ] || rw=$((rw0 - MSG_INDENT))
-		btxt+=("${MGM[$id][$j]["who"]}"$'\t'"${MGM[$id][$j]["time"]}")
-		bkind+=(H)
+		# with blocks, a message that goes on the block of the one before it has no name and
+		# time of its own; the person's own messages are told apart
+		sm=
+		own=
+		if (( blk )); then
+			if msg_samerun "$id" "$j"; then sm=1; fi
+			[ "${MGM[$id][$j]["uid"]-}" != "$me" ] || own=1
+		fi
+		if [ -z "$sm" ]; then
+			btxt+=("${MGM[$id][$j]["who"]}"$'\t'"${MGM[$id][$j]["time"]}")
+			bkind+=(H)
+		fi
 		# Way A: somebody else's picture stands at the first message of a run of theirs (the
 		# one older than it is another person's, or none), not at every message
 		avs=
 		if (( av )) && [ -z "$ind" ] && [ "${MGM[$id][$j]["uid"]-}" != "$me" ]; then
 			avs=1
 			if (( j + 1 < n )) && [ -z "${MGM[$id][$((j + 1))]["ind"]-}" ] && [ "${MGM[$id][$((j + 1))]["uid"]-}" = "${MGM[$id][$j]["uid"]-}" ]; then avs=; fi
+			# with blocks, wherever the name is said
+			if (( blk )); then
+				avs=1
+				[ -z "$sm" ] || avs=
+			fi
 		fi
 		if [ -n "${MGM[$id][$j]["reply"]}" ]; then
 			# what it answers, in one line, before the words
@@ -1172,7 +1577,20 @@ fn msg_layout(int id, int rw, int av = 0) {
 			fb=${fb#  }
 		fi
 		parts=()
-		if [ -z "$isf" ] || [ -n "$fb" ]; then mapfile -t parts <<< "$fb"; fi
+		# a message that came in HTML is drawn as it was written to be read (mxs_render, hibr's html
+		# module): its lines with their styles and links; one that did not, or that says nothing, is
+		# its plain text, as it always was
+		rf=
+		if [ -z "$isf" ] && [ -n "${MGM[$id][$j]["form"]-}" ] && mxs_render "${MGM[$id][$j]["form"]}" "$rw"; then
+			rf=1
+			for ((ri = 0; ri < MXS_RLN; ri++)); do
+				bsty[${#btxt[@]}]=${MXS_RL[$ri]["s"]}
+				blnk[${#btxt[@]}]=${MXS_RL[$ri]["a"]}
+				btxt+=("${MXS_RL[$ri]["t"]}")
+				bkind+=(B)
+			done
+		fi
+		if [ -z "$rf" ] && { [ -z "$isf" ] || [ -n "$fb" ]; }; then mapfile -t parts <<< "$fb"; fi
 		for p in "${parts[@]}"; do
 			while (( ${#p} > rw )); do
 				cut=${p:0:$rw}
@@ -1189,10 +1607,19 @@ fn msg_layout(int id, int rw, int av = 0) {
 		# under the message: its reactions, and what its thread is
 		tc=${MGM[$id][$j]["tc"]:-0}
 		s=${MGM[$id][$j]["rx"]-}
-		if [ -n "$s" ] && (( av )); then
-			# where there is room for pictures: two rows, drawn by msg_rxdraw (R the upper, S the lower)
-			btxt+=("" "")
-			bkind+=(R S)
+		if [ -n "$s" ] && [ "$rxm" = pictures ]; then
+			# where there is room for pictures: as many rows as a picture has (MSG_AV_ROWS), drawn by
+			# msg_rxdraw (R the upper, S the others)
+			btxt+=("")
+			bkind+=(R)
+			for ((b = 1; b < MSG_AV_ROWS; b++)); do
+				btxt+=("")
+				bkind+=(S)
+			done
+		elif [ -n "$s" ] && [ "$rxm" = names ]; then
+			# one row: each emoji with the names of who gave it, drawn by msg_rxnames
+			btxt+=("")
+			bkind+=(R)
 		elif [ -n "$s" ]; then
 			(( ${#s} <= rw )) || s="${s:0:$((rw - 1))}…"
 			btxt+=("$s")
@@ -1211,12 +1638,26 @@ fn msg_layout(int id, int rw, int av = 0) {
 			btxt+=("$s")
 			bkind+=(T)
 		fi
+		# a picture beside the message needs rows to stand on: a short message is given blank ones
+		if [ -n "$avs" ]; then
+			while (( ${#btxt[@]} < MSG_AV_ROWS )); do
+				btxt+=("")
+				bkind+=(B)
+			done
+		fi
+		# a new block, unless the newer message before this one went on this one's (CONT)
+		[ -n "$cont" ] || grp=$((grp + 1))
 		if (( j > 0 )); then
 			MGL[$id][$k]["t"]=
 			MGL[$id][$k]["m"]=
 			MGL[$id][$k]["k"]=B
 			MGL[$id][$k]["p"]=
 			MGL[$id][$k]["i"]=
+			# between two texts of one block it is a blank row of the block, else air
+			if [ -n "$cont" ]; then
+				MGL[$id][$k]["i"]=$ind
+				msg_lineblock "$id" "$k" "$grp" "$own"
+			fi
 			k=$((k + 1))
 		fi
 		lo=$k
@@ -1227,8 +1668,13 @@ fn msg_layout(int id, int rw, int av = 0) {
 			MGL[$id][$k]["p"]=
 			MGL[$id][$k]["i"]=$ind
 			MGL[$id][$k]["a"]=
+			MGL[$id][$k]["ls"]=${bsty[$b]-}
+			MGL[$id][$k]["lk"]=${blnk[$b]-}
 			if [ -n "$avs" ] && [ "${bkind[$b]}" = H ]; then MGL[$id][$k]["a"]=1; fi
 			if [ -n "$pin" ] && [ "${MGM[$id][$j]["n"]-}" = "$pin" ]; then MGL[$id][$k]["p"]=1; fi
+			if (( blk )); then msg_lineblock "$id" "$k" "$grp" "$own"; fi
+			# a block is as wide as its reactions at least, which stand under it from its left edge
+			if (( blk )) && [ "${bkind[$b]}" = R ]; then MGL[$id][$k]["w"] := msg_rxwidth "$id" "$j" "$rxm"; fi
 			k=$((k + 1))
 		done
 		if [ -n "$ind" ] && [ -z "${MG[$id]["tlo"]}" ]; then MG[$id]["tlo"]=$lo; fi
@@ -1251,8 +1697,172 @@ fn msg_layout(int id, int rw, int av = 0) {
 			MG[$id]["ulo"]=$k
 			k=$((k + 1))
 		fi
+		# with blocks, above the oldest message of a day: air, and one quiet line that says the day
+		if (( blk )) && [ -z "$ind" ] && msg_newday "$id" "$j"; then
+			MGL[$id][$k]["t"]=
+			MGL[$id][$k]["m"]=
+			MGL[$id][$k]["k"]=B
+			MGL[$id][$k]["p"]=
+			MGL[$id][$k]["i"]=
+			k=$((k + 1))
+			MGL[$id][$k]["t"] := msg_day "${MGM[$id][$j]["ts"]:-0}"
+			MGL[$id][$k]["m"]=
+			MGL[$id][$k]["k"]=D
+			MGL[$id][$k]["p"]=
+			MGL[$id][$k]["i"]=
+			k=$((k + 1))
+		fi
+		cont=$sm
 	done
 	MG[$id]["nl"]=$k
+	if (( blk )); then msg_blockwidths "$id" "$k"; fi
+}
+
+# Whether message J of the open room goes on the block of the one before it (J + 1, the older):
+# the same person, in the same place (the room, or the thread that is open), on the same day,
+# and nothing between them: no reactions and no thread's line under the older one, and not the
+# line that says where the new messages begin.
+fn msg_samerun(int id, int j) {
+	local n=${MG[$id]["nm"]:-0} i=$((j + 1)) a b
+
+	(( i < n )) || return 1
+	[ "${MGM[$id][$i]["uid"]-}" = "${MGM[$id][$j]["uid"]-}" ] || return 1
+	[ "${MGM[$id][$i]["ind"]-}" = "${MGM[$id][$j]["ind"]-}" ] || return 1
+	[ -z "${MGM[$id][$i]["rx"]-}" ] || return 1
+	(( ${MGM[$id][$i]["tc"]:-0} == 0 )) || return 1
+	[ "${MGM[$id][$i]["eid"]-}" != "${MG[$id]["thread"]-}" ] || return 1
+	[ "${MGM[$id][$j]["eid"]-}" != "${MG[$id]["fu"]-}" ] || return 1
+	printf -v a '%(%Y%m%d)T' $(( ${MGM[$id][$j]["ts"]:-0} / 1000 ))
+	printf -v b '%(%Y%m%d)T' $(( ${MGM[$id][$i]["ts"]:-0} / 1000 ))
+	[ "$a" = "$b" ]
+}
+
+# Whether message J of the open room is the oldest of its day there: no older message of the
+# room's own (a thread's are not counted) is of the same day.
+fn msg_newday(int id, int j) {
+	local n=${MG[$id]["nm"]:-0} i a b
+
+	for ((i = j + 1; i < n; i++)); do
+		[ -n "${MGM[$id][$i]["ind"]-}" ] || break
+	done
+	(( i < n )) || return 0
+	printf -v a '%(%Y%m%d)T' $(( ${MGM[$id][$j]["ts"]:-0} / 1000 ))
+	printf -v b '%(%Y%m%d)T' $(( ${MGM[$id][$i]["ts"]:-0} / 1000 ))
+	[ "$a" != "$b" ]
+}
+
+# With blocks: line K is of block G (OWN, 1 for the person's own), and is drawn on it when it is
+# a message's text, what it answers, its file or its picture; w is how wide its text is.
+fn msg_lineblock(int id, int k, int g, own) {
+	local t=${MGL[$id][$k]["t"]}
+
+	MGL[$id][$k]["b"]=$g
+	MGL[$id][$k]["o"]=$own
+	MGL[$id][$k]["g"]=
+	MGL[$id][$k]["w"]=0
+	case ${MGL[$id][$k]["k"]} in
+	B | Q)
+		MGL[$id][$k]["g"]=1
+		MGL[$id][$k]["w"]=${#t}
+		;;
+	F)
+		MGL[$id][$k]["g"]=1
+		MGL[$id][$k]["w"]=$(( ${#t} + 2 ))
+		;;
+	G | GT)
+		MGL[$id][$k]["g"]=1
+		MGL[$id][$k]["w"]=$MSG_PIC_COLS
+		;;
+	esac
+}
+
+# How many columns the reactions of message M take, less the four of a block's edges: their one
+# line (and a space either side) without pictures, or with AV, 1, what msg_rxdraw draws: each
+# emoji, a column, a picture and a column for each who gave it, and a column.
+fn msg_rxwidth(int id, int m, rxm) {
+	local g k lw n=0 s=0 i nm
+	local -a f gl
+
+	if [ "$rxm" = number ]; then
+		lw := str width " ${MGM[$id][$m]["rx"]-} "
+		ret $((lw - 4))
+		return 0
+	fi
+	mapfile -t gl <<< "${MGM[$id][$m]["rwho"]-}"
+	for g in "${gl[@]}"; do
+		f=()
+		IFS=$'\t' read -ra f <<< "$g"
+		k=" ${f[0]-} "
+		lw := str width "$k"
+		n=$(( ${#f[@]} - 2 ))
+		(( n >= 0 )) || n=0
+		if [ "$rxm" = names ]; then
+			# as msg_rxnames writes them: the names with a comma between, and air after each emoji's
+			s=$((s + lw + 3))
+			for ((i = 0; i < n; i++)); do
+				nm := mxs_who "${f[$((i + 2))]}"
+				lw := str width "$nm"
+				s=$((s + lw))
+				(( i == 0 )) || s=$((s + 2))
+			done
+		else
+			s=$((s + lw + 1 + n * (MSG_AV_COLS + 1) + 1))
+		fi
+	done
+	ret $((s - 4))
+}
+
+# With blocks: every line of a block is told how wide the block's widest text is (w), so that the
+# block is one width from its top to its foot. NL is how many lines there are.
+fn msg_blockwidths(int id, int nl) {
+	local k b
+	local -A gw
+
+	for ((k = 0; k < nl; k++)); do
+		b=${MGL[$id][$k]["b"]-}
+		[ -n "$b" ] || continue
+		(( ${MGL[$id][$k]["w"]:-0} <= ${gw[$b]:-0} )) || gw[$b]=${MGL[$id][$k]["w"]}
+	done
+	for ((k = 0; k < nl; k++)); do
+		b=${MGL[$id][$k]["b"]-}
+		[ -n "$b" ] || continue
+		MGL[$id][$k]["w"]=${gw[$b]:-0}
+	done
+}
+
+# The day of a time in milliseconds, as the day's line says it: Today, Yesterday, or the date (with
+# the year when it is not this one). Today is HUITRIX_NOW's day when it is set (msg_now).
+fn msg_day(int ms) {
+	local now ts=$((ms / 1000)) d t y o
+
+	now := msg_now
+	printf -v d '%(%Y%m%d)T' "$ts"
+	printf -v t '%(%Y%m%d)T' "$now"
+	printf -v y '%(%Y%m%d)T' $((now - 86400))
+	if [ "$d" = "$t" ]; then
+		ret Today
+	elif [ "$d" = "$y" ]; then
+		ret Yesterday
+	elif [ "${d:0:4}" = "${t:0:4}" ]; then
+		printf -v o '%(%d %b)T' "$ts"
+		ret "$o"
+	else
+		printf -v o '%(%d %b %Y)T' "$ts"
+		ret "$o"
+	fi
+}
+
+# The time of a room's newest message, as the list says it: the hour today, else the day.
+fn msg_short(int ms) {
+	local d t
+
+	d := msg_day "$ms"
+	if [ "$d" = Today ]; then
+		printf -v t '%(%H:%M)T' $((ms / 1000))
+		ret "$t"
+	else
+		ret "$d"
+	fi
 }
 
 # --- files ------------------------------------------------------------------
@@ -1308,8 +1918,11 @@ fn msg_picpx() {
 
 	g := dt_imggfx
 	read -ra p <<< "$g"
-	MSG_PW=$(( MSG_PIC_COLS * ${p[1]:-8} ))
-	MSG_PH=$(( MSG_PIC_ROWS * ${p[2]:-16} ))
+	# a terminal that does not say what a cell measures (the test's) is taken as 8 by 16, as msg_avpx does
+	case ${p[1]:-0} in *[!0-9]* | 0 | 1) p[1]=8 ;; esac
+	case ${p[2]:-0} in *[!0-9]* | 0 | 1) p[2]=16 ;; esac
+	MSG_PW=$(( MSG_PIC_COLS * p[1] ))
+	MSG_PH=$(( MSG_PIC_ROWS * p[2] ))
 }
 
 # The kept copy of the file J is: in Messenger's own folder, under a name made from its
@@ -1332,8 +1945,9 @@ fn msg_keptpath(int id, int j, small = "") {
 fn msg_picshown(int id, int j) {
 	local f
 
-	[ -n "${MG[$id]["picask:${MGM[$id][$j]["eid"]}"]-}" ] || return 1
 	[[ ${MGM[$id][$j]["ftype"]-} == image/* ]] || return 1
+	# asked for with p, or every picture when the person chose that (MSG_SENTPICS once)
+	if [ -z "${MG[$id]["picask:${MGM[$id][$j]["eid"]}"]-}" ] && [ "${MSG_SENTPICS-ask}" != once ]; then return 1; fi
 	msg_pixels || return 1
 	f := msg_keptpath "$id" "$j" small || return 1
 	[ -f "$f" ]
@@ -1363,6 +1977,7 @@ fn msg_avpx() {
 	local g
 	local -a p
 
+	msg_avsize
 	g := dt_imggfx
 	read -ra p <<< "$g"
 	# a terminal that does not say what a cell measures (the test's) is taken as 8 by 16
@@ -1383,25 +1998,33 @@ fn msg_avpath(int id, av) {
 }
 
 # The one drawing of a person, MSG_AV_ROWS by MSG_AV_COLS cells at row R, column C: their picture
-# when it is kept here and pixels are drawn, else their initials on their colour. It knows
+# when it is kept here and pixels are drawn, else their initials on their colour, one row high
+# beside the name (ticket 19801: letters in the upper of two rows looked like a mistake). It knows
 # nothing of the line it stands beside, so whatever else shows a person (who reacted) draws them
-# with it. UID is who (the colour is made from it), WHO the name drawn (the letters), AV the
-# address of the picture, empty when there is none.
-fn msg_avatar(int id, int r, int c, uid, who, av) {
-	local f= col ini t
+# with it. UID is who, WHO the name drawn (the letters, and the colour is made from it, so that a
+# person and the chat with them, which bears their name, have one colour in the list, the head and
+# the conversation: ticket 19801), AV the address of the picture, empty when there is none. CW is how
+# many columns the letters stand in, for a place that has its own width; else the setting's.
+fn msg_avatar(int id, int r, int c, uid, who, av, int cw = 0) {
+	local f= col ini t blank pos
 
+	msg_avsize
 	if [ -n "$av" ] && msg_pixels; then
 		f := msg_avpath "$id" "$av" || f=
 	fi
 	if [ -n "$f" ] && [ -f "$f" ] && msg_picdraw "$id" "$r" "$c" "$MSG_AV_ROWS" "$MSG_AV_COLS" "$f"; then
 		return 0
 	fi
-	col := mxs_hue "$uid" "${#MSG_AV_COLORS[@]}"
+	ini := mxs_plain "$who"
+	col := mxs_hue "$ini" "${#MSG_AV_COLORS[@]}"
 	ini := mxs_initials "$who"
-	if (( ${#ini} == 1 )); then t="  $ini "; else t=" $ini "; fi
+	# the letters in the middle of a block of the picture's size, on the person's colour
+	(( cw > 0 )) || cw=$MSG_AV_COLS
+	printf -v blank '%*s' "$cw" ''
+	pos=$(( (cw - ${#ini} + 1) / 2 ))
+	t="${blank:0:$pos}$ini${blank:$((pos + ${#ini}))}"
 	console pen "#ffffff" "${MSG_AV_COLORS[$col]}" bold
 	console put -p "w$id" "$r" "$c" "$t"
-	console put -p "w$id" "$((r + 1))" "$c" "    "
 	return 0
 }
 
@@ -1433,13 +2056,14 @@ fn msg_rxdraw(int id, int r, int x0, int rw, int m) {
 			(( shown >= 0 )) || shown=0
 			extra=$((n - shown))
 		fi
+		# the emoji is a button on DT_PANE (ticket 19801), one's own with its text in the accent
 		if [ "$mine" = 1 ]; then
-			console pen "$DT_ACTIVE" "$DT_FACE" bold
+			console pen "$DT_ACTIVE" "$DT_PANE" bold
 		else
-			console pen "$DT_DIM" "$DT_FACE"
+			console pen "$DT_INK" "$DT_PANE"
 		fi
 		console put -p "w$id" "$r" "$c" "$lab"
-		console pen "$DT_DIM" "$DT_FACE"
+		console pen "$DT_SOFT" "$DT_FACE"
 		console put -p "w$id" "$((r + 1))" "$c" " ×$n"
 		cc=$((c + lw + 1))
 		for ((i = 0; i < shown; i++)); do
@@ -1455,6 +2079,53 @@ fn msg_rxdraw(int id, int r, int x0, int rw, int m) {
 			cc=$((cc + 4))
 		fi
 		c=$((cc + 1))
+	done
+}
+
+# Who gave the reactions of message M of the conversation, as names, in the one row R (for the
+# person who chose MSG_REACTS names): each emoji ([ ] round it when it is yours), then who gave it,
+# by the name the room knows them by. The names that do not fit are counted, `+3`; w lists them all.
+fn msg_rxnames(int id, int r, int x0, int rw, int m) {
+	local g k mine n i u nm c=$x0 end=$((x0 + rw)) avail lab lw t cand need shown extra tw
+	local -a f gl
+
+	mapfile -t gl <<< "${MGM[$id][$m]["rwho"]-}"
+	for g in "${gl[@]}"; do
+		f=()
+		IFS=$'\t' read -ra f <<< "$g"
+		k=${f[0]}
+		mine=${f[1]}
+		n=$(( ${#f[@]} - 2 ))
+		lab=" $k "
+		if [ "$mine" = 1 ]; then lab="[$k]"; fi
+		lw := str width "$lab"
+		avail=$((end - c - lw - 1))
+		(( avail >= 3 )) || break
+		t=
+		shown=0
+		for ((i = 0; i < n; i++)); do
+			u=${f[$((i + 2))]}
+			nm := mxs_who "$u"
+			cand="$t${t:+, }$nm"
+			need := str width "$cand"
+			if (( i + 1 < n )); then need=$((need + 5)); fi
+			(( need <= avail )) || break
+			t=$cand
+			shown=$((shown + 1))
+		done
+		extra=$((n - shown))
+		if (( extra > 0 )); then t="$t${t:+, }+$extra"; fi
+		if [ "$mine" = 1 ]; then
+			console pen "$DT_ACTIVE" "$DT_FACE" bold
+		else
+			console pen "$DT_DIM" "$DT_FACE"
+		fi
+		console put -p "w$id" "$r" "$c" "$lab"
+		console pen "$DT_DIM" "$DT_FACE"
+		console put -p "w$id" "$r" "$((c + lw))" " $t"
+		tw := str width "$t"
+		c=$((c + lw + tw + 3))
+		(( c < end )) || break
 	done
 }
 
@@ -1534,7 +2205,7 @@ fn msg_whodraw(int id, int bot, int x0, int rw) {
 	row=3
 	for ((i = top; i < ne; i++)); do
 		IFS=$'\t' read -ra f <<< "${ents[$i]}"
-		if [ "${f[0]}" = E ]; then ht=1; else ht=2; fi
+		if [ "${f[0]}" = E ]; then ht=1; else ht=$MSG_AV_ROWS; fi
 		if (( row + ht - 1 > bot )); then more=1; break; fi
 		if [ "${f[0]}" = E ]; then
 			if [ "${f[2]}" = 1 ]; then
@@ -1600,7 +2271,7 @@ fn msg_avstart(int id) {
 	# fetched) and who reacted (the account too, for it is drawn there)
 	for ((j = 0; j < n; j++)); do
 		a=${MGM[$id][$j]["av"]-}
-		if [ -n "$a" ] && [ "${MGM[$id][$j]["uid"]-}" != "$me" ]; then want+="$a"$'\n'; fi
+		if [ -n "$a" ] && [ "${MGM[$id][$j]["uid"]-}" != "$me" ] && [ "${MSG_SHOWPICS-1}" = 1 ]; then want+="$a"$'\n'; fi
 		us=()
 		read -ra us <<< "${MGM[$id][$j]["rwu"]-}"
 		for u in "${us[@]}"; do
@@ -1642,7 +2313,91 @@ fn msg_avfetched(int n, int st) {
 	MG[$id]["avsent"]=
 	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
 	msg_avstart "$id"
+	# the sent pictures wait for the people's, when both were due at once
+	msg_sentstart "$id"
 	dt_want 0
+}
+
+# The pictures people sent, for the person who chose them drawn at once (MSG_SENTPICS once): each
+# picture of the open conversation that is not kept here, small, is fetched in the background by a
+# job of its own (`sentpic`, apart from the one file job `fetch`, so a file being opened never
+# waits for it, nor it for the file). The room is drawn at once as it is, the picture's line, and
+# the picture stands in when it is here. It is only ever drawn, never handed to the opener, and
+# with no pixels it stays its line, nothing is fetched.
+
+# The job's side: each line is an address, a tab and the name its sender gave (used for its
+# extension only), fetched as a small picture and kept; one that cannot be does not stop the others.
+fn msg_sentjob() {
+	local u nmx
+
+	while IFS=$'\t' read -r u nmx; do
+		[ -n "$u" ] || continue
+		mxs_fetch_job "$MSG_DIR" "$u" "$nmx" "" "$MSG_PW" "$MSG_PH" > /dev/null || :
+	done <<< "$MSG_SLIST"
+	echo "fetched"
+}
+
+# Start that fetch, when it is chosen and there is something to fetch. One job at a time; a picture
+# that was tried and is not here is not tried again until the next sync (avgen).
+fn msg_sentstart(int id) {
+	local j u k list= n=${MG[$id]["nm"]:-0} d=${MG[$id]["dir"]-}
+
+	[ "${MSG_SENTPICS-ask}" = once ] || return 0
+	[ -n "$d" ] || return 0
+	msg_pixels || return 0
+	if dt_jobrunning sentpic "$id" > /dev/null; then return 0; fi
+	msg_picpx
+	for ((j = 0; j < n; j++)); do
+		u=${MGM[$id][$j]["furi"]-}
+		[ -n "$u" ] || continue
+		[[ ${MGM[$id][$j]["ftype"]-} == image/* ]] || continue
+		[ "${MG[$id]["sbad:$u"]-}" != "${MG[$id]["avgen"]:-0}" ] || continue
+		k := mxs_keepname "$u" "${MGM[$id][$j]["fname"]}" "$MSG_PW" "$MSG_PH" || continue
+		[ -f "$d/files/$k" ] || list+="$u"$'\t'"${MGM[$id][$j]["fname"]}"$'\n'
+	done
+	[ -n "$list" ] || return 0
+	MSG_DIR=$d
+	MSG_SLIST=$list
+	MG[$id]["ssent"]=$list
+	dt_job sentpic "$id" msg_sentfetched msg_sentjob || MG[$id]["ssent"]=
+	MSG_SLIST=
+	return 0
+}
+
+# The pictures' job is over: those still not here are marked, so that the job is not started for
+# them again at once; the conversation is drawn again, and what is left is fetched.
+fn msg_sentfetched(int n, int st) {
+	local id=${DTJ[$n]["tag"]} u nmx k
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if msg_pixels; then
+		msg_picpx
+		while IFS=$'\t' read -r u nmx; do
+			[ -n "$u" ] || continue
+			k := mxs_keepname "$u" "$nmx" "$MSG_PW" "$MSG_PH" || k=
+			if [ -z "$k" ] || [ ! -f "${MG[$id]["dir"]}/files/$k" ]; then MG[$id]["sbad:$u"]=${MG[$id]["avgen"]:-0}; fi
+		done <<< "${MG[$id]["ssent"]-}"
+	fi
+	MG[$id]["ssent"]=
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_sentstart "$id"
+	msg_avstart "$id"
+	dt_want 0
+}
+
+# The Control Panel changed a setting of Messenger: the room is laid out again with it at once, and
+# the pictures it now needs are fetched. Called on every idle; it does nothing when nothing changed.
+fn msg_settings(int id) {
+	local sig="${MSG_SHOWPICS-1}/${MSG_PICSIZE-small}/${MSG_REACTS-pictures}/${MSG_SENTPICS-ask}"
+
+	[ "${MG[$id]["sig"]-}" != "$sig" ] || return 0
+	MG[$id]["sig"]=$sig
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_avstart "$id"
+	msg_sentstart "$id"
+	dt_want 0
+	return 0
 }
 
 # The picture of message J at row R (the top row of its block, which is line K), when the
@@ -1816,6 +2571,10 @@ fn msg_picture(int id) {
 		msg_notice "$id" "This screen draws no pictures: o opens it" untilsync
 		return 0
 	fi
+	if [ "${MSG_SENTPICS-ask}" = once ]; then
+		MG[$id]["status"]="Pictures are drawn at once: Control Panel, Messenger, chooses it"
+		return 0
+	fi
 	eid=${MGM[$id][$j]["eid"]}
 	if [ -n "${MG[$id]["picask:$eid"]-}" ]; then
 		MG[$id]["picask:$eid"]=
@@ -1953,12 +2712,26 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	console put -p "w$id" "$r0" "$x0" "$t"
 	# in the open room, where there is room for it, a person's picture (or their initials) stands
 	# beside what they say: the words stand in from the left by its width and one more
-	(( ! rep )) || (( rw < MSG_AV_MIN )) || av=1
-	if [ "${MG[$id]["lgen"]-}" != "${MG[$id]["gen"]}" ] || [ "${MG[$id]["lrw"]-}" != "$rw" ] || [ "${MG[$id]["lav"]-}" != "$av" ]; then
-		msg_layout "$id" "$rw" "$av"
+	# the person's settings decide what stands there (ticket 14423): pictures beside the words, and
+	# how a reaction says who gave it (pictures where there is room, else the number as it always was)
+	msg_avsize
+	local rxm=number
+	if (( rep )); then
+		if [ "${MSG_SHOWPICS-1}" = 1 ] && (( rw >= MSG_AV_MIN )); then av=1; fi
+		case ${MSG_REACTS-pictures} in
+		names) rxm=names ;;
+		number) ;;
+		*) if (( rw >= MSG_AV_MIN )); then rxm=pictures; fi ;;
+		esac
+	fi
+	local lkey="$av/$rxm/$MSG_AV_ROWS"
+	# the open room is laid out in blocks (ticket 19801); the search's conversation as before
+	if [ "${MG[$id]["lgen"]-}" != "${MG[$id]["gen"]}" ] || [ "${MG[$id]["lrw"]-}" != "$rw" ] || [ "${MG[$id]["lav"]-}" != "$lkey" ] || [ "${MG[$id]["lblk"]-}" != "$rep" ]; then
+		msg_layout "$id" "$rw" "$av" "$rxm" "$rep"
 		MG[$id]["lgen"]=${MG[$id]["gen"]}
 		MG[$id]["lrw"]=$rw
-		MG[$id]["lav"]=$av
+		MG[$id]["lav"]=$lkey
+		MG[$id]["lblk"]=$rep
 	fi
 	if (( av )); then
 		x0s=$((x0s + MSG_AV_COLS + 1))
@@ -2014,6 +2787,12 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 			x0=$((x0s + MSG_INDENT))
 			rw=$((rws - MSG_INDENT))
 		fi
+		# the open room: in blocks, and the whole width of a line answers a click
+		if (( rep )); then
+			msg_drawblk "$id" "$r" "$k" "$x0" "$rw" "$x0b" "$pk" "$off" "$rxm"
+			msg_regline "$id" "$r" "$k" "$x0b" "$rwb"
+			continue
+		fi
 		if [ -n "$p" ]; then
 			console pen "$DT_ACTIVE" "$DT_FACE" bold
 			console put -p "w$id" "$r" $((x0 - 1)) "▌"
@@ -2054,145 +2833,351 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 			else
 				console pen "$DT_INK" "$DT_FACE"
 			fi
+			# this path draws the search's conversation alone, whose found words are marked (msg_putmarked):
+			# a message that came in HTML is in one pen here, its links underlined by msg_linkreg. The open
+			# room draws its bold, italic and code on the block, with dt_putstyled (msg_drawblk).
 			if (( marks )); then
 				msg_putmarked "$id" "$r" "$x0" "$t"
 			else
 				console put -p "w$id" "$r" "$x0" "$t"
 			fi
 		fi
+		# the links of a line answer a click on their own words, before the whole width does
+		if [ -n "${MGL[$id][$k]["lk"]-}" ]; then msg_linkreg "$id" "$r" "$x0" "$k"; fi
 		# the picture of a file, where its block of rows is wholly in view
 		if [ "$kd" = GT ] && [ -n "$m" ]; then msg_picat "$id" "$m" "$r" "$x0" "$k" "$off"; fi
-		# a person's picture, beside the header and the line below it, where both are in view
-		if [ "$kd" = H ] && [ -n "$m" ] && [ -n "${MGL[$id][$k]["a"]-}" ] && (( k - 1 >= off )); then
-			msg_avatar "$id" "$r" "$x0b" "${MGM[$id][$m]["uid"]}" "${MGM[$id][$m]["who"]}" "${MGM[$id][$m]["av"]-}"
-		fi
-		# who gave a message's reactions, as small pictures, where both of its rows are in view
-		if [ "$kd" = R ] && [ -n "$m" ] && (( av )) && (( k - 1 >= off )); then msg_rxdraw "$id" "$r" "$x0" "$rw" "$m"; fi
-		# the whole width answers a click: on a thread's line it opens or closes the
-		# thread, on a reaction it lists who gave them, on any other it chooses the message
-		x0=$x0s
-		rw=$rws
-		if (( rep )) && [ -n "$m" ]; then
-			if [ "$kd" = T ]; then
-				dt_wreg "$id" "$r" "$x0b" "$rwb" "thread:$m"
-			elif [ "$kd" = R ] || [ "$kd" = S ]; then
-				dt_wreg "$id" "$r" "$x0b" "$rwb" "who:$m"
-			else
-				dt_wreg "$id" "$r" "$x0b" "$rwb" "msg:$m"
-			fi
-		fi
 	done
+	# the open room has the desktop's scrollbar at its right, when it holds more than it shows
+	if (( rep )); then dt_scrollbar "$id" $((r0 + 1)) $((x0b + rwb + 1)) "$vm" "$nl" "$vm" $((nl - vm - off)); fi
 }
 
-fn msg_drawrooms(int id, int h, int w) {
-	local lw=$((w / 3)) x0 rw n sel top vis i r t l2 nm hint st pk bot typ txt cur thr bw u badge tw
+# What a click on line K of the open room, at row R, does: the whole width from X0, RW wide,
+# answers it. On a thread's line it opens or closes the thread, on a reaction it lists who gave
+# them, on any other line of a message it chooses the message.
+fn msg_regline(int id, int r, int k, int x0, int rw) {
+	local m=${MGL[$id][$k]["m"]-} kd=${MGL[$id][$k]["k"]-}
 
-	(( lw >= 20 )) || lw=20
-	(( lw <= 34 )) || lw=34
-	x0=$((lw + 2))
-	rw=$((w - x0 - 1))
-	n=${MG[$id]["n"]:-0}
-	sel=${MG[$id]["sel"]:-0}
-	top=${MG[$id]["top"]:-0}
-	local people=${MG[$id]["people"]:-0} extra=0 heading=Rooms
+	[ -n "$m" ] || return 0
+	if [ "$kd" = T ]; then
+		dt_wreg "$id" "$r" "$x0" "$rw" "thread:$m"
+	elif [ "$kd" = R ] || [ "$kd" = S ]; then
+		dt_wreg "$id" "$r" "$x0" "$rw" "who:$m"
+	elif [ "$kd" = H ]; then
+		# the line with a person's name: a click chooses the message as any other row of it does,
+		# and a right click asks what can be done with that person
+		dt_wreg "$id" "$r" "$x0" "$rw" "per:$m"
+	else
+		dt_wreg "$id" "$r" "$x0" "$rw" "msg:$m"
+	fi
+}
+
+# Line K of the open room at row R, as msg_layout laid it out with blocks (ticket 19801, the
+# drawing the owner chose on ticket 19001). What one person wrote in a row stands on one block,
+# DT_CARD, and the person's own on DT_MINE at the right; the name and the time are said once,
+# above it, on the window's ground (one's own only its time, at the right, outside the block,
+# where DT_SOFT can be read); its reactions are one row under it, each a button on DT_PANE, and
+# its thread's line under them. A file is a hole in the block (DT_FACE). The chosen message is
+# in the selection's colours, and a hit that was opened has a bar beside it too. X0 and RW are
+# the line's own (a thread's are drawn in), X0B the column of a person's picture, PK the chosen
+# message, OFF the first line in view, RXM how a reaction says who gave it (pictures, names, number).
+fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) {
+	local t=${MGL[$id][$k]["t"]} kd=${MGL[$id][$k]["k"]} m=${MGL[$id][$k]["m"]-} p=${MGL[$id][$k]["p"]-}
+	local g=${MGL[$id][$k]["g"]-} own=${MGL[$id][$k]["o"]-} bw bx bg ink soft who tm rl x
+
+	bw=$(( ${MGL[$id][$k]["w"]:-0} + 4 ))
+	(( bw >= 12 )) || bw=12
+	(( bw <= rw )) || bw=$rw
+	bx=$x0
+	[ -z "$own" ] || bx=$((x0 + rw - bw))
+	bg=$DT_CARD ink=$DT_INK soft=$DT_SOFT
+	if [ -n "$own" ]; then bg=$DT_MINE soft=$DT_INK; fi
+	if [ -n "$p" ] || { [ -n "$pk" ] && [ "$m" = "$pk" ]; }; then bg=$DT_ACTIVE ink=$DT_SELINK soft=$DT_SELINK; fi
+	case $kd in
+	H)
+		who=${t%%$'\t'*}
+		tm=${t#*$'\t'}
+		if [ -n "$own" ]; then
+			console pen "$DT_SOFT" "$DT_FACE"
+			console put -p "w$id" "$r" $((x0 + rw - ${#tm})) "$tm"
+		else
+			who := msg_cut "$who" $((rw - ${#tm} - 2))
+			console pen "$DT_INK" "$DT_FACE" bold
+			console put -p "w$id" "$r" "$x0" "$who"
+			console pen "$DT_SOFT" "$DT_FACE"
+			console put -p "w$id" "$r" $((x0 + ${#who} + 2)) "$tm"
+		fi
+		# a person's picture beside the name: one row of initials, or a picture of two rows where
+		# pixels are drawn and the row under it is in view too
+		if [ -n "$m" ] && [ -n "${MGL[$id][$k]["a"]-}" ]; then
+			if (( k - MSG_AV_ROWS + 1 >= off )) || ! msg_pixels; then
+				msg_avatar "$id" "$r" "$x0b" "${MGM[$id][$m]["uid"]}" "${MGM[$id][$m]["who"]}" "${MGM[$id][$m]["av"]-}"
+			fi
+		fi
+		;;
+	R)
+		if [ "$rxm" = names ]; then
+			if [ -n "$m" ]; then msg_rxnames "$id" "$r" "$bx" $((x0 + rw - bx)) "$m"; fi
+		elif [ "$rxm" = pictures ]; then
+			# who gave them, as small pictures, where all of its rows are in view
+			if [ -n "$m" ] && (( k - MSG_AV_ROWS + 1 >= off )); then msg_rxdraw "$id" "$r" "$bx" $((x0 + rw - bx)) "$m"; fi
+		else
+			console pen "$DT_INK" "$DT_PANE"
+			t := msg_cut " $t " $((x0 + rw - bx))
+			console put -p "w$id" "$r" "$bx" "$t"
+		fi
+		;;
+	S) ;;
+	T)
+		console pen "$DT_ACTIVE" "$DT_FACE"
+		t := msg_cut "$t" $((x0 + rw - bx))
+		console put -p "w$id" "$r" "$bx" "$t"
+		;;
+	N)
+		console pen "$DT_ACTIVE" "$DT_FACE" bold
+		console put -p "w$id" "$r" $((x0 + (rw - ${#t}) / 2)) "$t"
+		;;
+	D)
+		# one quiet line for a day: the day between two short rules
+		rl="───────"
+		x=$((x0 + (rw - ${#t} - 16) / 2))
+		(( x >= x0 )) || x=$x0
+		console pen "$DT_IDLE" "$DT_FACE"
+		console put -p "w$id" "$r" "$x" "$rl"
+		console put -p "w$id" "$r" $((x + 9 + ${#t})) "$rl"
+		console pen "$DT_SOFT" "$DT_FACE"
+		console put -p "w$id" "$r" $((x + 8)) "$t"
+		;;
+	*)
+		# the air between two people is the window's own ground
+		[ -n "$g" ] || return 0
+		console pen "$ink" "$bg"
+		console fill -p "w$id" "$r" "$bx" 1 "$bw" " "
+		t=${t//$'\t'/  }
+		(( ${#t} <= bw - 4 )) || t="${t:0:$((bw - 5))}…"
+		case $kd in
+		Q) console pen "$soft" "$bg" ;;
+		F)
+			console pen "$DT_INK" "$DT_FACE"
+			t=" $t "
+			;;
+		esac
+		if [ -n "$t" ] && [ "$kd" != G ] && [ "$kd" != GT ]; then
+			if [ "$bg" != "$DT_ACTIVE" ] && [ -n "${MGL[$id][$k]["ls"]-}" ] && dt_has dt_putstyled; then
+				dt_putstyled "$id" "$r" $((bx + 2)) "$t" "${MGL[$id][$k]["ls"]}" "$bg"
+			else
+				console put -p "w$id" "$r" $((bx + 2)) "$t"
+			fi
+		fi
+		# its links answer a click on their own words
+		if [ -n "${MGL[$id][$k]["lk"]-}" ]; then msg_linkreg "$id" "$r" $((bx + 2)) "$k" "$bg"; fi
+		# the picture of a file, where its block of rows is wholly in view
+		if [ "$kd" = GT ] && [ -n "$m" ]; then msg_picat "$id" "$m" "$r" $((bx + 2)) "$k" "$off"; fi
+		;;
+	esac
+	# a hit that was opened: a bar beside it
+	if [ -n "$p" ]; then
+		console pen "$DT_ACTIVE" "$DT_FACE" bold
+		console put -p "w$id" "$r" $((bx - 1)) "▌"
+	fi
+	return 0
+}
+
+# The list of rooms, on a ground of its own (DT_PANE), columns 1 to LW, from row 1 to the row
+# above the hints (ticket 19801). A row of air, then a heading for people and one for rooms, each
+# with a row of air under it (the one at the top stays while scrolling), and each room in two rows
+# and one of air (msg_drawlistrow). KEYS says where the keys are: list, msgs or box. The divider is
+# column LW + 1, and the desktop's scrollbar stands on it when not every room fits.
+fn msg_drawlist(int id, int h, int lw, keys) {
+	local n=${MG[$id]["n"]:-0} sel=${MG[$id]["sel"]:-0} top=${MG[$id]["top"]:-0} people=${MG[$id]["people"]:-0}
+	local r0=2 last=$((h - 1)) extra=0 vis i r heading=Rooms
+
+	console pen "$DT_INK" "$DT_PANE"
+	console fill -p "w$id" 1 1 "$last" "$lw" " "
 	if (( people > 0 && people < n )); then extra=1; fi
-	vis=$(( (h - 3 - extra) / 2 ))
+	vis=$(( (last - r0 - 2 * extra) / 3 ))
 	(( vis >= 1 )) || vis=1
 	(( sel >= top )) || top=$sel
 	(( sel < top + vis )) || top=$((sel - vis + 1))
 	MG[$id]["top"]=$top
-
 	# The section at the top keeps its heading while scrolling.
 	if (( top < people )); then heading=People; fi
-	console pen "$DT_DIM" "$DT_FACE" bold
-	t := msg_fit " $heading" "$lw"
-	console put -p "w$id" 1 0 "$t"
+	console pen "$DT_SOFT" "$DT_PANE" bold
+	console put -p "w$id" "$r0" 3 "$heading"
+	r=$((r0 + 2))
 	if (( n == 0 )); then
-		console pen "$DT_DIM" "$DT_FACE"
-		t := msg_fit " No rooms yet" "$lw"
-		console put -p "w$id" 2 0 "$t"
+		console pen "$DT_SOFT" "$DT_PANE"
+		console put -p "w$id" "$r" 3 "No rooms yet"
 	fi
-	for ((i = top; i < n && i < top + vis; i++)); do
-		r=$((2 + (i - top) * 2))
-		if (( top < people && i >= people )); then
-			if (( i == people )); then
-				console pen "$DT_DIM" "$DT_FACE" bold
-				t := msg_fit " Rooms" "$lw"
-				console put -p "w$id" "$r" 0 "$t"
-			fi
-			r=$((r + 1))
+	for ((i = top; i < n; i++)); do
+		if (( top < people && i == people )); then
+			(( r <= last )) || break
+			console pen "$DT_SOFT" "$DT_PANE" bold
+			console put -p "w$id" "$r" 3 "Rooms"
+			r=$((r + 2))
 		fi
-		nm=${MGR[$id][$i]["name"]}
-		if [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
-			nm="x $nm"
-			l2="not read yet"
-		elif [ "${MGR[$id][$i]["ts"]}" = 0 ]; then
-			l2="no messages yet"
-		else
-			l2="${MGR[$id][$i]["who"]}: ${MGR[$id][$i]["body"]}"
-		fi
-		# a room with messages unread is in bold, with how many at the right end of its
-		# name (a number, so that it does not depend on the colour); one read is not bold
-		u=${MGR[$id][$i]["unread"]:-0}
-		badge=
-		if (( u > 0 )) && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
-			badge=" $u "
-			(( u < 100 )) || badge=" 99+ "
-		fi
-		if [ "$i" = "$sel" ]; then
-			console pen "$DT_SELINK" "$DT_ACTIVE" bold
-		elif [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
-			console pen "$DT_DIM" "$DT_FACE"
-		elif [ -n "$badge" ]; then
-			console pen "$DT_INK" "$DT_FACE" bold
-		else
-			console pen "$DT_INK" "$DT_FACE"
-		fi
-		t := msg_fit " $nm" $((lw - ${#badge}))
-		console put -p "w$id" "$r" 0 "$t"
-		if [ -n "$badge" ]; then
-			if [ "$i" != "$sel" ]; then console pen "$DT_ACTIVE" "$DT_FACE" bold; fi
-			console put -p "w$id" "$r" $((lw - ${#badge})) "$badge"
-		fi
-		if [ "$i" != "$sel" ]; then console pen "$DT_DIM" "$DT_FACE"; fi
-		t := msg_fit "  $l2" "$lw"
-		console put -p "w$id" "$((r + 1))" 0 "$t"
-		dt_wreg "$id" "$r" 0 "$lw" "room:$i"
-		dt_wreg "$id" "$((r + 1))" 0 "$lw" "room:$i"
+		(( r + 1 <= last )) || break
+		msg_drawlistrow "$id" "$r" "$lw" "$i" "$keys"
+		r=$((r + 3))
 	done
-	console pen "$DT_DIM" "$DT_FACE"
-	for ((r = 1; r <= h - 2; r++)); do
-		console put -p "w$id" "$r" "$lw" "│"
-	done
+	console pen "$DT_IDLE" "$DT_FACE"
+	console fill -p "w$id" 1 $((lw + 1)) "$last" 1 "${GL[vline]-│}"
+	dt_scrollbar "$id" 1 $((lw + 1)) "$last" "$n" "$vis" "$top"
+}
 
-	# the right: the open room
+# Room I of the list at rows R and R + 1: its face, its name (bold while something in it is
+# unread) and the time of its newest message at the right, which goes before the name is cut;
+# under them who said what last, and how many are unread filled in the accent (a number, so that
+# it does not depend on the colour). The chosen room is on DT_CARD with a bar beside it, in the
+# accent while the list has the keys (KEYS is list) and DT_SOFT while they are elsewhere. Both
+# rows answer a click.
+fn msg_drawlistrow(int id, int r, int lw, int i, keys) {
+	local on=$DT_PANE s= nm l2 u badge= tm= t nw ink=$DT_INK bold= bar
+
+	nm=${MGR[$id][$i]["name"]}
+	if [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
+		nm="x $nm"
+		l2="not read yet"
+		ink=$DT_SOFT
+	elif [ "${MGR[$id][$i]["ts"]}" = 0 ]; then
+		l2="no messages yet"
+	else
+		l2="${MGR[$id][$i]["who"]}: ${MGR[$id][$i]["body"]}"
+	fi
+	if [ "${MGR[$id][$i]["ts"]}" != 0 ]; then tm := msg_short "${MGR[$id][$i]["ts"]}"; fi
+	u=${MGR[$id][$i]["unread"]:-0}
+	if (( u > 0 )) && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
+		badge=" $u "
+		(( u < 100 )) || badge=" 99+ "
+		bold=1
+	fi
+	if [ "$i" = "${MG[$id]["sel"]:-0}" ]; then
+		s=1
+		on=$DT_CARD
+	fi
+	console pen "$DT_INK" "$on"
+	console fill -p "w$id" "$r" 1 2 "$lw" " "
+	if [ -n "$s" ]; then
+		bar=$DT_SOFT
+		[ "$keys" != list ] || bar=$DT_ACTIVE
+		console pen "$DT_INK" "$bar"
+		console fill -p "w$id" "$r" 1 2 1 " "
+	fi
+	msg_avatar "$id" "$r" 3 "${MGR[$id][$i]["rid"]}" "${MGR[$id][$i]["name"]}" "" 4
+	# the name from column 8 to the column before the last of the list, the time at its right end
+	nw=$((lw - 8))
+	if [ -n "$tm" ] && (( ${#nm} + 1 + ${#tm} > nw )); then tm=; fi
+	if [ -n "$tm" ]; then
+		console pen "$DT_SOFT" "$on"
+		console put -p "w$id" "$r" $((lw - ${#tm})) "$tm"
+	fi
+	if [ -n "$bold" ] || [ -n "$s" ]; then console pen "$ink" "$on" bold; else console pen "$ink" "$on"; fi
+	t := msg_cut "$nm" "$nw"
+	console put -p "w$id" "$r" 8 "$t"
+	if [ -n "$badge" ]; then
+		nw=$((nw - ${#badge} - 1))
+		console pen "$DT_SELINK" "$DT_ACTIVE" bold
+		console put -p "w$id" $((r + 1)) $((lw - ${#badge})) "$badge"
+		console pen "$DT_INK" "$on"
+	else
+		console pen "$DT_SOFT" "$on"
+	fi
+	t := msg_fit "$l2" "$nw"
+	console put -p "w$id" $((r + 1)) 8 "$t"
+	dt_wreg "$id" "$r" 1 "$lw" "room:$i"
+	dt_wreg "$id" $((r + 1)) 1 "$lw" "room:$i"
+}
+
+# The head of the open room (SEL), on a ground of its own (DT_PANE) and clear of the window's
+# frame: its face, its name and what it is, on two rows in a BIG window and on one in a small one,
+# over the conversation's width from X0, RW wide, and its scrollbar's column. It answers the last
+# row it took.
+fn msg_drawhead(int id, int x0, int rw, int big, int sel) {
+	local r=1 nm st t people=${MG[$id]["people"]:-0}
+
+	nm=${MGR[$id][$sel]["name"]}
+	st=Room
+	(( sel >= people )) || st="Direct chat"
+	if [ "${MGR[$id][$sel]["enc"]}" = 1 ]; then
+		nm="x $nm"
+		st="Encrypted: not read here yet"
+	fi
+	(( ! big )) || r=2
+	console pen "$DT_INK" "$DT_PANE"
+	console fill -p "w$id" "$r" $((x0 - 1)) $((1 + big)) $((rw + 3)) " "
+	msg_avatar "$id" "$r" "$x0" "${MGR[$id][$sel]["rid"]}" "${MGR[$id][$sel]["name"]}" "" 4
+	console pen "$DT_INK" "$DT_PANE" bold
+	t := msg_cut "$nm" $((rw - 5))
+	console put -p "w$id" "$r" $((x0 + 5)) "$t"
+	console pen "$DT_SOFT" "$DT_PANE"
+	if (( big )); then
+		st := msg_cut "$st" $((rw - 5))
+		console put -p "w$id" $((r + 1)) $((x0 + 5)) "$st"
+		ret $((r + 1))
+		return 0
+	fi
+	if (( ${#t} + 2 + ${#st} <= rw - 5 )); then console put -p "w$id" "$r" $((x0 + 7 + ${#t})) "$st"; fi
+	ret "$r"
+}
+
+fn msg_drawrooms(int id, int h, int w) {
+	local lw x0 rw n sel i r t nm hint st pk bot typ txt cur thr bw tw sr big=0 hb bt brow keys=list bar
+
+	# the rows the desktop's search bar takes are asked at every draw, never taken as none
+	sr := dt_searchrows "$id"
+	h=$((h - sr))
+	# below about 28 rows or 90 columns the window is small: the head has one row, the box one
+	if (( h >= 28 && w >= 90 )); then big=1; fi
+	lw=$((w * 36 / 100))
+	(( lw >= 22 )) || lw=22
+	(( lw <= 40 )) || lw=40
+	# the list is columns 1 to LW, the divider LW + 1, a column of air, then the conversation, a
+	# column of air, and its scrollbar on the last column, W
+	x0=$((lw + 3))
+	rw=$((w - x0 - 1))
+	n=${MG[$id]["n"]:-0}
+	sel=${MG[$id]["sel"]:-0}
+	pk := msg_pickidx "$id"
+	# where the keys are: in the box while writing, on the messages while one is chosen, else in
+	# the list
+	if [ -n "${MG[$id]["typing"]-}" ]; then
+		keys=box
+	elif [ -n "$pk" ]; then
+		keys=msgs
+	fi
+	msg_drawlist "$id" "$h" "$lw" "$keys"
+
+	# the right: the open room, under its head
 	if (( n > 0 )); then
-		nm=${MGR[$id][$sel]["name"]}
+		hb := msg_drawhead "$id" "$x0" "$rw" "$big" "$sel"
 		if [ "${MGR[$id][$sel]["enc"]}" = 1 ]; then
-			console pen "$DT_DIM" "$DT_FACE" bold
-			t := msg_fit "x $nm" "$rw"
-			console put -p "w$id" 1 "$x0" "$t"
 			console pen "$DT_INK" "$DT_FACE" bold
-			dt_tput "$id" 3 "$x0" "Messenger cannot read this room yet"
-			console pen "$DT_DIM" "$DT_FACE"
-			dt_tput "$id" 5 "$x0" "Encrypted rooms are not read for now. Read it in another Matrix app."
+			dt_tput "$id" $((hb + 2)) "$x0" "Messenger cannot read this room yet"
+			console pen "$DT_SOFT" "$DT_FACE"
+			dt_tput "$id" $((hb + 4)) "$x0" "Encrypted rooms are not read for now. Read it in another Matrix app."
 		else
-			pk := msg_pickidx "$id"
 			if [ -z "$pk" ]; then MG[$id]["pick"]=; fi
 			thr=${MG[$id]["thread"]-}
-			# the foot: a row for what is answered or what thread this is, and one more that
-			# offers what a chosen message can be given, above the box
-			bot=$((h - 3))
-			[ -z "$thr" ] || bot=$((h - 4))
-			[ -z "$pk" ] || bot=$((h - 5))
+			# the foot, over the hints on the last row: the box (three rows of its own ground in a
+			# big window, one in a small one, from row BT, its text on BROW), above it a row for
+			# what is answered or what thread this is, above that one that offers what a chosen
+			# message can be given, and always a row of air between them and the conversation
+			bt=$((h - 1))
+			brow=$((h - 1))
+			if (( big )); then
+				bt=$((h - 3))
+				brow=$((h - 2))
+			fi
+			bot=$((bt - 2))
+			[ -z "$thr" ] || bot=$((bt - 3))
+			[ -z "$pk" ] || bot=$((bt - 4))
 			# while somebody is writing in the room, the row under the conversation says who
 			# (the conversation is one row shorter then)
 			tw=${MG[$id]["tw"]-}
 			[ -z "$tw" ] || bot=$((bot - 1))
-			msg_drawconv "$id" 1 "$bot" "$x0" "$rw" "$nm" 0 1
+			msg_drawconv "$id" $((hb + 1)) "$bot" "$x0" "$rw" "" 0 1
 			msg_whodraw "$id" "$bot" "$x0" "$rw"
 			if [ -n "$tw" ]; then
-				console pen "$DT_DIM" "$DT_FACE"
+				console pen "$DT_SOFT" "$DT_FACE"
 				t := msg_fit "$tw" "$rw"
 				console put -p "w$id" $((bot + 1)) "$x0" "$t"
 			fi
@@ -2201,46 +3186,61 @@ fn msg_drawrooms(int id, int h, int w) {
 			if [ -n "$pk" ] && { [ -z "$thr" ] || [ -n "${MGM[$id][$pk]["ind"]}" ]; }; then
 				t=${MGM[$id][$pk]["who"]}
 				t="Replying to $t: ${MGM[$id][$pk]["body"]}"
-				console pen "$DT_DIM" "$DT_FACE"
+				console pen "$DT_SOFT" "$DT_FACE"
 				t := msg_fit "↩ $t" "$rw"
-				console put -p "w$id" $((h - 3)) "$x0" "$t"
+				console put -p "w$id" $((bt - 1)) "$x0" "$t"
 			elif [ -n "$thr" ]; then
 				# answering a thread's first message, or the thread itself
 				r := msg_idxof "$id" "$thr"
 				t="In the thread under ${MGM[$id][$r]["who"]}: ${MGM[$id][$r]["body"]}"
-				console pen "$DT_DIM" "$DT_FACE"
+				console pen "$DT_SOFT" "$DT_FACE"
 				t := msg_fit "↪ $t" "$rw"
-				console put -p "w$id" $((h - 3)) "$x0" "$t"
+				console put -p "w$id" $((bt - 1)) "$x0" "$t"
 			fi
 			if [ -n "$pk" ]; then
-				msg_drawoffer "$id" $((h - 4)) "$x0" "$rw" "$pk"
+				msg_drawoffer "$id" $((bt - 2)) "$x0" "$rw" "$pk"
 			fi
 			typ=${MG[$id]["typing"]-}
 			txt=${MG[$id]["compose"]}
 			cur=${MG[$id]["composecur"]:-0}
-			# the box, and at its right end a place to click to send a file (when it fits)
+			# the box: a ground of its own (DT_CARD) across the conversation's width, with a bar at
+			# its left in the accent while it has the keys, and at its right end a place to click to
+			# send a file (when it fits); every row of it answers a click
+			bar=$DT_SOFT
+			[ -z "$typ" ] || bar=$DT_ACTIVE
+			console pen "$DT_INK" "$DT_CARD"
+			console fill -p "w$id" "$bt" $((x0 - 1)) $((h - bt)) $((rw + 2)) " "
+			console pen "$DT_INK" "$bar"
+			console fill -p "w$id" "$bt" $((x0 - 1)) $((h - bt)) 1 " "
 			bw=$((rw - 2))
 			if (( rw >= 40 )); then
 				bw=$((rw - 2 - 9))
-				console pen "$DT_SELINK" "$DT_WELL"
-				console put -p "w$id" $((h - 2)) $((x0 + rw - 8)) "+ file"
-				dt_wreg "$id" $((h - 2)) $((x0 + rw - 8)) 6 "attach"
+				console pen "$DT_INK" "$DT_CARD" bold
+				console put -p "w$id" "$brow" $((x0 + rw - 7)) "+ file"
+				dt_wreg "$id" "$brow" $((x0 + rw - 7)) 6 "attach"
 			fi
-			console pen "$DT_ACTIVE" "$DT_FACE" bold
-			console put -p "w$id" $((h - 2)) "$x0" "> "
 			if [ -z "$txt" ] && [ -z "$typ" ]; then
-				console pen "$DT_DIM" "$DT_FACE"
+				console pen "$DT_SOFT" "$DT_CARD"
 				t := msg_fit "Write a message…" "$bw"
-				console put -p "w$id" $((h - 2)) $((x0 + 2)) "$t"
+				console put -p "w$id" "$brow" $((x0 + 1)) "$t"
 			else
-				dt_textdraw "$id" $((h - 2)) $((x0 + 2)) "$bw" "$txt" "$cur" $(( ${#typ} > 0 ? 1 : 0 )) "" ""
+				dt_textdraw "$id" "$brow" $((x0 + 1)) "$bw" "$txt" "$cur" $(( ${#typ} > 0 ? 1 : 0 )) "" ""
 			fi
-			dt_wreg "$id" $((h - 2)) $((x0 + 2)) "$bw" "box"
-			MG[$id]["bx"]=$((x0 + 2))
+			for ((r = bt; r <= h - 1; r++)); do
+				dt_wreg "$id" "$r" $((x0 + 1)) "$bw" "box"
+			done
+			MG[$id]["bx"]=$((x0 + 1))
+			MG[$id]["by"]=$brow
 		fi
 	else
-		console pen "$DT_DIM" "$DT_FACE"
-		dt_tput "$id" 3 "$x0" "Nothing here yet: the first sync brings your rooms."
+		# nothing yet: what it is and what comes, in the middle of the right side
+		r=$((h / 2 - 1))
+		console pen "$DT_INK" "$DT_FACE" bold
+		t="Nothing here yet"
+		console put -p "w$id" "$r" $((x0 + (rw - ${#t}) / 2)) "$t"
+		console pen "$DT_SOFT" "$DT_FACE"
+		t="The first sync brings your rooms."
+		console put -p "w$id" $((r + 2)) $((x0 + (rw - ${#t}) / 2)) "$t"
 	fi
 
 	# the bottom row: how the sync is, and the keys
@@ -2253,22 +3253,23 @@ fn msg_drawrooms(int id, int h, int w) {
 	elif [ -z "$st" ] && [ "$MSG_CONNECTED" = 1 ]; then
 		st="Up to date"
 	fi
-	hint="Enter: write  [ ]: pick  1-6: react  t: thread  f: file  /: search  r: sync"
+	# the commands are in the menus (messenger_menus), not here: this row says what is
+	# happening, and only what a person needs to get out of a state they are in
+	hint=
 	if [ -n "${MG[$id]["thread"]-}" ]; then
-		hint="Enter: write in thread  [ ]: pick  1-6: react  Esc: close thread  /: search"
+		hint="Esc: close thread"
 	fi
 	if [ -n "${MG[$id]["typing"]-}" ]; then
 		hint="Enter: send   Esc: leave the box"
-	elif [ -n "$n" ] && [ "$n" != 0 ] && [ "${MGR[$id][$sel]["enc"]-}" = 1 ]; then
-		hint="up and down: rooms  /: search  r: sync"
 	fi
+	# on the body's last row, H, so that nothing is left empty under it
 	console pen "$DT_DIM" "$DT_FACE"
 	if (( ${#st} + ${#hint} + 4 <= w )); then
 		t := msg_fit " $st" $((w - ${#hint} - 1))
-		console put -p "w$id" $((h - 1)) 0 "$t$hint"
+		console put -p "w$id" "$h" 1 "$t$hint"
 	else
-		t := msg_fit " $st" "$w"
-		console put -p "w$id" $((h - 1)) 0 "$t"
+		t := msg_fit " $st" $((w - 1))
+		console put -p "w$id" "$h" 1 "$t"
 	fi
 }
 
@@ -2694,6 +3695,121 @@ fn msg_putmarked(int id, int r, int c, t) {
 	done
 }
 
+# The links of layout line K, which is drawn on row R from column C: each that Messenger may open is
+# underlined in the link colour and answers a click on its words (tag link:K:COLUMN), and the one that
+# is chosen (l) is lit. BG is the ground the line stands on (its block's), DT_FACE unless said.
+fn msg_linkreg(int id, int r, int c, int k, bg = "") {
+	local l col len url ink=$DT_ACTIVE
+	local -a ls
+
+	# the accent can be read neither on one's own ground nor on the chosen message's
+	if [ -n "$bg" ] && [ "$bg" = "$DT_ACTIVE" ]; then ink=$DT_SELINK; elif [ -n "$bg" ] && [ "$bg" = "$DT_MINE" ]; then ink=$DT_INK; fi
+	IFS=$'\n' read -d '' -ra ls <<< "${MGL[$id][$k]["lk"]}" || :
+	for l in "${ls[@]}"; do
+		IFS=$'\t' read -r col len url <<< "$l"
+		[[ $col == [0-9]* && $len == [0-9]* ]] || continue
+		mxs_linkopen "$url" || continue
+		if [ "${MG[$id]["lsel"]-}" = "$k:$col" ]; then
+			console pen "$DT_SELINK" "$DT_ACTIVE" bold
+		else
+			console pen "$ink" "${bg:-$DT_FACE}" underline
+		fi
+		console put -p "w$id" "$r" $((c + col)) "${MGL[$id][$k]["t"]:$col:$len}"
+		dt_wreg "$id" "$r" $((c + col)) "$len" "link:$k:$col"
+	done
+}
+
+# The link on layout line K at COLUMN: say where it leads, in the status row; with GO, open it with
+# the desktop's own browser. A link of another kind than http or https is said and never opened. When
+# its words read as an address that is another one than where it leads, it is said first, and opens
+# the second time it is asked for (the same link, with nothing between).
+fn msg_linkgo(int id, int k, int col, go = "", expect = "") {
+	local l c len url words= found=
+	local -a ls
+
+	IFS=$'\n' read -d '' -ra ls <<< "${MGL[$id][$k]["lk"]-}" || :
+	for l in "${ls[@]}"; do
+		IFS=$'\t' read -r c len url <<< "$l"
+		[ "$c" = "$col" ] || continue
+		found=1
+		words=${MGL[$id][$k]["t"]:$c:$len}
+		break
+	done
+	[ -n "$found" ] || return 0
+	# u opens the link that l showed: if the room was read again since and another link stands there
+	# now, nothing is opened
+	if [ -n "$expect" ] && [ "$expect" != "$url" ]; then
+		MG[$id]["lsel"]=
+		MG[$id]["status"]="That link has moved: press l to choose it again"
+		return 0
+	fi
+	MG[$id]["lsel"]="$k:$col"
+	MG[$id]["lurl"]=$url
+	if ! mxs_linkopen "$url"; then
+		MG[$id]["lwarn"]=
+		MG[$id]["status"]="This link is not one Messenger opens: $url"
+		return 0
+	fi
+	if [ -z "$go" ]; then
+		MG[$id]["status"]="$words leads to $url   (u opens it, l is the next link)"
+	elif mxs_linkmisleads "$words" "$url" && [ "${MG[$id]["lwarn"]-}" != "$k:$col:$url" ]; then
+		MG[$id]["lwarn"]="$k:$col:$url"
+		MG[$id]["status"]=$'It says '"$words"$' but leads to '"$url"$'.\nOpen it only if you trust that: u or a click again opens it'
+	else
+		MG[$id]["lwarn"]=
+		if dt_launch browser "$url"; then MG[$id]["status"]="Opened $url"; else MG[$id]["status"]="Nothing here opens $url"; fi
+	fi
+}
+
+# l: the next link of the chosen message, in the order it is read, and where it leads.
+fn msg_linknext(int id) {
+	local pk k nl=${MG[$id]["nl"]:-0} m want= col first= cur l c len url
+	local -a ls
+	local -a seq
+
+	pk := msg_pickidx "$id"
+	if [ -z "$pk" ]; then
+		MG[$id]["status"]="Choose a message first ([ ] pick), then l goes through its links"
+		return 0
+	fi
+	seq=()
+	for ((k = nl - 1; k >= 0; k--)); do
+		[ "${MGL[$id][$k]["m"]-}" = "$pk" ] || continue
+		[ -n "${MGL[$id][$k]["lk"]-}" ] || continue
+		ls=()
+		IFS=$'\n' read -d '' -ra ls <<< "${MGL[$id][$k]["lk"]}" || :
+		for l in "${ls[@]}"; do
+			IFS=$'\t' read -r c len url <<< "$l"
+			[[ $c == [0-9]* ]] || continue
+			seq+=("$k:$c")
+		done
+	done
+	if (( ${#seq[@]} == 0 )); then
+		MG[$id]["status"]="This message has no link"
+		return 0
+	fi
+	cur=${MG[$id]["lsel"]-}
+	want=${seq[0]}
+	for ((m = 0; m < ${#seq[@]}; m++)); do
+		if [ "${seq[$m]}" = "$cur" ]; then
+			want=${seq[$(( (m + 1) % ${#seq[@]} ))]}
+			break
+		fi
+	done
+	msg_linkgo "$id" "${want%%:*}" "${want#*:}"
+}
+
+# u: open the link that l chose.
+fn msg_linkopen(int id) {
+	local cur=${MG[$id]["lsel"]-}
+
+	if [ -z "$cur" ]; then
+		MG[$id]["status"]="Choose a link first: l goes through the links of the chosen message"
+		return 0
+	fi
+	msg_linkgo "$id" "${cur%%:*}" "${cur#*:}" 1 "${MG[$id]["lurl"]-}"
+}
+
 # BODY on one line, N wide, from a little before the first of the marked words when
 # that is further than N in.
 fn msg_snip(t, int n) {
@@ -2971,6 +4087,8 @@ fn msg_sq_nav(int id, key) {
 fn messenger_key(int id, key) {
 	local sel=${MG[$id]["sel"]:-0} step q0 q1
 
+	# a menu opened by key (Shift+F10) is of what is chosen, not of where a pointer was
+	MG[$id]["ctx"]=
 	case ${MG[$id]["mode"]} in
 	signin) msg_formkey "$id" "$key"; return $? ;;
 	rooms) ;;
@@ -3001,25 +4119,29 @@ fn messenger_key(int id, key) {
 	fi
 	step=$(( ${MG[$id]["vm"]:-10} - 1 ))
 	case $key in
-	"[") msg_choose "$id" 1 ;;
-	"]") msg_choose "$id" -1 ;;
+	"[") msg_cmd "$id" older ;;
+	"]") msg_cmd "$id" newer ;;
 	esc | escape) msg_escape "$id" ;;
-	t) msg_thread "$id" ;;
-	w) msg_whokey "$id" ;;
-	o) msg_fileopen "$id" ;;
-	s) msg_filesave "$id" ;;
-	p) msg_picture "$id" ;;
-	f) msg_attach "$id" ;;
+	t) msg_cmd "$id" thread ;;
+	w) msg_cmd "$id" who ;;
+	o) msg_cmd "$id" open ;;
+	l) msg_cmd "$id" nextlink ;;
+	u) msg_cmd "$id" openlink ;;
+	s) msg_cmd "$id" save ;;
+	p) msg_cmd "$id" picture ;;
+	f) msg_cmd "$id" attach ;;
 	[1-6]) msg_react "$id" $((key - 1)) ;;
-	down | j) msg_pick "$id" $((sel + 1)) ;;
-	up | k) msg_pick "$id" $((sel - 1)) ;;
+	down | j) msg_cmd "$id" nextroom ;;
+	up | k) msg_cmd "$id" prevroom ;;
+	home) msg_cmd "$id" firstroom ;;
+	end) msg_cmd "$id" lastroom ;;
 	pageup) MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} + step )) ;;
 	pagedown)
 		MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} - step ))
 		(( ${MG[$id]["off"]} >= 0 )) || MG[$id]["off"]=0
 		;;
-	r) msg_sync ;;
-	enter) msg_writing "$id" ;;
+	r | f5) msg_cmd "$id" sync ;;
+	enter) msg_cmd "$id" write ;;
 	*) return 1 ;;
 	esac
 	return 0
@@ -3267,12 +4389,17 @@ fn msg_thread(int id) {
 # keeps one key while the window is open, and a message you gave it to already is
 # not given it again.
 fn msg_react(int id, int i) {
-	local pk emoji eid k
+	msg_reactwith "$id" "${MSG_EMOJIS[$i]-}"
+}
+
+# Give the chosen message EMOJI, whichever way it was asked for: a key, the row above the
+# box, or the desktop's panel (msg_emojipicked).
+fn msg_reactwith(int id, emoji) {
+	local pk eid k
 
 	msg_canwrite "$id" || return 0
 	pk := msg_pickidx "$id"
 	[ -n "$pk" ] || return 0
-	emoji=${MSG_EMOJIS[$i]-}
 	[ -n "$emoji" ] || return 0
 	[ -z "${MG[$id]["reacting"]-}" ] || return 0
 	if [[ " ${MGM[$id][$pk]["mine"]-} " == *" $emoji "* ]]; then
@@ -3362,9 +4489,24 @@ fn msg_sent(int n, int st) {
 	dt_want 0
 }
 
+# A press: the left one is a click as ever, the right one asks what can be done with what is
+# under the pointer (messenger_context). With a _mouse the desktop gives the press to it and not
+# to _click, as it does Files'; a right press would otherwise open the menu before the app had
+# chosen what it was on.
+fn messenger_mouse(int id, act, btn, int r, int c, mods = "") {
+	[ "$act" = press ] || return 0
+	case $btn in
+	left) messenger_click "$id" "$r" "$c" left ;;
+	right) msg_rightclick "$id" "$r" "$c" ;;
+	esac
+	return 0
+}
+
 fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 	local tag cur
 	local -a wb
+
+	MG[$id]["ctx"]=
 
 	# while the list of who reacted is up, a click in it does nothing and a click anywhere else
 	# closes it, and is no more than that
@@ -3401,16 +4543,22 @@ fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 			;;
 		who:*) MG[$id]["typing"]=; msg_who "$id" "${tag#who:}" ;;
 		emo:*) msg_react "$id" "${tag#emo:}" ;;
+		link:*)
+			# a click on a link's words says where it leads and opens it (once more when its words
+			# say another address than it leads to)
+			cur=${tag#link:}
+			msg_linkgo "$id" "${cur%%:*}" "${cur#*:}" 1
+			;;
 		fopen) msg_fileopen "$id" ;;
 		fsave) msg_filesave "$id" ;;
 		fpic) msg_picture "$id" ;;
 		attach) MG[$id]["typing"]=; msg_attach "$id" ;;
 		thr) msg_thread "$id" ;;
-		msg:*)
+		msg:* | per:*)
 			# a click on a message chooses it for a reply, and on the chosen one lets it go
 			msg_canwrite "$id" || return 0
 			MG[$id]["typing"]=
-			cur=${MGM[$id]["${tag#msg:}"]["eid"]-}
+			cur=${MGM[$id]["${tag#*:}"]["eid"]-}
 			if [ "${MG[$id]["pick"]-}" = "$cur" ]; then MG[$id]["pick"]=; else MG[$id]["pick"]=$cur; fi
 			;;
 		box)

@@ -1,0 +1,89 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.626
+#
+# messengerset -- the Control Panel pane for Messenger (ticket 14423): the few things a person may
+# choose, each with the beginning the owner chose on ticket 14407, and nothing else.
+#   Show People's Pictures   on: a picture, or their initials, stands beside what somebody says
+#   Picture Size             Small (2 rows by 4 columns) or Large (4 by 8)
+#   Reactions Show           Pictures, Names or A Number: how a reaction says who gave it
+#   Pictures People Send     On Asking (p draws one) or At Once (drawn by itself, never opened)
+# The names are kept by messenger.hibr (dt_keep) and changed here with dt_set, which keeps them for
+# every window and saves them: an open room follows at once. Named messengerset, not messenger,
+# which is the app's own prefix.
+
+strict
+
+app messengerset "The Control Panel pane for Messenger" 1.0
+command -v cp_pane > /dev/null && cp_pane messengerset "Messenger" "☺" app
+
+# What the pane changes, declared here so it loads on its own under strict.
+declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}" MSG_PICSIZE="${MSG_PICSIZE-small}"
+declare -g MSG_REACTS="${MSG_REACTS-pictures}" MSG_SENTPICS="${MSG_SENTPICS-ask}"
+
+fn cp_set_msgsize(int? id = "", value = "") {
+	dt_set MSG_PICSIZE "$value"
+}
+
+fn cp_set_msgreacts(int? id = "", value = "") {
+	dt_set MSG_REACTS "$value"
+}
+
+fn cp_set_msgsent(int? id = "", value = "") {
+	dt_set MSG_SENTPICS "$value"
+}
+
+# A picture size in words.
+fn messengerset_size(v) {
+	case $v in
+	large) ret "Large" ;;
+	*) ret "Small" ;;
+	esac
+}
+
+# How a reaction says who gave it, in words.
+fn messengerset_reacts(v) {
+	case $v in
+	names) ret "Names" ;;
+	number) ret "A Number" ;;
+	*) ret "Pictures" ;;
+	esac
+}
+
+# When a picture somebody sent is drawn, in words.
+fn messengerset_sent(v) {
+	case $v in
+	once) ret "At Once" ;;
+	*) ret "On Asking" ;;
+	esac
+}
+
+fn messengerset_rows(int w) {
+	local n=0
+
+	dt_has messenger_open || { cp_absent "$w" Messenger; ret 1; }
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Show People's Pictures"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_SHOWPICS" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_SHOWPICS; n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Picture Size"; CP[$w][$n]["key"]=msgsize
+	cp_choice "$w" "$n" "${MSG_PICSIZE:-small}" cp_set_msgsize small large
+	CP[$w][$n]["vname"]=messengerset_size
+	n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Reactions Show"; CP[$w][$n]["key"]=msgreacts
+	cp_choice "$w" "$n" "${MSG_REACTS:-pictures}" cp_set_msgreacts pictures names number
+	CP[$w][$n]["vname"]=messengerset_reacts
+	n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Pictures People Send"; CP[$w][$n]["key"]=msgsent
+	cp_choice "$w" "$n" "${MSG_SENTPICS:-ask}" cp_set_msgsent ask once
+	CP[$w][$n]["vname"]=messengerset_sent
+	n=$((n + 1))
+	ret "$n"
+}
+
+fn messengerset_do(int w, k, int dir) {
+	case $k in
+	MSG_SHOWPICS) cp_toggle "$k" ;;
+	esac
+	return 0
+}

@@ -48,6 +48,15 @@
 #              character: a name is a stranger's text), and a caption after it, so that the
 #              search finds a file by the words of its name. The readers give each file
 #              message its uri, name, size, type, w and h in MXS_MSGS (see mxs_range).
+#   forms.db   a row a piece of the form a message came in (ticket 15966): n (the message's
+#              number in msgs.db), room (as in msgs.db, so that a room's forms are read by a
+#              query on its room), pos (the character where the piece begins) and txt (MXS_WIDTH
+#              bytes at most), for a message whose content has `formatted_body` in the format
+#              org.matrix.custom.html. The pieces join into the stranger's HTML exactly, without
+#              overlap. It is only kept, never read for its words: the search finds the words of
+#              `body` in msgs.db, and the form is drawn by mxs_render. Made as threads.db is,
+#              beside msgs.db, whose rows and columns are as they were; a message kept before
+#              this has no form and shows its `body` as it did.
 #   avatars    the picture each person has on the server: a line a person, USER TAB ADDRESS,
 #              the address a plain mxc:// one (mxs_avuri; a stranger's text that is not one is
 #              never kept). No table, as typing is none: it is small, read whole when the
@@ -100,6 +109,9 @@
 #
 # Calls (a store is opened first; one process holds one store at a time):
 #   mxs_signin DIR SERVER CA USER PASSWORD DEVICE  sign in and keep the account
+#   mxs_signout DIR         end this session on the server, then forget the account (its
+#                           token goes); what was read stays. mxs_signout_job says it
+#                           in one line, "signedout" or "error STATUS WHY"
 #   mxs_sync_once DIR       lock, pull what is new, keep it, flush, save since
 #   mxs_presence_load DIR   read once for all rooms, even with the store closed.
 #                           MXS_PRESENCE[USER][presence status_msg]. Missing means
@@ -193,6 +205,19 @@
 #   mxs_me DIR              the account's user id, in MXS_ME: nothing else of the
 #                           account is read
 #   mxs_text N              message N, whole, in MXS_TXT
+#   mxs_forms               the forms of the messages now in MXS_MSGS (one query): the HTML of
+#                           message N, whole, in MXS_FRM[N], for the ones that have one
+#   mxs_render FORM WIDTH   FORM (a stranger's HTML) laid out as lines of WIDTH cells, in
+#                           MXS_RL[i][t s a] (text; a style letter for each character, see
+#                           hibr's mods/html/README.md; the links of the line, a line each:
+#                           column, length and address, tab between), MXS_RLN of them. Status 1
+#                           (and none) when the html module is not there or the form says
+#                           nothing: the caller shows `body`. Only the tags the Matrix
+#                           specification names are read (the html module runs and fetches
+#                           nothing); no control character is left in a line or an address.
+#   mxs_linkopen URL        0 when URL is one the desktop may open for the person (http or
+#                           https, a host, no space or control character), else 1
+#   mxs_linkmisleads WORDS URL   0 when WORDS look like an address that is not where URL leads
 #   mxs_around RID TS [BEFORE [AFTER [N]]]
 #                           the messages of a room around a time, newest first,
 #                           in MXS_MSGS; MXS_AT is where the one at TS is (-1
@@ -231,7 +256,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.7.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -317,6 +342,12 @@ MXS_T=
 MXS_X=
 MXS_F=
 MXS_FN=0
+# forms.db (a handle, empty when the store has not made it yet), how many rows it had when
+# it was opened, and what mxs_forms and mxs_render say.
+MXS_FM=
+MXS_FMN=0
+MXS_RLN=0
+declare -gA MXS_FRM MXS_RL
 MXS_ALL=0
 MXS_WC=0
 MXS_TN=0
@@ -521,6 +552,34 @@ fn mxs_signin(dir, server, ca, user, pass, device) {
 		printf 'server=%s\nca=%s\nuser=%s\ndevice=%s\ntoken=%s\n' "$server" "$ca" "${r["user_id"]-$user}" "${r["device_id"]-}" "${r["access_token"]}" > "$dir/account.tmp"
 	) || { mxs_fail "mxstore: the account could not be written"; return 1; }
 	chmod 600 "$dir/account.tmp" && mv "$dir/account.tmp" "$dir/account" || { mxs_fail "mxstore: the account could not be kept"; return 1; }
+}
+
+# mxs_signout DIR: end this session on the server (not the user's others), and only then
+# forget the account: its file, and with it the token, is removed. The rooms and messages
+# that were read stay on this computer, searchable; signing in again brings the rest. A
+# server that cannot be asked leaves the account as it is, so that the person is told and
+# the token is not left alive on the server; 4 (the session had ended) is taken as done.
+fn mxs_signout(dir) {
+	local st=0
+
+	mxs_account_read "$dir" || return 1
+	mxc_logout "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" || st=$?
+	MXS_TOKEN=
+	if [ "$st" != 0 ] && [ "$st" != 4 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	command rm -f "$dir/account" || { mxs_fail "mxstore: the account could not be forgotten"; return 1; }
+	return 0
+}
+
+# mxs_signout_job DIR: mxs_signout as a job says it: one line, "signedout" or "error STATUS WHY".
+fn mxs_signout_job(dir) {
+	local st=0
+
+	mxs_signout "$dir" || st=$?
+	if [ "$st" != 0 ]; then echo "error $st $MXS_ERR"; else echo "signedout"; fi
+	return "$st"
 }
 
 declare -gA MXS_PRESENCE
@@ -825,6 +884,12 @@ fn mxs_open(dir) {
 		MXS_F := db open "$dir/files.db" || MXS_F=
 		[ -z "$MXS_F" ] || MXS_FN := db size "$MXS_F" || MXS_FN=0
 	fi
+	MXS_FM=
+	MXS_FMN=0
+	if [ -f "$dir/forms.db" ]; then
+		MXS_FM := db open "$dir/forms.db" || MXS_FM=
+		[ -z "$MXS_FM" ] || MXS_FMN := db size "$MXS_FM" || MXS_FMN=0
+	fi
 	mxs_avatars_load
 	mxs_load || { mxs_close; return 1; }
 }
@@ -836,6 +901,9 @@ fn mxs_close() {
 	[ -z "$MXS_T" ] || db close "$MXS_T" 2> /dev/null || :
 	[ -z "$MXS_X" ] || db close "$MXS_X" 2> /dev/null || :
 	[ -z "$MXS_F" ] || db close "$MXS_F" 2> /dev/null || :
+	[ -z "$MXS_FM" ] || db close "$MXS_FM" 2> /dev/null || :
+	MXS_FM=
+	MXS_FMN=0
 	MXS_M=
 	MXS_R=
 	MXS_P=
@@ -871,8 +939,15 @@ fn mxs_extras() {
 			MXS_F := db open "$MXS_DIR/files.db" || MXS_F=
 		fi
 	fi
-	if [ -z "$MXS_T" ] || [ -z "$MXS_X" ] || [ -z "$MXS_F" ]; then
-		mxs_fail "mxstore: the threads, reactions and files cannot be kept"
+	if [ -z "$MXS_FM" ]; then
+		if [ ! -f "$MXS_DIR/forms.db" ]; then
+			MXS_FM := db create "$MXS_DIR/forms.db" n:int room:int pos:int "txt:str:$MXS_WIDTH" || MXS_FM=
+		else
+			MXS_FM := db open "$MXS_DIR/forms.db" || MXS_FM=
+		fi
+	fi
+	if [ -z "$MXS_T" ] || [ -z "$MXS_X" ] || [ -z "$MXS_F" ] || [ -z "$MXS_FM" ]; then
+		mxs_fail "mxstore: the threads, reactions, files and forms cannot be kept"
 		return 1
 	fi
 }
@@ -1074,6 +1149,138 @@ fn mxs_text(int n) {
 	MXS_TXT := mxc_clean "$out" body
 }
 
+# mxs_putform N ROOM FORM: the form message N came in (a stranger's HTML), in pieces of
+# MXS_WIDTH bytes a row, none clipped and none overlapping (limit 1 above), in forms.db.
+fn mxs_putform(int n, int room, form) {
+	local piece
+	local -i len p take
+
+	form := mxc_clean "$form" body
+	len=${#form}
+	p=0
+	while (( p < len )); do
+		piece=${form:$p:$MXS_WIDTH}
+		piece := mxs_clip "$piece" "$MXS_WIDTH"
+		take=${#piece}
+		(( take > 0 )) || break
+		db insert "$MXS_FM" "$n" "$room" "$p" "$piece" || return 1
+		p=$(( p + take ))
+	done
+}
+
+# mxs_forms: the forms of the messages now in MXS_MSGS, in MXS_FRM[N] (N the message's
+# number), put together from their pieces. One query for the whole range, and none when the
+# store has no forms (a reader never makes forms.db).
+fn mxs_forms() {
+	local -i i j pos
+	local rm lo hi
+	local -A r want rlo rhi
+
+	MXS_FRM=()
+	[ -n "$MXS_FM" ] && (( MXS_FMN > 0 )) || return 0
+	# the numbers asked for, and for each room the least and the most of them: a room's forms are
+	# read by a query on that room (forms.db has the room column as msgs.db does), never the whole
+	# store's
+	for ((i = 0; i < MXS_NM; i++)); do
+		j=${MXS_MSGS[$i]["n"]}
+		rm=${MXS_RID["${MXS_MSGS[$i]["room"]-}"]-}
+		[ -n "$rm" ] || continue
+		want["$j"]=1
+		lo=${rlo["$rm"]-}
+		hi=${rhi["$rm"]-}
+		if [ -z "$lo" ] || (( j < lo )); then rlo["$rm"]=$j; fi
+		if [ -z "$hi" ] || (( j > hi )); then rhi["$rm"]=$j; fi
+	done
+	for rm in "${!rlo[@]}"; do
+		r=()
+		r := db query "$MXS_FM" where room eq "$rm" and n ge "${rlo["$rm"]}" and n le "${rhi["$rm"]}" || continue
+		i=0
+		while [ -n "${r[$i]["pos"]+x}" ]; do
+			j=${r[$i]["n"]}
+			if [ -n "${want["$j"]-}" ]; then
+				pos=${r[$i]["pos"]}
+				MXS_FRM["$j"]="${MXS_FRM["$j"]-}"
+				MXS_FRM["$j"]=${MXS_FRM["$j"]:0:$pos}${r[$i]["txt"]}
+			fi
+			i=$((i + 1))
+		done
+	done
+}
+
+# The most lines of one message mxs_render lays out; what is after is left out, and a last line says so.
+MXS_RL_MAX=400
+
+# mxs_render FORM WIDTH: see the calls above. hibr's html module does the reading (it parses as a
+# browser does, runs nothing, fetches nothing, keeps no colour, and caps how deep it nests); all
+# that is done here is what Messenger needs of a stranger's text: the reply fallback is cut off
+# (Messenger draws the reply itself), and, after the layout, every control character is a space
+# in the lines and the addresses (an entity such as &#27; comes out of the parse as one). A
+# spoiler is shown as it is, plainly.
+fn mxs_render(form, int width) {
+	local h t a
+	local -i j=0
+	local -A l
+
+	MXS_RL=()
+	MXS_RLN=0
+	need html 2> /dev/null || return 1
+	if [[ $form == *"<mx-reply>"* && $form == *"</mx-reply>"* ]]; then
+		form=${form%%"<mx-reply>"*}${form#*"</mx-reply>"}
+	fi
+	[[ $form == *[![:space:]]* ]] || return 1
+	(( width >= 8 )) || width=8
+	h := html parse -t "$form" || return 1
+	l := html lines "$h" "$width" || { html close "$h" 2> /dev/null; return 1; }
+	html close "$h" 2> /dev/null || :
+	while [ -n "${l[$j]["s"]+x}" ]; do
+		if (( j >= MXS_RL_MAX )); then
+			MXS_RL[$j]["t"]="…"
+			MXS_RL[$j]["s"]=m
+			MXS_RL[$j]["a"]=
+			j=$((j + 1))
+			break
+		fi
+		t := mxc_clean "${l[$j]["t"]-}"
+		a := mxc_clean "${l[$j]["a"]-}" body
+		MXS_RL[$j]["t"]=$t
+		MXS_RL[$j]["s"]=${l[$j]["s"]-}
+		MXS_RL[$j]["a"]=$a
+		j=$((j + 1))
+	done
+	MXS_RLN=$j
+	(( j > 0 )) || return 1
+}
+
+# mxs_linkopen URL: 0 when the desktop may be asked to open URL for the person: http or https, a
+# plain host, no space or control character. A link of any other kind (a stranger's javascript:,
+# data:, file: ...) is only text, and is never opened.
+fn mxs_linkopen(u) {
+	local re='^https?://[A-Za-z0-9._~%-]+(:[0-9]{1,5})?([/?#][^[:space:][:cntrl:]]*)?$'
+
+	(( ${#u} <= 2000 )) || return 1
+	[[ ${u,,} =~ $re ]]
+}
+
+# mxs_linkmisleads WORDS URL: 0 when WORDS read as an address (a host, with or without http://)
+# that is another host than the one URL leads to, so that the person is told before it opens.
+fn mxs_linkmisleads(words, u) {
+	# any letters at all: a look-alike (a Cyrillic a in paypal) is the case this is for
+	local re='^(https?://)?([^[:space:]/.:@]+\.)+[^[:space:]/.:@]{2,}(:[0-9]+)?(/[^ ]*)?$' w h
+
+	w=${words//[[:space:]]/}
+	[[ $w =~ $re ]] || return 1
+	w=${w,,}
+	w=${w#http://}
+	w=${w#https://}
+	w=${w%%[/:?#]*}
+	w=${w#www.}
+	h=${u,,}
+	h=${h#*://}
+	h=${h%%[/:?#]*}
+	h=${h#www.}
+	[ "$w" != "$h" ]
+}
+
 # mxs_seen ROOM TS: in MXS_SEEN, the ids of ROOM's messages kept from TS on. One
 # query for the room, never one for each event.
 fn mxs_seen(int room, int ts) {
@@ -1184,7 +1391,11 @@ fn mxs_title(rid) {
 				count=$((count + 1))
 				if (( count > 3 )); then continue; fi
 				nm=${MXS_TITLES["room"]["$rid"]["display"]["$u"]-${MXS_NAME["$u"]-}}
-				[ -n "$nm" ] || nm=$u
+				if [ -z "$nm" ]; then
+					nm=${u#@}
+					nm=${nm%%:*}
+					[ -n "$nm" ] || nm=$u
+				fi
 				case $count in
 				1) first=$nm; peer=$u ;;
 				2) second=$nm ;;
@@ -1469,6 +1680,11 @@ fn mxs_pull() {
 				if [ "${E["content"]["m.relates_to"]["is_falling_back"]-}" = true ]; then L["$cnt"]["reply"]=; fi
 			fi
 			L["$cnt"]["body"]=${E["content"]["body"]-}
+			# the form it came in, when it came in HTML (a stranger's: only kept here)
+			L["$cnt"]["form"]=
+			if [ "${E["content"]["format"]-}" = org.matrix.custom.html ]; then
+				L["$cnt"]["form"]=${E["content"]["formatted_body"]-}
+			fi
 			L["$cnt"]["furi"]=
 			case ${L["$cnt"]["kind"]} in
 			m.file | m.image | m.audio | m.video)
@@ -1511,6 +1727,9 @@ fn mxs_pull() {
 			if [ -n "${L["$k"]["furi"]}" ]; then
 				db insert "$MXS_F" "$n" "$room" "${L["$k"]["furi"]}" "${L["$k"]["fname"]}" "${L["$k"]["fsize"]}" "${L["$k"]["ftype"]}" "${L["$k"]["fw"]}" "${L["$k"]["fh"]}" || { mxs_fail "mxstore: a file could not be kept"; return 1; }
 			fi
+			if [ -n "${L["$k"]["form"]}" ]; then
+				mxs_putform "$n" "$room" "${L["$k"]["form"]}" || { mxs_fail "mxstore: a message could not be kept"; return 1; }
+			fi
 			MXS_NN=$n
 			MXS_SEEN["${L["$k"]["eid"]}"]=1
 		done
@@ -1538,7 +1757,7 @@ fn mxs_pull() {
 		mxs_title "$rid" || { mxs_fail "mxstore: a room title could not be kept"; return 1; }
 	done
 	# flush first; the caller saves how far it came only after this
-	db flush "$MXS_M" && db flush "$MXS_R" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_X" && db flush "$MXS_F" || { mxs_fail "mxstore: the store could not be written"; return 1; }
+	db flush "$MXS_M" && db flush "$MXS_R" && db flush "$MXS_P" && db flush "$MXS_T" && db flush "$MXS_X" && db flush "$MXS_F" && db flush "$MXS_FM" || { mxs_fail "mxstore: the store could not be written"; return 1; }
 	if [ "${#changed[@]}" -gt 0 ] || [ ! -s "$MXS_DIR/titles" ] || [ -n "${J["account_data"]["events"]+x}" ]; then
 		MXS_TITLES["version"]=1
 		MXS_CHATS["version"]=1
@@ -1597,13 +1816,18 @@ fn mxs_room(rid) {
 	MXS_INFO["back"]=${r[0]["back"]}
 }
 
-# mxs_who UID: the name the person goes by, in RET; the id when they have none. A name is
-# a stranger's text: it is one line, with no control character (mxs_plain), wherever it is
-# drawn.
+# mxs_who UID: the name the person goes by, in RET; when they have none, the part of the id
+# before the colon (`name` of `@name:server`), not the whole id, which stays in UID for
+# whoever points at the name. A name is a stranger's text: it is one line, with no control
+# character (mxs_plain), wherever it is drawn.
 fn mxs_who(uid) {
 	local nm=${MXS_NAME["$uid"]-}
 
-	[ -n "$nm" ] || nm=$uid
+	if [ -z "$nm" ]; then
+		nm=${uid#@}
+		nm=${nm%%:*}
+		[ -n "$nm" ] || nm=$uid
+	fi
 	nm := mxs_plain "$nm"
 	ret "$nm"
 }
@@ -2686,9 +2910,9 @@ fn mxs_chat_match() {
 # mxs_named RUN: how many people and rooms have RUN (lower case) in their name,
 # letter case aside, in MXS_NC; and, as MXS_CL, who they are (Matrix ids). When
 # there is one, MXS_CK is person or room and MXS_CV its id. A person with no
-# display name has none to find.
+# display name is found by the part of the id before the colon and by the whole id too.
 fn mxs_named(run) {
-	local k x
+	local k x y
 
 	MXS_NC=0
 	MXS_CK=
@@ -2696,8 +2920,9 @@ fn mxs_named(run) {
 	MXS_CL=
 	for k in "${!MXS_NAME[@]}"; do
 		x=${MXS_NAME["$k"]}
-		[ -n "$x" ] || continue
-		if [[ ${x,,} == *"$run"* ]]; then
+		y=${k#@}
+		y=${y%%:*}
+		if [[ ${x,,} == *"$run"* ]] || [[ ${y,,} == *"$run"* ]] || [[ ${k,,} == *"$run"* ]]; then
 			MXS_NC=$((MXS_NC + 1))
 			MXS_CK=person
 			MXS_CV=$k
