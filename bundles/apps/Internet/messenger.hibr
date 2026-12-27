@@ -35,7 +35,7 @@
 # not gone. The right button on a room, a message or the line with a person's name opens a
 # menu of what can be done with it (Shift+F10 does, of what is chosen). The keys stay. The one
 # list of commands is MSG_COMMANDS and every way to one goes through msg_cmd; the bottom row
-# says what is happening, not the keys.
+# says what is happening, as Mail's does, and no keys (ticket 19807).
 #
 # Files (ticket 5172). A file somebody sent is one line in the room, in a thread and in a
 # search hit: its name, its size and its type. Nothing is fetched, opened or drawn by
@@ -115,14 +115,25 @@
 # the keys. The open room has a head of its own, clear of the frame (its face, its name, what
 # it is), one quiet line for each new day, and what one person wrote in a row on one block
 # (DT_CARD), name and time once; the person's own on DT_MINE at the right, its time outside the
-# block. Reactions are one row of buttons under their block. The box is a ground of its own,
-# with the bar of the accent while it has the keys. Both sides have the desktop's scrollbar.
-# Below about 28 rows or 90 columns the head and the box have one row each. The search, the
-# sign in form and the list of who reacted are as they were.
+# block. Reactions are one row of buttons under their block. Both sides have the desktop's
+# scrollbar. Below about 28 rows or 90 columns the head and the box have one row each.
+#
+# The second half of the look (ticket 19807). The box is a ground of its own (DT_CARD) across the
+# conversation, a row of air above it and nothing under it but the row that says what is happening,
+# with the bar of the accent while it has the keys: + file, the hint that says where the words go
+# ("Write to Lab…", "Write in the thread…"), and at its right end the emoji, which opens the
+# desktop's own panel and puts the one chosen in the box, and send, a button that is the box's
+# Enter; while it has the keys "↵ send" says so where it is done, and the box is the desktop's
+# textarea, so a long text wraps and the box grows with it, to six rows (three in a small window)
+# and the conversation above it a little shorter; out of it, a draft is its start on one row. Copy,
+# Cut, Undo, Redo and Select All are the textarea's there. With no rooms yet the right side
+# is the drawn empty screen: a sign, "Nothing written yet", what comes, and the box's ground. The
+# sign in form is one block in the middle of the window, with the desktop's fields and buttons. The
+# search and the list of who reacted are as they were.
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.5
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.10.0
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -347,6 +358,8 @@ fn messenger_close(int id) {
 	fi
 	unset MG["$id"] MGR["$id"] MGM["$id"] MGL["$id"] MGQ["$id"] MGH["$id"]
 	dt_searchfree "$id"
+	# the box's textarea (msg_tbin), as Stickies frees its own
+	tb_free "$id"
 	return 0
 }
 
@@ -576,8 +589,16 @@ fn messenger_paste(int id, text, op = "") {
 	local c=${MG[$id]["compose"]-} cur=${MG[$id]["composecur"]:-0}
 
 	msg_canwrite "$id" || return 0
-	[ -z "${MG[$id]["sending"]-}" ] || return 0
+	! msg_sending || return 0
 	text=${text//$'\n'/ }
+	if msg_inbox "$id"; then
+		# into the textarea, over what is selected there, so that Undo takes it back (ticket 19807)
+		msg_tbin "$id"
+		tb_insert "$id" "$text"
+		msg_tbout "$id"
+		msg_tyon "$id"
+		return 0
+	fi
 	(( cur <= ${#c} )) || cur=${#c}
 	MG[$id]["compose"]="${c:0:$cur}$text${c:$cur}"
 	MG[$id]["composecur"]=$((cur + ${#text}))
@@ -618,6 +639,39 @@ fn msg_reactask(int id) {
 
 fn msg_emojipicked(int? id = "", emoji = "") {
 	[ -z "$emoji" ] || msg_reactwith "$id" "$emoji"
+	return 0
+}
+
+# The box's emoji (ticket 19807): the same panel of the desktop opens over it, and the one chosen
+# goes into the box at its cursor, the box having the keyboard then (as Edit > Emoji pastes into a
+# field). An older desktop without the panel offers the few emojis of the keys 1 to 6 as a list.
+fn msg_boxemoji(int id) {
+	local r=${MG[$id]["by"]:-1} c=${MG[$id]["ex"]:-1}
+
+	msg_canwrite "$id" || return 0
+	# no panel while a message goes: what it would give could not go into the box
+	! msg_sending || return 0
+	[ -n "${MG[$id]["typing"]-}" ] || msg_writing "$id"
+	if command -v dt_emoji > /dev/null; then
+		dt_emoji "$id" "$r" "$c" msg_boxemojied
+	else
+		dt_droplist "$id" "$r" "$c" msg_boxemojied "${MSG_EMOJIS[@]}"
+	fi
+	return 0
+}
+
+fn msg_boxemojied(int? id = "", emoji = "") {
+	[ -n "$emoji" ] || return 0
+	msg_canwrite "$id" || return 0
+	# a panel opened before the message went answers after: the box holds still all the same
+	! msg_sending || return 0
+	MG[$id]["typing"]=1
+	# into the textarea at its cursor, over what is selected there, as a paste goes
+	msg_tbin "$id"
+	tb_insert "$id" "$emoji"
+	msg_tbout "$id"
+	msg_tyon "$id"
+	dt_want 0
 	return 0
 }
 
@@ -719,15 +773,46 @@ fn messenger_draw(int id, int h, int w, int row, int col) {
 
 # --- the sign in form -------------------------------------------------------
 
+# The first thing anybody sees of Messenger (ticket 19807): the form as one block of its own
+# (DT_CARD) in the middle of the window, with room around it, as the conversation's blocks are
+# drawn. In it, the heading and what Messenger is for, the desktop's three fields with their labels
+# beside them, as its dialogs have them, what to type, the certificate chosen, what is happening or
+# went wrong (a line a row), and the buttons. Where the window is too low for the block to stand
+# free it starts at the top. Where each field starts is kept (MG fx), for a click to place its cursor.
 fn msg_drawform(int id, int h, int w) {
-	local f=${MG[$id]["focus"]} r=3 k on t sec fw=$((w - 16))
+	local f=${MG[$id]["focus"]} k on t sec cw ch x y r fx fw ns=0 bw
 	local -A labs=([server]="Server:" [user]="User:" [pass]="Password:")
 
-	console pen "$DT_ACTIVE" "$DT_FACE" bold
-	dt_tput "$id" 1 2 "Sign in to Matrix"
+	if [ -n "${MG[$id]["busy"]}" ]; then
+		ns=1
+	elif [ -n "${MG[$id]["status"]}" ]; then
+		while IFS= read -r k; do ns=$((ns + 1)); done <<< "${MG[$id]["status"]}"
+	fi
+	(( ns >= 1 )) || ns=1
+	# the block: 68 columns at most, with air at both sides; the whole width of a small window
+	cw=$((w - 8))
+	(( cw <= 68 )) || cw=68
+	(( cw >= 40 )) || cw=$((w - 2))
+	ch=$((16 + ns))
+	x=$((1 + (w - cw) / 2))
+	y=$((1 + (h - ch) / 2))
+	(( y >= 1 )) || y=1
+	fx=$((x + 13))
+	fw=$((cw - 15))
+	(( fw >= 4 )) || fw=4
+	MG[$id]["fx"]=$fx
+	console pen "$DT_INK" "$DT_CARD"
+	console fill -p "w$id" "$y" "$x" "$ch" "$cw" " "
+
+	console pen "$DT_INK" "$DT_CARD" bold
+	dt_tput "$id" $((y + 1)) $((x + 2)) "Sign in to Matrix"
+	console pen "$DT_SOFT" "$DT_CARD"
+	t := msg_cut "Messages are kept on this computer, so they can be found." $((cw - 4))
+	console put -p "w$id" $((y + 2)) $((x + 2)) "$t"
+	r=$((y + 4))
 	for k in server user pass; do
-		console pen "$DT_INK" "$DT_FACE"
-		dt_tput "$id" "$r" 2 "${labs[$k]}"
+		console pen "$DT_INK" "$DT_CARD"
+		dt_tput "$id" "$r" $((x + 2)) "${labs[$k]}"
 		on=0
 		[ "$f" = "$k" ] && on=1
 		t=${MG[$id]["$k"]}
@@ -736,32 +821,36 @@ fn msg_drawform(int id, int h, int w) {
 			t := str repeat "*" "${#t}"
 			sec=1
 		fi
-		dt_textdraw "$id" "$r" 13 "$fw" "$t" "${MG[$id]["${k}cur"]}" "$on" "" "$sec"
-		dt_wreg "$id" "$r" 13 "$fw" "$k"
+		dt_textdraw "$id" "$r" "$fx" "$fw" "$t" "${MG[$id]["${k}cur"]}" "$on" "" "$sec"
+		dt_wreg "$id" "$r" "$fx" "$fw" "$k"
 		r=$((r + 2))
 	done
-	console pen "$DT_DIM" "$DT_FACE"
-	dt_tput "$id" "$r" 2 "The server's address, then your Matrix id, as @you:example.org"
+	console pen "$DT_SOFT" "$DT_CARD"
+	t := msg_cut "The server's address, then your Matrix id, as @you:example.org" $((cw - 4))
+	console put -p "w$id" "$r" $((x + 2)) "$t"
 	# the certificate file the person chose, said where they can see it; there is none until they do
 	if [ -n "${MG[$id]["ca"]-}" ]; then
-		console pen "$DT_INK" "$DT_FACE"
-		t := msg_fit "Certificate: ${MG[$id]["ca"]##*/}" $((w - 4))
-		console put -p "w$id" $((r + 1)) 2 "$t"
+		console pen "$DT_INK" "$DT_CARD"
+		t := msg_cut "Certificate: ${MG[$id]["ca"]##*/}" $((cw - 4))
+		console put -p "w$id" $((r + 1)) $((x + 2)) "$t"
 	fi
 	r=$((r + 3))
 	if [ -n "${MG[$id]["busy"]}" ]; then
-		console pen "$DT_DIM" "$DT_FACE"
-		console put -p "w$id" "$r" 2 "${MG[$id]["busy"]}"
+		console pen "$DT_SOFT" "$DT_CARD"
+		t := msg_cut "${MG[$id]["busy"]}" $((cw - 4))
+		console put -p "w$id" "$r" $((x + 2)) "$t"
 	elif [ -n "${MG[$id]["status"]}" ]; then
 		# a status may be several lines: each on a row of its own, never cut into the next
-		console pen "$DT_BAD" "$DT_FACE"
+		console pen "$DT_BAD" "$DT_CARD"
 		while IFS= read -r k; do
-			t := msg_fit "$k" $((w - 4))
-			console put -p "w$id" "$r" 2 "$t"
+			t := msg_cut "$k" $((cw - 4))
+			console put -p "w$id" "$r" $((x + 2)) "$t"
 			r=$((r + 1))
 		done <<< "${MG[$id]["status"]}"
 	fi
-	dt_dlgbtns "$id" "$h" "$w" "$f" ok "Sign in" choose "Certificate…"
+	# the buttons, in the middle of the block's last row but one: the last is for their shadow
+	bw := dt_btnw "Sign in" "Certificate…"
+	dt_buttons "$id" $((y + ch - 2)) $((x + (cw - bw) / 2)) "$f" ok "Sign in" choose "Certificate…"
 }
 
 fn msg_formkey(int id, k) {
@@ -3195,7 +3284,7 @@ fn msg_drawhead(int id, int x0, int rw, int big, int sel) {
 }
 
 fn msg_drawrooms(int id, int h, int w) {
-	local lw x0 rw n sel i r t nm hint st pk bot typ txt cur thr bw tw sr big=0 hb bt brow keys=list bar
+	local lw x0 rw n sel i r t nm st pk bot typ txt cur thr bw fx tw sr big=0 hb bt brow lrow tr=1 tm keys=list bar
 
 	# the rows the desktop's search bar takes are asked at every draw, never taken as none
 	sr := dt_searchrows "$id"
@@ -3234,16 +3323,43 @@ fn msg_drawrooms(int id, int h, int w) {
 		else
 			if [ -z "$pk" ]; then MG[$id]["pick"]=; fi
 			thr=${MG[$id]["thread"]-}
-			# the foot, over the hints on the last row: the box (three rows of its own ground in a
-			# big window, one in a small one, from row BT, its text on BROW), above it a row for
-			# what is answered or what thread this is, above that one that offers what a chosen
-			# message can be given, and always a row of air between them and the conversation
-			bt=$((h - 1))
-			brow=$((h - 1))
-			if (( big )); then
-				bt=$((h - 3))
-				brow=$((h - 2))
+			typ=${MG[$id]["typing"]-}
+			txt=${MG[$id]["compose"]}
+			cur=${MG[$id]["composecur"]:-0}
+			# the box's field, from FX and BW wide: + file before it, and the emoji and send after
+			# it, where they fit (RW of 40 and more); "↵ send" too where there is room for it
+			fx=$((x0 + 1))
+			bw=$((rw - 2))
+			if (( rw >= 40 )); then
+				fx=$((x0 + 9))
+				bw=$((rw - 17))
+				(( rw < 56 )) || bw=$((rw - 25))
 			fi
+			# its rows of text: one, and while it has the keys as many as the text takes wrapped at
+			# that width (the textarea's own layout), up to TM, six in a big window and three in a
+			# small one, so that the conversation keeps its room; a longer text scrolls in it
+			tr=1
+			if [ -n "$typ" ]; then
+				msg_tbin "$id"
+				tb_layout "$id" "$bw"
+				tr=${TB[$id]["vn"]:-1}
+				tm=3
+				(( ! big )) || tm=6
+				(( tr <= tm )) || tr=$tm
+				(( tr >= 1 )) || tr=1
+			fi
+			# the foot, over the status on the last row: the box (its TR rows of text, with a row of
+			# its own ground above and under them in a big window, from row BT, its text from BROW,
+			# the buttons on LROW, its last), above it a row for what is answered or what thread
+			# this is, above that one that offers what a chosen message can be given, and always a
+			# row of air between them and the conversation
+			bt=$((h - tr))
+			brow=$bt
+			if (( big )); then
+				bt=$((h - tr - 2))
+				brow=$((bt + 1))
+			fi
+			lrow=$((brow + tr - 1))
 			bot=$((bt - 2))
 			[ -z "$thr" ] || bot=$((bt - 3))
 			[ -z "$pk" ] || bot=$((bt - 4))
@@ -3277,50 +3393,62 @@ fn msg_drawrooms(int id, int h, int w) {
 			if [ -n "$pk" ]; then
 				msg_drawoffer "$id" $((bt - 2)) "$x0" "$rw" "$pk"
 			fi
-			typ=${MG[$id]["typing"]-}
-			txt=${MG[$id]["compose"]}
-			cur=${MG[$id]["composecur"]:-0}
-			# the box: a ground of its own (DT_CARD) across the conversation's width, with a bar at
-			# its left in the accent while it has the keys, and at its right end a place to click to
-			# send a file (when it fits); every row of it answers a click
+			# the box (ticket 19807): a ground of its own (DT_CARD) across the conversation's width,
+			# with a bar at its left in the accent while it has the keys and DT_SOFT while they are
+			# elsewhere. Where it fits (RW of 40 and more), from the left: + file, the field with its
+			# hint, and at the right end the emoji (the desktop's panel) and send, a button in the
+			# accent; with room for it, while the box has the keys, how to send by key ("↵ send")
+			# stands before them, where it is done, and not in a line of keys at the foot
 			bar=$DT_SOFT
 			[ -z "$typ" ] || bar=$DT_ACTIVE
 			console pen "$DT_INK" "$DT_CARD"
 			console fill -p "w$id" "$bt" $((x0 - 1)) $((h - bt)) $((rw + 2)) " "
 			console pen "$DT_INK" "$bar"
 			console fill -p "w$id" "$bt" $((x0 - 1)) $((h - bt)) 1 " "
-			bw=$((rw - 2))
+			# where the panel of emojis opens: over the emoji, or the field's start without one
+			MG[$id]["ex"]=$fx
 			if (( rw >= 40 )); then
-				bw=$((rw - 2 - 9))
-				console pen "$DT_INK" "$DT_CARD" bold
-				console put -p "w$id" "$brow" $((x0 + rw - 7)) "+ file"
-				dt_wreg "$id" "$brow" $((x0 + rw - 7)) 6 "attach"
+				console pen "$DT_ACTIVE" "$DT_CARD" bold
+				console put -p "w$id" "$lrow" $((x0 + 1)) "+ file"
+				dt_wreg "$id" "$lrow" $((x0 + 1)) 6 "attach"
+				if [ -n "$typ" ] && (( rw >= 56 )); then
+					console pen "$DT_SOFT" "$DT_CARD"
+					console put -p "w$id" "$lrow" $((x0 + rw - 14)) "↵ send"
+				fi
+				console pen "$DT_INK" "$DT_CARD"
+				console put -p "w$id" "$lrow" $((x0 + rw - 6)) "☺"
+				dt_wreg "$id" "$lrow" $((x0 + rw - 6)) 1 "boxemo"
+				console pen "$DT_SELINK" "$DT_ACTIVE" bold
+				console put -p "w$id" "$lrow" $((x0 + rw - 3)) " ➤ "
+				dt_wreg "$id" "$lrow" $((x0 + rw - 3)) 3 "send"
+				MG[$id]["ex"]=$((x0 + rw - 6))
 			fi
-			if [ -z "$txt" ] && [ -z "$typ" ]; then
+			if [ -n "$typ" ]; then
+				# with the keys: the desktop's textarea, its text wrapped over TR rows, on the ground
+				# a field has, its cursor and selection its own
+				tb_draw "$id" "$brow" "$fx" "$tr" "$bw" "$DT_INK" "$DT_FACE"
+			elif [ -z "$txt" ]; then
+				# the hint says where the words go: the room, by its name, or the thread
+				t="Write to ${MGR[$id][$sel]["name"]}…"
+				[ -z "$thr" ] || t="Write in the thread…"
 				console pen "$DT_SOFT" "$DT_CARD"
-				t := msg_fit "Write a message…" "$bw"
-				console put -p "w$id" "$brow" $((x0 + 1)) "$t"
+				t := msg_fit "$t" "$bw"
+				console put -p "w$id" "$brow" "$fx" "$t"
 			else
-				dt_textdraw "$id" "$brow" $((x0 + 1)) "$bw" "$txt" "$cur" $(( ${#typ} > 0 ? 1 : 0 )) "" ""
+				# a draft kept while the keys are elsewhere: its start, on one row
+				dt_textdraw "$id" "$brow" "$fx" "$bw" "$txt" "$cur" 0 "" ""
 			fi
 			for ((r = bt; r <= h - 1; r++)); do
-				dt_wreg "$id" "$r" $((x0 + 1)) "$bw" "box"
+				dt_wreg "$id" "$r" "$fx" "$bw" "box"
 			done
-			MG[$id]["bx"]=$((x0 + 1))
-			MG[$id]["by"]=$brow
+			MG[$id]["bx"]=$fx
+			MG[$id]["by"]=$lrow
 		fi
 	else
-		# nothing yet: what it is and what comes, in the middle of the right side
-		r=$((h / 2 - 1))
-		console pen "$DT_INK" "$DT_FACE" bold
-		t="Nothing here yet"
-		console put -p "w$id" "$r" $((x0 + (rw - ${#t}) / 2)) "$t"
-		console pen "$DT_SOFT" "$DT_FACE"
-		t="The first sync brings your rooms."
-		console put -p "w$id" $((r + 2)) $((x0 + (rw - ${#t}) / 2)) "$t"
+		msg_drawempty "$id" "$h" "$x0" "$rw" "$big"
 	fi
 
-	# the bottom row: how the sync is, and the keys
+	# the bottom row: how the sync is, and what was done last
 	st=${MG[$id]["status"]}
 	if [ -n "$MSG_SYNC_ERROR" ]; then
 		st="$MSG_SYNC_ERROR${st:+ · $st}"
@@ -3330,24 +3458,52 @@ fn msg_drawrooms(int id, int h, int w) {
 	elif [ -z "$st" ] && [ "$MSG_CONNECTED" = 1 ]; then
 		st="Up to date"
 	fi
-	# the commands are in the menus (messenger_menus), not here: this row says what is
-	# happening, and only what a person needs to get out of a state they are in
-	hint=
-	if [ -n "${MG[$id]["thread"]-}" ]; then
-		hint="Esc: close thread"
-	fi
-	if [ -n "${MG[$id]["typing"]-}" ]; then
-		hint="Enter: send   Esc: leave the box"
-	fi
-	# on the body's last row, H, so that nothing is left empty under it
+	# the commands are in the menus (messenger_menus), how to send is in the box and how to close a
+	# thread on its line (ticket 19807): this row says only what is happening, as Mail's does, on
+	# the body's last row, H, so that nothing is left empty under the box
 	console pen "$DT_DIM" "$DT_FACE"
-	if (( ${#st} + ${#hint} + 4 <= w )); then
-		t := msg_fit " $st" $((w - ${#hint} - 1))
-		console put -p "w$id" "$h" 1 "$t$hint"
-	else
-		t := msg_fit " $st" $((w - 1))
-		console put -p "w$id" "$h" 1 "$t"
+	t := msg_fit " $st" $((w - 1))
+	console put -p "w$id" "$h" 1 "$t"
+}
+
+# Nothing to show yet (ticket 19807, as drawn on 19001): in the middle of the right side from X0,
+# RW wide, over the body's H rows, a sign on a block of its own, what it is and what comes; under
+# it the box's ground, where the words will go once there is a room, without the bar of the keys.
+# BIG: the box has three rows, as in a room.
+fn msg_drawempty(int id, int h, int x0, int rw, int big) {
+	local r cx bt=$((h - 1)) brow=$((h - 1)) t
+
+	if (( big )); then
+		bt=$((h - 3))
+		brow=$((h - 2))
 	fi
+	r=$(( (bt - 1) / 2 + 1 ))
+	cx=$((x0 + rw / 2))
+	if (( r >= 5 )); then
+		console pen "$DT_INK" "$DT_CARD"
+		console fill -p "w$id" $((r - 4)) $((cx - 6)) 3 12 " "
+		console pen "$DT_ACTIVE" "$DT_CARD" bold
+		console put -p "w$id" $((r - 3)) $((cx - 2)) "• • •"
+	fi
+	# each line only where it stands clear of the box and its row of air: in a very low window the
+	# headline alone (tests/run draws one of five rows)
+	console pen "$DT_INK" "$DT_FACE" bold
+	t := msg_cut "Nothing written yet" "$rw"
+	console put -p "w$id" "$r" $((x0 + (rw - ${#t}) / 2)) "$t"
+	console pen "$DT_SOFT" "$DT_FACE"
+	if (( r + 2 < bt - 1 )); then
+		t := msg_cut "Your rooms and people come with the first sync." "$rw"
+		console put -p "w$id" $((r + 2)) $((x0 + (rw - ${#t}) / 2)) "$t"
+	fi
+	if (( r + 3 < bt - 1 )); then
+		t := msg_cut "Join or start one in any Matrix app, and it is here too." "$rw"
+		console put -p "w$id" $((r + 3)) $((x0 + (rw - ${#t}) / 2)) "$t"
+	fi
+	console pen "$DT_INK" "$DT_CARD"
+	console fill -p "w$id" "$bt" $((x0 - 1)) $((h - bt)) $((rw + 2)) " "
+	console pen "$DT_SOFT" "$DT_CARD"
+	t := msg_fit "Choose a conversation to write in it" $((rw - 2))
+	console put -p "w$id" "$brow" $((x0 + 1)) "$t"
 }
 
 # --- the search -------------------------------------------------------------
@@ -4308,21 +4464,114 @@ fn msg_choose(int id, int d) {
 	MG[$id]["off"]=$off
 }
 
-# A key in the box.
-fn msg_boxkey(int id, key) {
-	local res
+# While the box has the keys it is the desktop's textarea (widgets/textarea.hibr, as Stickies has
+# it), so a long text wraps and the box grows with it (ticket 19807). Its words stay in MG compose
+# and composecur, which the drafts, the send and the notices read. A message is one line here
+# (messenger_paste makes a new line a space, and enter sends), so the textarea holds them as its
+# one line, the cursor at that column; msg_tbin makes the textarea what the pair says, and keeps
+# its selection and undo while the two agree, and msg_tbout gives the pair what the textarea did.
+fn msg_tbin(int id) {
+	local t=${MG[$id]["compose"]-} c=${MG[$id]["composecur"]:-0}
 
-	# while a message goes, the box holds still
-	[ -z "${MSG_SEND["sending"]-}" ] || { case $key in esc | escape) MG[$id]["typing"]= ;; esac; return 0; }
+	if [ "${TB[$id]["n"]-}" != 1 ] || [ "${TB[$id][0]-}" != "$t" ]; then
+		tb_set "$id" "$t"
+	fi
+	(( c <= ${#t} )) || c=${#t}
+	if [ "${TB[$id]["cc"]-}" != "$c" ]; then
+		TB[$id]["cr"]=0
+		TB[$id]["cc"]=$c
+		TB[$id]["sel"]=
+		TB[$id]["goal"]=-1
+	fi
+	return 0
+}
+
+fn msg_tbout(int id) {
+	MG[$id]["compose"]=${TB[$id][0]-}
+	MG[$id]["composecur"]=${TB[$id]["cc"]:-0}
+}
+
+# Whether a message is going (msg_send started its job, msg_sent has not had its answer). The
+# box holds still then, whatever would change it: a key, Paste, Cut, Undo, Redo or an emoji, so
+# that what the send took is what the box shows until the answer, and nothing typed meanwhile is
+# cleared with it when it is sent (ticket 19807, review of version 7). Copy, Select All and moving
+# the cursor change nothing, and go on.
+fn msg_sending() {
+	[ -n "${MSG_SEND["sending"]-}" ]
+}
+
+# Whether the box has the keys, for the desktop's Copy, Cut, Undo, Redo and Select All.
+fn msg_inbox(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] && [ -n "${MG[$id]["typing"]-}" ]
+}
+
+# A key in the box: enter sends and escape leaves it; tab is the window's; up and down go along a
+# text of several rows, and on one row they are the window's as before; the rest is the textarea's.
+fn msg_boxkey(int id, key) {
+	# while a message goes, the box holds still (escape still leaves it)
+	if msg_sending; then
+		case $key in esc | escape) MG[$id]["typing"]= ;; esac
+		return 0
+	fi
 	case $key in
 	enter) msg_send "$id"; return 0 ;;
 	esc | escape) MG[$id]["typing"]=; return 0 ;;
+	tab | shift-tab) return 1 ;;
 	esac
-	res := dt_textkey "${MG[$id]["compose"]}" "${MG[$id]["composecur"]}" "$key" || return 1
-	MG[$id]["compose"]=${res% *}
-	MG[$id]["composecur"]=${res##* }
+	msg_tbin "$id"
+	case $key in
+	up | down | shift-up | shift-down) (( ${TB[$id]["vn"]:-1} > 1 )) || return 1 ;;
+	esac
+	tb_key "$id" "$key" || return 1
+	msg_tbout "$id"
 	msg_tyon "$id"
 	return 0
+}
+
+# The desktop's Edit menu in the box, the textarea's own (as Stickies has them). Where the box does
+# not have the keys nothing here is selected, and they fail: a field that has them (the search's)
+# is the desktop's, asked before these.
+fn messenger_copy(int id) {
+	local t
+
+	msg_inbox "$id" || return 1
+	msg_tbin "$id"
+	t := tb_seltext "$id" || return 1
+	ret "$t"
+}
+
+fn messenger_cut(int id) {
+	local t
+
+	msg_inbox "$id" || return 1
+	! msg_sending || return 1
+	msg_tbin "$id"
+	t := tb_cut "$id" || return 1
+	msg_tbout "$id"
+	ret "$t"
+}
+
+fn messenger_undo(int id) {
+	msg_inbox "$id" || return 1
+	! msg_sending || return 1
+	msg_tbin "$id"
+	tb_undo "$id" || return 1
+	msg_tbout "$id"
+}
+
+fn messenger_redo(int id) {
+	msg_inbox "$id" || return 1
+	! msg_sending || return 1
+	msg_tbin "$id"
+	tb_redo "$id" || return 1
+	msg_tbout "$id"
+}
+
+fn messenger_selall(int id) {
+	msg_inbox "$id" || return 1
+	msg_tbin "$id"
+	tb_selall "$id"
+	msg_tbout "$id"
 }
 
 # --- who is writing, and what is read ---------------------------------------
@@ -4674,6 +4923,34 @@ fn msg_setoff(int id, int off) {
 # to _click, as it does Files'; a right press would otherwise open the menu before the app had
 # chosen what it was on.
 fn messenger_mouse(int id, act, btn, int r, int c, mods = "") {
+	local tag=
+
+	# while the box has the keys, a press in it puts the cursor where it lands and a drag selects:
+	# the textarea's own (ticket 19807)
+	if msg_inbox "$id" && [ "$btn" = left ]; then
+		case $act in
+		press)
+			tag := dt_hit "$id" "$r" "$c" || tag=
+			if [ "$tag" = box ]; then
+				msg_tbin "$id"
+				tb_mouse "$id" press left "$r" "$c" "$mods"
+				msg_tbout "$id"
+				MG[$id]["tbdrag"]=1
+				return 0
+			fi
+			;;
+		drag | release)
+			if [ -n "${MG[$id]["tbdrag"]-}" ]; then
+				msg_tbin "$id"
+				tb_mouse "$id" "$act" left "$r" "$c" "$mods"
+				msg_tbout "$id"
+				[ "$act" != release ] || MG[$id]["tbdrag"]=
+				return 0
+			fi
+			;;
+		esac
+	fi
+	MG[$id]["tbdrag"]=
 	[ "$act" = press ] || return 0
 	case $btn in
 	left) messenger_click "$id" "$r" "$c" left ;;
@@ -4702,7 +4979,8 @@ fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 		case $tag in
 		server | user | pass)
 			MG[$id]["focus"]=$tag
-			cur=$((c - 13))
+			# the field starts where the form drew it (MG fx, msg_drawform)
+			cur=$((c - ${MG[$id]["fx"]:-13}))
 			(( cur <= ${#MG[$id]["$tag"]} )) || cur=${#MG[$id]["$tag"]}
 			(( cur >= 0 )) || cur=0
 			MG[$id]["${tag}cur"]=$cur
@@ -4733,6 +5011,9 @@ fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
 		fsave) msg_filesave "$id" ;;
 		fpic) msg_picture "$id" ;;
 		attach) MG[$id]["typing"]=; msg_attach "$id" ;;
+		# the box's own buttons (ticket 19807): an emoji into it, and send, which is its Enter
+		boxemo) msg_boxemoji "$id" ;;
+		send) msg_sending || msg_send "$id" ;;
 		thr) msg_thread "$id" ;;
 		msg:* | per:*)
 			# a click on a message chooses it for a reply, and on the chosen one lets it go
