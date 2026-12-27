@@ -18,6 +18,8 @@
 # command line, in the store or in a log. The token is read by the send job from
 # the account file, and is never an argument.
 #
+# The wheel moves the side under the pointer. Drag either scrollbar to move
+# that view. Wheel up or Page Up reads further back in the stored conversation.
 # Keys: up and down (or k and j) choose a room, and the conversation shows at
 # once; pageup and pagedown read further back; r syncs now. [ and ] choose an
 # older or a newer message to reply to; Esc lets the choice go. Enter goes into
@@ -120,7 +122,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.3
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.4
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -1192,7 +1194,21 @@ fn msg_readroom(int id) {
 			mxs_around "$rid" "${MG[$id]["pints"]}" 30 30 "${MG[$id]["pin"]}"
 		fi
 	else
-		mxs_last "$rid" 100
+		local limit=${MG[$id]["limit"]:-100} j
+		if (( ${MG[$id]["off"]:-0} == 0 )); then limit=100; fi
+		mxs_last "$rid" "$limit"
+		# Keep the oldest lines available to a reader across a sync.
+		if (( ${MG[$id]["off"]:-0} > 0 && MXS_NM == limit )); then
+			for ((j = 0; j < MXS_NM; j++)); do
+				[ "${MXS_MSGS[$j]["eid"]}" != "${MG[$id]["newest"]-}" ] || break
+			done
+			if (( j > 0 && j < MXS_NM )); then
+				limit=$((limit + j))
+				mxs_last "$rid" "$limit"
+			fi
+		fi
+		MG[$id]["limit"]=$limit
+		MG[$id]["more"]=$((MXS_NM == limit))
 	fi
 	msg_keep "$id"
 }
@@ -1697,6 +1713,11 @@ fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 			k=$((k + 1))
 		fi
 		lo=$k
+		# The previous newest message has moved down by exactly the new lines.
+		# Older history added at the other end must leave the offset alone.
+		if (( blk && j > 0 && ${MG[$id]["off"]:-0} > 0 )) && [ "${MGM[$id][$j]["eid"]}" = "${MG[$id]["newest"]-}" ]; then
+			MG[$id]["off"]=$(( ${MG[$id]["off"]} + lo ))
+		fi
 		for ((b = ${#btxt[@]} - 1; b >= 0; b--)); do
 			MGL[$id][$k]["t"]=${btxt[$b]}
 			MGL[$id][$k]["m"]=$j
@@ -1751,7 +1772,10 @@ fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 		cont=$sm
 	done
 	MG[$id]["nl"]=$k
-	if (( blk )); then msg_blockwidths "$id" "$k"; fi
+	if (( blk )); then
+		MG[$id]["newest"]=${MGM[$id][0]["eid"]-}
+		msg_blockwidths "$id" "$k"
+	fi
 }
 
 # Whether message J of the open room goes on the block of the one before it (J + 1, the older):
@@ -2890,7 +2914,7 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 		if [ "$kd" = GT ] && [ -n "$m" ]; then msg_picat "$id" "$m" "$r" "$x0" "$k" "$off"; fi
 	done
 	# the open room has the desktop's scrollbar at its right, when it holds more than it shows
-	if (( rep )); then dt_scrollbar "$id" $((r0 + 1)) $((x0b + rwb + 1)) "$vm" "$nl" "$vm" $((nl - vm - off)); fi
+	if (( rep )); then dt_scrollbar "$id" $((r0 + 1)) $((x0b + rwb + 1)) "$vm" "$nl" "$vm" $((nl - vm - off)) conv; fi
 }
 
 # What a click on line K of the open room, at row R, does: the whole width from X0, RW wide,
@@ -3038,9 +3062,18 @@ fn msg_drawlist(int id, int h, int lw, keys) {
 	if (( people > 0 && people < n )); then extra=1; fi
 	vis=$(( (last - r0 - 2 * extra) / 3 ))
 	(( vis >= 1 )) || vis=1
-	(( sel >= top )) || top=$sel
-	(( sel < top + vis )) || top=$((sel - vis + 1))
+	# the chosen room is brought into view when it has changed or the window has, and otherwise
+	# only kept in range: the wheel and the bar move the view and not the choice, and are not
+	# pulled back on the next frame (the desktop's dt_scrollview says the same)
+	if [ "${MG[$id]["lseen"]-}" != "$sel" ] || [ "${MG[$id]["lvis"]-}" != "$vis" ]; then
+		(( sel >= top )) || top=$sel
+		(( sel < top + vis )) || top=$((sel - vis + 1))
+	fi
+	(( top <= n - vis )) || top=$((n - vis))
+	(( top >= 0 )) || top=0
 	MG[$id]["top"]=$top
+	MG[$id]["lseen"]=$sel
+	MG[$id]["lvis"]=$vis
 	# The section at the top keeps its heading while scrolling.
 	if (( top < people )); then heading=People; fi
 	console pen "$DT_SOFT" "$DT_PANE" bold
@@ -3063,7 +3096,7 @@ fn msg_drawlist(int id, int h, int lw, keys) {
 	done
 	console pen "$DT_IDLE" "$DT_FACE"
 	console fill -p "w$id" 1 $((lw + 1)) "$last" 1 "${GL[vline]-│}"
-	dt_scrollbar "$id" 1 $((lw + 1)) "$last" "$n" "$vis" "$top"
+	dt_scrollbar "$id" 1 $((lw + 1)) "$last" "$n" "$vis" "$top" list
 }
 
 # Room I of the list at rows R and R + 1: its face, its name (bold while something in it is
@@ -3172,6 +3205,8 @@ fn msg_drawrooms(int id, int h, int w) {
 	lw=$((w * 36 / 100))
 	(( lw >= 22 )) || lw=22
 	(( lw <= 40 )) || lw=40
+	# the wheel asks which side the pointer is over
+	MG[$id]["lw"]=$lw
 	# the list is columns 1 to LW, the divider LW + 1, a column of air, then the conversation, a
 	# column of air, and its scrollbar on the last column, W
 	x0=$((lw + 3))
@@ -4217,7 +4252,7 @@ fn messenger_key(int id, key) {
 	up | k) msg_cmd "$id" prevroom ;;
 	home) msg_cmd "$id" firstroom ;;
 	end) msg_cmd "$id" lastroom ;;
-	pageup) MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} + step )) ;;
+	pageup) msg_back "$id" "$step" ;;
 	pagedown)
 		MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} - step ))
 		(( ${MG[$id]["off"]} >= 0 )) || MG[$id]["off"]=0
@@ -4569,6 +4604,69 @@ fn msg_sent(int n, int st) {
 	*) msg_notice "$id" "Not sent. Your text is kept: Enter sends it again" ;;
 	esac
 	dt_want 0
+}
+
+# The wheel, over the side the pointer is on: the list of rooms (up to its divider) or the open
+# room. A notch is the desktop's DT_SCROLLWHEEL rows, moved by dt_scrollmove as everywhere. The
+# conversation is counted from its newest line, as page up and page down count it, so reading
+# further back by wheel is reading further back by page up; a view that moves does not move the
+# choice. While the search is up its hits are on the screen, and the wheel leaves them.
+fn messenger_wheel(int id, dir, int r = 0, int c = 0) {
+	local top nl vm n vis
+
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	! msg_sq_showing "$id" || return 0
+	case $dir in up | down) ;; *) return 0 ;; esac
+	if (( c <= ${MG[$id]["lw"]:-0} + 1 )); then
+		n=${MG[$id]["n"]:-0}
+		vis=${MG[$id]["lvis"]:-1}
+		top := dt_scrollmove "$dir" "${MG[$id]["top"]:-0}" "$n" "$vis" "${DT_SCROLLWHEEL:-3}"
+		MG[$id]["top"]=$top
+		MG[$id]["lseen"]=${MG[$id]["sel"]:-0}
+		return 0
+	fi
+	if [ "$dir" = up ]; then msg_back "$id" "${DT_SCROLLWHEEL:-3}"; return 0; fi
+	nl=${MG[$id]["nl"]:-0}
+	vm=${MG[$id]["vm"]:-10}
+	top=$((nl - vm - ${MG[$id]["off"]:-0}))
+	top := dt_scrollmove "$dir" "$top" "$nl" "$vm" "${DT_SCROLLWHEEL:-3}"
+	msg_setoff "$id" $((nl - vm - top))
+}
+
+# Page Up and the wheel read the same local history. Widen the store read
+# only when crossing the oldest loaded line. The next layout clamps the view.
+fn msg_back(int id, int step) {
+	local off=$(( ${MG[$id]["off"]:-0} + step ))
+
+	MG[$id]["off"]=$off
+	if (( off + ${MG[$id]["vm"]:-10} > ${MG[$id]["nl"]:-0} && ${MG[$id]["more"]:-0} )) &&
+	   [ -z "${MG[$id]["pin"]-}" ]; then
+		MG[$id]["limit"]=$(( ${MG[$id]["limit"]:-100} + 100 ))
+		msg_reread "$id"
+	fi
+}
+
+# A bar held and dragged, by the desktop's word: KEY is the bar that was drawn (conv or list), TOP
+# the first line (or room) it stands for. The same offset as the wheel and the page keys.
+fn messenger_scroll(int id, key, int top) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	case $key in
+	conv) msg_setoff "$id" $(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} - top )) ;;
+	list)
+		MG[$id]["top"]=$top
+		MG[$id]["lseen"]=${MG[$id]["sel"]:-0}
+		;;
+	esac
+	return 0
+}
+
+# The open room read from OFF lines back from its newest, kept between none and as far as it goes.
+fn msg_setoff(int id, int off) {
+	local max=$(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} ))
+
+	(( off <= max )) || off=$max
+	(( off >= 0 )) || off=0
+	MG[$id]["off"]=$off
 }
 
 # A press: the left one is a click as ever, the right one asks what can be done with what is
