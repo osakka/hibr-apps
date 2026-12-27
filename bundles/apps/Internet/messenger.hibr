@@ -118,7 +118,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.9.1
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -289,6 +289,14 @@ fn msg_fit(t, int n) {
 	(( ${#t} <= n )) || t="${t:0:$((n - 1))}…"
 	t := str pad "$t" "$n"
 	ret "$t"
+}
+
+# Keep a translated notice inside its pane even in a narrow window.
+fn msg_putnotice(int id, int r, int c, int width, text) {
+	local t
+	t := dt_tr "$text"
+	t := msg_fit "$t" "$width"
+	console put -p "w$id" "$r" "$c" "$t"
 }
 
 # --- the window -------------------------------------------------------------
@@ -2794,7 +2802,7 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	MG[$id]["vm"]=$vm
 	if (( nl == 0 )); then
 		console pen "$DT_DIM" "$DT_FACE"
-		dt_tput "$id" $((r0 + 2)) "$x0" "No messages here yet"
+		msg_putnotice "$id" $((r0 + 2)) "$x0" "$rw" "No messages here yet"
 	fi
 	for ((i = 0; i < vm && off + i < nl; i++)); do
 		r=$((last - i))
@@ -3175,9 +3183,9 @@ fn msg_drawrooms(int id, int h, int w) {
 		hb := msg_drawhead "$id" "$x0" "$rw" "$big" "$sel"
 		if [ "${MGR[$id][$sel]["enc"]}" = 1 ]; then
 			console pen "$DT_INK" "$DT_FACE" bold
-			dt_tput "$id" $((hb + 2)) "$x0" "Messenger cannot read this room yet"
+			msg_putnotice "$id" $((hb + 2)) "$x0" "$rw" "Messenger cannot read this room yet"
 			console pen "$DT_SOFT" "$DT_FACE"
-			dt_tput "$id" $((hb + 4)) "$x0" "Encrypted rooms are not read for now. Read it in another Matrix app."
+			msg_putnotice "$id" $((hb + 4)) "$x0" "$rw" "Encrypted rooms are not read for now. Read it in another Matrix app."
 		else
 			if [ -z "$pk" ]; then MG[$id]["pick"]=; fi
 			thr=${MG[$id]["thread"]-}
@@ -3969,11 +3977,11 @@ fn msg_drawsearch(int id, int h, int w) {
 	msg_drawchips "$id" "$w"
 	if [ -z "$q" ] && (( nh == 0 )); then
 		console pen "$DT_DIM" "$DT_FACE"
-		dt_tput "$id" 3 2 "Type to search: words, a person's name, a room's name, or when."
-		dt_tput "$id" 4 2 "Every message kept on this computer is searched as you type."
+		msg_putnotice "$id" 3 2 $((w - 1)) "Type to search: words, a person's name, a room's name, or when."
+		msg_putnotice "$id" 4 2 $((w - 1)) "Every message kept on this computer is searched as you type."
 	elif (( nh == 0 )); then
 		console pen "$DT_DIM" "$DT_FACE"
-		dt_tput "$id" 3 2 "Try fewer words, or drop one of the readings above."
+		msg_putnotice "$id" 3 2 $((w - 1)) "Try fewer words, or drop one of the readings above."
 	elif [ -n "${MG[$id]["narrow"]}" ]; then
 		msg_drawhits_b "$id" "$h" "$w"
 	else
@@ -4006,11 +4014,12 @@ fn msg_drawsearch(int id, int h, int w) {
 # Way A: the hits, two rows each, on the left; the conversation around the one the
 # cursor is on on the right, with its words marked.
 fn msg_drawhits_a(int id, int h, int w) {
-	local lw=$((w / 3)) x0 rw nh sel top vis i r t last=$((h - 3)) n
+	local divider=$((w / 3)) lw x0 rw nh sel top vis i r t last=$((h - 3)) n
 
-	(( lw >= 20 )) || lw=20
-	(( lw <= 34 )) || lw=34
-	x0=$((lw + 2))
+	(( divider >= 20 )) || divider=20
+	(( divider <= 34 )) || divider=34
+	lw=$((divider - 1))
+	x0=$((divider + 2))
 	rw=$((w - x0 - 1))
 	nh=${MG[$id]["nh"]:-0}
 	sel=${MG[$id]["hsel"]:-0}
@@ -4028,23 +4037,23 @@ fn msg_drawhits_a(int id, int h, int w) {
 		else
 			console pen "$DT_INK" "$DT_FACE" bold
 		fi
-		t := msg_fit " ${MGH[$id][$i]["room"]} · ${MGH[$id][$i]["who"]} · ${MGH[$id][$i]["time"]}" "$lw"
-		console put -p "w$id" "$r" 0 "$t"
+		t := msg_fit "${MGH[$id][$i]["room"]} · ${MGH[$id][$i]["who"]} · ${MGH[$id][$i]["time"]}" "$lw"
+		console put -p "w$id" "$r" 1 "$t"
 		if [ "$i" = "$sel" ]; then
 			console pen "$DT_SELINK" "$DT_ACTIVE" bold
 		else
 			console pen "$DT_DIM" "$DT_FACE"
 		fi
 		t := msg_fit "" "$lw"
-		console put -p "w$id" $((r + 1)) 0 "$t"
-		t := msg_snip "${MGH[$id][$i]["body"]}" $((lw - 2))
+		console put -p "w$id" $((r + 1)) 1 "$t"
+		t := msg_snip "${MGH[$id][$i]["body"]}" $((lw - 1))
 		msg_putmarked "$id" $((r + 1)) 2 "$t"
-		dt_wreg "$id" "$r" 0 "$lw" "hit:$i"
-		dt_wreg "$id" "$((r + 1))" 0 "$lw" "hit:$i"
+		dt_wreg "$id" "$r" 1 "$lw" "hit:$i"
+		dt_wreg "$id" "$((r + 1))" 1 "$lw" "hit:$i"
 	done
 	console pen "$DT_DIM" "$DT_FACE"
 	for ((r = 2; r <= last; r++)); do
-		console put -p "w$id" "$r" "$lw" "│"
+		console put -p "w$id" "$r" "$divider" "│"
 	done
 	if (( nh > sel )); then
 		n=${MGH[$id][$sel]["n"]}
@@ -4077,15 +4086,15 @@ fn msg_drawhits_b(int id, int h, int w) {
 		else
 			console pen "$DT_ACTIVE" "$DT_FACE" bold
 		fi
-		t := msg_fit " ${MGH[$id][$i]["room"]} · ${MGH[$id][$i]["time"]}" "$w"
-		console put -p "w$id" "$r" 0 "$t"
-		dt_wreg "$id" "$r" 0 "$w" "hit:$i"
+		t := msg_fit "${MGH[$id][$i]["room"]} · ${MGH[$id][$i]["time"]}" "$w"
+		console put -p "w$id" "$r" 1 "$t"
+		dt_wreg "$id" "$r" 1 "$w" "hit:$i"
 		r=$((r + 1))
 		if (( i < ${MG[$id]["ctxn"]:-0} )) && [ -n "${MGH[$id][$i]["pre"]-}" ] && (( r <= last )); then
 			console pen "$DT_DIM" "$DT_FACE"
-			t := msg_fit "   ${MGH[$id][$i]["pre"]}" "$w"
-			console put -p "w$id" "$r" 0 "$t"
-			dt_wreg "$id" "$r" 0 "$w" "hit:$i"
+			t := msg_fit "  ${MGH[$id][$i]["pre"]}" "$w"
+			console put -p "w$id" "$r" 1 "$t"
+			dt_wreg "$id" "$r" 1 "$w" "hit:$i"
 			r=$((r + 1))
 		fi
 		if (( r <= last )); then
@@ -4095,14 +4104,14 @@ fn msg_drawhits_b(int id, int h, int w) {
 			hit="${MGH[$id][$i]["who"]}: ${MGH[$id][$i]["body"]}"
 			t := msg_fit "$hit" $((w - 4))
 			msg_putmarked "$id" "$r" 3 "$t"
-			dt_wreg "$id" "$r" 0 "$w" "hit:$i"
+			dt_wreg "$id" "$r" 1 "$w" "hit:$i"
 			r=$((r + 1))
 		fi
 		if (( i < ${MG[$id]["ctxn"]:-0} )) && [ -n "${MGH[$id][$i]["post"]-}" ] && (( r <= last )); then
 			console pen "$DT_DIM" "$DT_FACE"
-			t := msg_fit "   ${MGH[$id][$i]["post"]}" "$w"
-			console put -p "w$id" "$r" 0 "$t"
-			dt_wreg "$id" "$r" 0 "$w" "hit:$i"
+			t := msg_fit "  ${MGH[$id][$i]["post"]}" "$w"
+			console put -p "w$id" "$r" 1 "$t"
+			dt_wreg "$id" "$r" 1 "$w" "hit:$i"
 			r=$((r + 1))
 		fi
 		r=$((r + 1))
