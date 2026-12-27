@@ -118,7 +118,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.8.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.8.1
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -3491,6 +3491,8 @@ fn msg_sq_call(int id) {
 		MG[$id]["ctxn"]=0
 		MG[$id]["pvn"]=
 	fi
+	# the forms of these hits, so that each reads as its conversation does (msg_oneline)
+	mxs_forms || :
 	for ((j = 0; j < MXS_NM; j++)); do
 		k=$((nh + j))
 		rid=${MXS_MSGS[$j]["room"]}
@@ -3502,7 +3504,7 @@ fn msg_sq_call(int id) {
 		MGH[$id][$k]["time"]=$tm
 		MGH[$id][$k]["ts"]=${MXS_MSGS[$j]["ts"]}
 		MGH[$id][$k]["n"]=${MXS_MSGS[$j]["n"]}
-		MGH[$id][$k]["body"]=${MXS_MSGS[$j]["body"]}
+		MGH[$id][$k]["body"] := msg_oneline "$j"
 		MGH[$id][$k]["thread"]=${MXS_MSGS[$j]["thread"]-}
 		MGH[$id][$k]["pre"]=
 		MGH[$id][$k]["post"]=
@@ -3543,24 +3545,27 @@ fn msg_sq_idle(int id) {
 
 # The message before and the one after each of the next few hits (way B).
 fn msg_sq_ctx(int id) {
-	local d=${MG[$id]["dir"]} i=${MG[$id]["ctxn"]:-0} nh=${MG[$id]["nh"]:-0} end at p who
+	local d=${MG[$id]["dir"]} i=${MG[$id]["ctxn"]:-0} nh=${MG[$id]["nh"]:-0} end at p who t
 
 	end=$((i + MSG_CTX_STEP))
 	(( end <= nh )) || end=$nh
 	mxs_open "$d" || { MG[$id]["ctxn"]=$nh; return 0; }
 	for ((; i < end; i++)); do
 		mxs_around "${MGH[$id][$i]["rid"]}" "${MGH[$id][$i]["ts"]}" 1 1 "${MGH[$id][$i]["n"]}" || :
+		mxs_forms || :
 		at=$MXS_AT
 		if (( at >= 0 )); then
 			p=$((at + 1))
 			if (( p < MXS_NM )); then
 				who := mxs_who "${MXS_MSGS[$p]["sender"]}"
-				MGH[$id][$i]["pre"]="$who: ${MXS_MSGS[$p]["body"]}"
+				t := msg_oneline "$p"
+				MGH[$id][$i]["pre"]="$who: $t"
 			fi
 			p=$((at - 1))
 			if (( p >= 0 )); then
 				who := mxs_who "${MXS_MSGS[$p]["sender"]}"
-				MGH[$id][$i]["post"]="$who: ${MXS_MSGS[$p]["body"]}"
+				t := msg_oneline "$p"
+				MGH[$id][$i]["post"]="$who: $t"
 			fi
 		fi
 	done
@@ -3808,6 +3813,29 @@ fn msg_linkopen(int id) {
 		return 0
 	fi
 	msg_linkgo "$id" "${cur%%:*}" "${cur#*:}" 1 "${MG[$id]["lurl"]-}"
+}
+
+# The words of message J of MXS_MSGS on one line, for a hit and the lines around it, mxs_forms
+# having been called: a message that came in HTML reads as its conversation shows it (mxs_render,
+# the one reader), its lines one after another and no mark or tag of the form left; one that did
+# not, a file, or a form that says nothing is its plain text.
+fn msg_oneline(int j) {
+	local f=${MXS_FRM["${MXS_MSGS[$j]["n"]}"]-} t= l
+	local -i i
+
+	if [ -n "$f" ] && [ -z "${MXS_MSGS[$j]["furi"]-}" ] && mxs_render "$f" 1000; then
+		for ((i = 0; i < MXS_RLN; i++)); do
+			l=${MXS_RL[$i]["t"]}
+			while [[ $l == [[:space:]]* ]]; do l=${l:1}; done
+			while [[ $l == *[[:space:]] ]]; do l=${l:0:$((${#l} - 1))}; done
+			[ -n "$l" ] || continue
+			if [ -n "$t" ]; then t+=" "; fi
+			t+=$l
+		done
+	fi
+	[ -n "$t" ] || t=${MXS_MSGS[$j]["body"]}
+	t=${t//$'\n'/ }
+	ret "$t"
 }
 
 # BODY on one line, N wide, from a little before the first of the marked words when
