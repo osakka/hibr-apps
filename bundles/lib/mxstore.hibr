@@ -1,6 +1,6 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
-# hibr: 0.99.628
+# hibr: 0.99.635
 # needs: lib/mxc
 # mxstore -- the store of huitrix: one account's rooms, people and messages kept
 # on the computer, and the sync that brings them. A library (kind `lib`), built
@@ -269,7 +269,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.3
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.9.4
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
