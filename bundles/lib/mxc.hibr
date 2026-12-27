@@ -7,12 +7,12 @@
 # docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
 #
 # INTERFACE NUMBERS: the library speaks every number from MXC_OLDEST to
-# MXC_API, now 2 to 7. What a change moves, and when, is the rule of the ADR
+# MXC_API, now 2 to 8. What a change moves, and when, is the rule of the ADR
 # above (rule 2). A user checks its number when it opens the library, and
 # refuses when the library does not speak the one it was written for:
 #
 #   . lib/mxc.hibr || exit 1
-#   mxc_require 7 || { echo "$MXC_ERR" >&2; exit 1; }
+#   mxc_require 8 || { echo "$MXC_ERR" >&2; exit 1; }
 #
 # MXC_OLDEST and MXC_API are set once, together, below, and mxc_require reads
 # the same two: there is no other list. A program written for a number not
@@ -35,6 +35,7 @@
 # had changed.
 # 6 adds mxc_tag, mxc_untag and mxc_account_data. See their signatures below.
 # 7 adds mxc_presence and mxc_set_presence.
+# 8 adds TO to mxc_messages to read a gap forward.
 #
 # It reaches the shell, `fetch` and `json`, and nothing else: no store, no
 # setting, no name of a program that uses it. It keeps nothing between calls,
@@ -103,11 +104,12 @@
 #                                         receipt's time in milliseconds, 0 when it has
 #                                         none). Like mxc_rooms it is what THIS sync
 #                                         says, so the caller keeps what it needs.
-#   mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT]]
+#   mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT [TO]]]
 #                                         one page of a room's older messages, newest
 #                                         first, as JSON text: chunk, start and end.
 #                                         Pass end as FROM for the next page; no end
 #                                         means the start of the room.
+#                                         With TO, read forward from FROM up to TO.
 #   mxc_members SERVER CA TOKEN ROOM      the members who have joined ROOM, as JSON text:
 #                                         {"joined": {user: {display_name, avatar_url}}},
 #                                         as the server says it (a name or a picture the
@@ -207,7 +209,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.7.1
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.8.0
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -222,7 +224,7 @@ MXC_LIBDONE=1
 # json is part of the shell itself: nothing to load, as in hibr's own libraries.
 need fetch || return 1
 
-MXC_API=7
+MXC_API=8
 MXC_OLDEST=2
 MXC_ERR=
 MXC_ST=0
@@ -611,10 +613,10 @@ fn mxc_sync(server, ca, tok, since = "", wait = 0, filter = "") {
 	ret "$out"
 }
 
-# mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT]]: one page of ROOM's older
-# messages, as JSON text.
-fn mxc_messages(server, ca, tok, room, from = "", limit = 50) {
-	local path out e
+# mxc_messages SERVER CA TOKEN ROOM [FROM [LIMIT [TO]]]: older, or forward to TO,
+# as JSON text.
+fn mxc_messages(server, ca, tok, room, from = "", limit = 50, to = "") {
+	local path out e dir=b
 
 	if [ -z "$tok" ] || [ -z "$room" ]; then
 		mxc_fail 1 "mxc_messages: a token and a room are needed"
@@ -625,10 +627,15 @@ fn mxc_messages(server, ca, tok, room, from = "", limit = 50) {
 		return 1
 	fi
 	e := mxc_enc "$room" || return
-	path="$MXC_V3/rooms/$e/messages?dir=b&limit=$limit"
+	[ -z "$to" ] || dir=f
+	path="$MXC_V3/rooms/$e/messages?dir=$dir&limit=$limit"
 	if [ -n "$from" ]; then
 		e := mxc_enc "$from" || return
 		path+="&from=$e"
+	fi
+	if [ -n "$to" ]; then
+		e := mxc_enc "$to" || return
+		path+="&to=$e"
 	fi
 	out := mxc_req GET "$server" "$ca" "$tok" "$path" || return
 	ret "$out"
