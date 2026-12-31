@@ -1,0 +1,637 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+
+strict
+
+app huitrixfiles "Messenger. Files and pictures." 0.1.0
+
+# The size of a person's picture as the person chose it (MSG_PICSIZE): the cells it takes, and the
+# narrowest conversation, in columns, that has room for it and its words. Called before anything
+# that reads MSG_AV_ROWS, MSG_AV_COLS or MSG_AV_MIN, so a change in the Control Panel is followed
+# at once.
+fn msg_avsize() {
+	if [ "${MSG_PICSIZE-small}" = large ]; then
+		MSG_AV_ROWS=4
+		MSG_AV_COLS=8
+		MSG_AV_MIN=44
+	else
+		MSG_AV_ROWS=2
+		MSG_AV_COLS=4
+		MSG_AV_MIN=40
+	fi
+}
+
+# --- files ------------------------------------------------------------------
+#
+# A file somebody sent is a line in the conversation: its name, its size and its type.
+# Nothing is fetched, opened or drawn by itself: o opens it (it is fetched in the
+# background into Messenger's own folder, under a name made from its address, and
+# handed to the desktop's opener), s saves it where the file picker says, p draws a
+# picture small, f (or a click on + file) sends one. A name, a caption and a type are a
+# stranger's text: they are only ever drawn, and never decide where a file is written.
+
+# BYTES as a person reads them.
+fn msg_human(int b) {
+	if (( b < 1024 )); then
+		ret "$b B"
+	elif (( b < 1048576 )); then
+		ret "$(( (b + 512) / 1024 )) KB"
+	else
+		ret "$(( b / 1048576 )).$(( (b % 1048576) * 10 / 1048576 )) MB"
+	fi
+}
+
+# The one line of file J of the open conversation: its name, size and type, as plain text.
+fn msg_fileline(int id, int j) {
+	local nm ty sz s h
+
+	nm := mxs_plain "${MGM[$id][$j]["fname"]}"
+	ty := mxs_plain "${MGM[$id][$j]["ftype"]}"
+	sz=${MGM[$id][$j]["fsize"]-}
+	s="▤ $nm"
+	if [[ $sz =~ ^[1-9][0-9]{0,14}$ ]]; then
+		h := msg_human "$sz"
+		s+="  ·  $h"
+	fi
+	[ -z "$ty" ] || s+="  ·  $ty"
+	ret "$s"
+}
+
+# Whether this terminal draws pictures in pixels (the desktop's own question). HUITRIX_PIXELS,
+# set, says it does, as HUITRIX_NOW fixes the day: `desktop show` gives its terminal no cell
+# size, so a test cannot have pixels any other way (a cell is then taken as 8 by 16, msg_avpx).
+fn msg_pixels() {
+	[ -z "${HUITRIX_PIXELS-}" ] || return 0
+	command -v dt_imgpix > /dev/null || return 1
+	dt_imgpix
+}
+
+# The size of a small picture in pixels, from the cells of MSG_PIC_ROWS by MSG_PIC_COLS, in
+# MSG_PW and MSG_PH.
+fn msg_picpx() {
+	local g
+	local -a p
+
+	g := dt_imggfx
+	read -ra p <<< "$g"
+	# a terminal that does not say what a cell measures (the test's) is taken as 8 by 16, as msg_avpx does
+	case ${p[1]:-0} in *[!0-9]* | 0 | 1) p[1]=8 ;; esac
+	case ${p[2]:-0} in *[!0-9]* | 0 | 1) p[2]=16 ;; esac
+	MSG_PW=$(( MSG_PIC_COLS * p[1] ))
+	MSG_PH=$(( MSG_PIC_ROWS * p[2] ))
+}
+
+# The kept copy of the file J is: in Messenger's own folder, under a name made from its
+# address (and its extension when it is a plain one), never from what a sender said. With
+# SMALL its small picture's.
+fn msg_keptpath(int id, int j, small = "") {
+	local k
+
+	if [ -n "$small" ]; then
+		msg_picpx
+		k := mxs_keepname "${MGM[$id][$j]["furi"]}" "${MGM[$id][$j]["fname"]}" "$MSG_PW" "$MSG_PH" || return 1
+	else
+		k := mxs_keepname "${MGM[$id][$j]["furi"]}" "${MGM[$id][$j]["fname"]}" || return 1
+	fi
+	ret "${MG[$id]["dir"]}/files/$k"
+}
+
+# Whether file J's picture is to be drawn now: it was asked for, is here, and the terminal
+# draws pixels. Elsewhere a file is its line and nothing is lost but the picture.
+fn msg_picshown(int id, int j) {
+	local f
+
+	[[ ${MGM[$id][$j]["ftype"]-} == image/* ]] || return 1
+	# asked for with p, or every picture when the person chose that (MSG_SENTPICS once)
+	if [ -z "${MG[$id]["picask:${MGM[$id][$j]["eid"]}"]-}" ] && [ "${MSG_SENTPICS-ask}" != once ]; then return 1; fi
+	msg_pixels || return 1
+	f := msg_keptpath "$id" "$j" small || return 1
+	[ -f "$f" ]
+}
+
+# The one drawing of a picture in Messenger: FILE in ROWS by COLS cells at row R, column C of
+# the window. The desktop's own (img draw) places pixels, or leaves what it cannot.
+fn msg_picdraw(int id, int r, int c, int rows, int cols, file) {
+	need img 2> /dev/null || return 1
+	dt_imgm
+	img draw "$file" "$r" "$c" "$rows" "$cols" "${DT_IMGARG[@]}" -p "w$id" 2> /dev/null
+}
+
+# --- people's pictures ---------------------------------------------------
+#
+# Beside what somebody else says, where they begin to speak, stands their picture, small: as it
+# is on the server, fetched once in the background and kept (the store's own, mxs_fetch_job, in
+# the account's folder `files`), and drawn with msg_picdraw. Where it is not here, or the terminal
+# draws no pixels, or the person has none, their initials stand in a colour of their own, which
+# is made from who they are alone (mxs_hue), the same in every room and on every start. A room is
+# drawn at once with initials and never waits for a picture: the job is its own (`avatar`, apart
+# from the one file job `fetch`), so a file being fetched never stops the pictures, nor they it.
+
+# The size of a person's picture in pixels, from the cells of MSG_AV_ROWS by MSG_AV_COLS, in
+# MSG_AW and MSG_AH. Only where the terminal draws pixels.
+fn msg_avpx() {
+	local g
+	local -a p
+
+	msg_avsize
+	g := dt_imggfx
+	read -ra p <<< "$g"
+	# a terminal that does not say what a cell measures (the test's) is taken as 8 by 16
+	case ${p[1]:-0} in *[!0-9]* | 0 | 1) p[1]=8 ;; esac
+	case ${p[2]:-0} in *[!0-9]* | 0 | 1) p[2]=16 ;; esac
+	MSG_AW=$(( MSG_AV_COLS * p[1] ))
+	MSG_AH=$(( MSG_AV_ROWS * p[2] ))
+}
+
+# The kept copy of the small picture AV (an address) is, in Messenger's own folder, under the
+# name made from the address and the size alone.
+fn msg_avpath(int id, av) {
+	local k
+
+	msg_avpx
+	k := mxs_keepname "$av" "" "$MSG_AW" "$MSG_AH" || return 1
+	ret "${MG[$id]["dir"]}/files/$k"
+}
+
+# The one drawing of a person, MSG_AV_ROWS by MSG_AV_COLS cells at row R, column C: their picture
+# when it is kept here and pixels are drawn, else their initials on their colour, one row high
+# beside the name (ticket 19801: letters in the upper of two rows looked like a mistake). It knows
+# nothing of the line it stands beside, so whatever else shows a person (who reacted) draws them
+# with it. UID is who, WHO the name drawn (the letters, and the colour is made from it, so that a
+# person and the chat with them, which bears their name, have one colour in the list, the head and
+# the conversation: ticket 19801), AV the address of the picture, empty when there is none. CW is how
+# many columns the letters stand in, for a place that has its own width; else the setting's.
+fn msg_avatar(int id, int r, int c, uid, who, av, int cw = 0) {
+	local f= col ini t blank pos
+
+	msg_avsize
+	if [ -n "$av" ] && msg_pixels; then
+		f := msg_avpath "$id" "$av" || f=
+	fi
+	if [ -n "$f" ] && [ -f "$f" ] && msg_picdraw "$id" "$r" "$c" "$MSG_AV_ROWS" "$MSG_AV_COLS" "$f"; then
+		return 0
+	fi
+	ini := mxs_plain "$who"
+	col := mxs_hue "$ini" "${#MSG_AV_COLORS[@]}"
+	ini := mxs_initials "$who"
+	# the letters in the middle of a block of the picture's size, on the person's colour
+	(( cw > 0 )) || cw=$MSG_AV_COLS
+	printf -v blank '%*s' "$cw" ''
+	pos=$(( (cw - ${#ini} + 1) / 2 ))
+	t="${blank:0:$pos}$ini${blank:$((pos + ${#ini}))}"
+	console pen "#ffffff" "${MSG_AV_COLORS[$col]}" bold
+	console put -p "w$id" "$r" "$c" "$t"
+	return 0
+}
+
+# The job's side: each address on its own line is fetched as a small picture and kept; one that
+# cannot be does not stop the others. It has its own copy of the variables.
+fn msg_avjob() {
+	local u
+
+	while IFS= read -r u; do
+		[ -n "$u" ] || continue
+		mxs_fetch_job "$MSG_DIR" "$u" "" "" "$MSG_AW" "$MSG_AH" > /dev/null || :
+	done <<< "$MSG_AVLIST"
+	echo "fetched"
+}
+
+# Start the fetch of the pictures the open conversation shows and has not got, in the
+# background, when the terminal draws pixels (elsewhere only initials are drawn, and nothing is
+# fetched). One job at a time; a picture that was tried and is not here is not tried again until
+# the next sync (avgen). The conversation is drawn as it is meanwhile.
+fn msg_avstart(int id) {
+	local j k a u list= want= n=${MG[$id]["nm"]:-0} d=${MG[$id]["dir"]-} me=${MG[$id]["me"]-}
+	local -A once
+	local -a us
+
+	[ -n "$d" ] || return 0
+	msg_pixels || return 0
+	if dt_jobrunning avatar "$id" > /dev/null; then return 0; fi
+	msg_avpx
+	# who is drawn: who speaks (the account's own picture is never drawn beside its words, so not
+	# fetched) and who reacted (the account too, for it is drawn there)
+	for ((j = 0; j < n; j++)); do
+		a=${MGM[$id][$j]["av"]-}
+		if [ -n "$a" ] && [ "${MGM[$id][$j]["uid"]-}" != "$me" ] && [ "${MSG_SHOWPICS-1}" = 1 ]; then want+="$a"$'\n'; fi
+		us=()
+		read -ra us <<< "${MGM[$id][$j]["rwu"]-}"
+		for u in "${us[@]}"; do
+			a := mxs_avatar "$u"
+			[ -z "$a" ] || want+="$a"$'\n'
+		done
+	done
+	while IFS= read -r a; do
+		[ -n "$a" ] || continue
+		[ -z "${once["$a"]+x}" ] || continue
+		once["$a"]=1
+		[ "${MG[$id]["avbad:$a"]-}" != "${MG[$id]["avgen"]:-0}" ] || continue
+		k := mxs_keepname "$a" "" "$MSG_AW" "$MSG_AH" || continue
+		[ -f "$d/files/$k" ] || list+="$a"$'\n'
+	done <<< "$want"
+	[ -n "$list" ] || return 0
+	MSG_DIR=$d
+	MSG_AVLIST=$list
+	MG[$id]["avsent"]=$list
+	dt_job avatar "$id" msg_avfetched msg_avjob || MG[$id]["avsent"]=
+	MSG_AVLIST=
+	return 0
+}
+
+# The pictures' job is over: those that are still not here are marked, so that the job is not
+# started for them again at once; the conversation is drawn again, and what is left is fetched.
+fn msg_avfetched(int n, int st) {
+	local id=${DTJ[$n]["tag"]} u k
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if msg_pixels; then
+		msg_avpx
+		while IFS= read -r u; do
+			[ -n "$u" ] || continue
+			k := mxs_keepname "$u" "" "$MSG_AW" "$MSG_AH" || k=
+			if [ -z "$k" ] || [ ! -f "${MG[$id]["dir"]}/files/$k" ]; then MG[$id]["avbad:$u"]=${MG[$id]["avgen"]:-0}; fi
+		done <<< "${MG[$id]["avsent"]-}"
+	fi
+	MG[$id]["avsent"]=
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_avstart "$id"
+	# the sent pictures wait for the people's, when both were due at once
+	msg_sentstart "$id"
+	dt_want 0
+}
+
+# The pictures people sent, for the person who chose them drawn at once (MSG_SENTPICS once): each
+# picture of the open conversation that is not kept here, small, is fetched in the background by a
+# job of its own (`sentpic`, apart from the one file job `fetch`, so a file being opened never
+# waits for it, nor it for the file). The room is drawn at once as it is, the picture's line, and
+# the picture stands in when it is here. It is only ever drawn, never handed to the opener, and
+# with no pixels it stays its line, nothing is fetched.
+
+# The job's side: each line is an address, a tab and the name its sender gave (used for its
+# extension only), fetched as a small picture and kept; one that cannot be does not stop the others.
+fn msg_sentjob() {
+	local u nmx
+
+	while IFS=$'\t' read -r u nmx; do
+		[ -n "$u" ] || continue
+		mxs_fetch_job "$MSG_DIR" "$u" "$nmx" "" "$MSG_PW" "$MSG_PH" > /dev/null || :
+	done <<< "$MSG_SLIST"
+	echo "fetched"
+}
+
+# Start that fetch, when it is chosen and there is something to fetch. One job at a time; a picture
+# that was tried and is not here is not tried again until the next sync (avgen).
+fn msg_sentstart(int id) {
+	local j u k list= n=${MG[$id]["nm"]:-0} d=${MG[$id]["dir"]-}
+
+	[ "${MSG_SENTPICS-ask}" = once ] || return 0
+	[ -n "$d" ] || return 0
+	msg_pixels || return 0
+	if dt_jobrunning sentpic "$id" > /dev/null; then return 0; fi
+	msg_picpx
+	for ((j = 0; j < n; j++)); do
+		u=${MGM[$id][$j]["furi"]-}
+		[ -n "$u" ] || continue
+		[[ ${MGM[$id][$j]["ftype"]-} == image/* ]] || continue
+		[ "${MG[$id]["sbad:$u"]-}" != "${MG[$id]["avgen"]:-0}" ] || continue
+		k := mxs_keepname "$u" "${MGM[$id][$j]["fname"]}" "$MSG_PW" "$MSG_PH" || continue
+		[ -f "$d/files/$k" ] || list+="$u"$'\t'"${MGM[$id][$j]["fname"]}"$'\n'
+	done
+	[ -n "$list" ] || return 0
+	MSG_DIR=$d
+	MSG_SLIST=$list
+	MG[$id]["ssent"]=$list
+	dt_job sentpic "$id" msg_sentfetched msg_sentjob || MG[$id]["ssent"]=
+	MSG_SLIST=
+	return 0
+}
+
+# The pictures' job is over: those still not here are marked, so that the job is not started for
+# them again at once; the conversation is drawn again, and what is left is fetched.
+fn msg_sentfetched(int n, int st) {
+	local id=${DTJ[$n]["tag"]} u nmx k
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if msg_pixels; then
+		msg_picpx
+		while IFS=$'\t' read -r u nmx; do
+			[ -n "$u" ] || continue
+			k := mxs_keepname "$u" "$nmx" "$MSG_PW" "$MSG_PH" || k=
+			if [ -z "$k" ] || [ ! -f "${MG[$id]["dir"]}/files/$k" ]; then MG[$id]["sbad:$u"]=${MG[$id]["avgen"]:-0}; fi
+		done <<< "${MG[$id]["ssent"]-}"
+	fi
+	MG[$id]["ssent"]=
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_sentstart "$id"
+	msg_avstart "$id"
+	dt_want 0
+}
+
+# The Control Panel changed a setting of Messenger: the room is laid out again with it at once, and
+# the pictures it now needs are fetched. Called on every idle; it does nothing when nothing changed.
+fn msg_settings(int id) {
+	local sig="${MSG_SHOWPICS-1}/${MSG_PICSIZE-small}/${MSG_REACTS-pictures}/${MSG_SENTPICS-ask}"
+
+	[ "${MG[$id]["sig"]-}" != "$sig" ] || return 0
+	MG[$id]["sig"]=$sig
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_avstart "$id"
+	msg_sentstart "$id"
+	dt_want 0
+	return 0
+}
+
+# The picture of message J at row R (the top row of its block, which is line K), when the
+# whole block is in view from line OFF on.
+fn msg_picat(int id, int j, int r, int c, int k, int off) {
+	local f
+
+	(( k - MSG_PIC_ROWS + 1 >= off )) || return 0
+	msg_picshown "$id" "$j" || return 0
+	f := msg_keptpath "$id" "$j" small || return 0
+	msg_picdraw "$id" "$r" "$c" "$MSG_PIC_ROWS" "$MSG_PIC_COLS" "$f"
+	return 0
+}
+
+# The index in MGM of the chosen message when it is a file, else 1.
+fn msg_chosenfile(int id) {
+	local pk
+
+	pk := msg_pickidx "$id"
+	[ -n "$pk" ] || return 1
+	[ -n "${MGM[$id][$pk]["furi"]-}" ] || return 1
+	ret "$pk"
+}
+
+# A file job is running: one at a time, said plainly.
+fn msg_filebusy(int id) {
+	if dt_jobrunning fetch "$id" > /dev/null; then
+		msg_notice "$id" "Another file is being fetched: wait for it"
+		return 0
+	fi
+	return 1
+}
+
+# The fetch job's side: it has its own copy of the variables, and reads the token from the
+# account file itself.
+fn msg_filejob() {
+	mxs_fetch_job "$MSG_DIR" "$MSG_URI" "$MSG_FNAME" "$MSG_SAVE" "$MSG_PW" "$MSG_PH"
+}
+
+# Start the fetch of file J, for WHAT: open, save (to SAVE) or pic.
+fn msg_filefetch(int id, int j, what, save = "") {
+	local small=
+
+	[ "$what" != pic ] || small=small
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_URI=${MGM[$id][$j]["furi"]}
+	MSG_FNAME=${MGM[$id][$j]["fname"]}
+	MSG_SAVE=$save
+	MSG_PW=
+	MSG_PH=
+	if [ -n "$small" ]; then
+		msg_picpx
+	fi
+	MG[$id]["fwhat"]=$what
+	MG[$id]["fname"]=${MGM[$id][$j]["fname"]}
+	MG[$id]["feid"]=${MGM[$id][$j]["eid"]}
+	MG[$id]["fsave"]=$save
+	MG[$id]["fpath"] := msg_keptpath "$id" "$j" "$small"
+	if dt_job fetch "$id" msg_fetched msg_filejob; then
+		msg_notice "$id" "Fetching…"
+	else
+		msg_notice "$id" "The file could not be fetched: the job could not be started"
+	fi
+	MSG_SAVE=
+}
+
+# o: open the chosen file. A copy that is kept already is opened at once and asks the server
+# nothing; else it is fetched, and opened when it is here.
+fn msg_fileopen(int id) {
+	local j f
+
+	j := msg_chosenfile "$id" || return 0
+	msg_filebusy "$id" && return 0
+	f := msg_keptpath "$id" "$j" || { msg_notice "$id" "This file has no address that can be fetched"; return 0; }
+	if [ -f "$f" ]; then
+		msg_openpath "$id" "$f" "${MGM[$id][$j]["eid"]}" "${MGM[$id][$j]["fname"]}"
+		return 0
+	fi
+	msg_filefetch "$id" "$j" open
+}
+
+# Whether the desktop has something that opens PATH: the desktop's own answer (dt_openers,
+# on this process's copy of what is declared, as Files asks it): a handler or an opener of
+# the file's type, not one that takes any file. When it cannot be asked, the file is
+# handed over as it was.
+fn msg_opencan(path) {
+	local n
+
+	dt_has dt_openers || return 0
+	dt_openers "$path"
+	# an opener that takes any file (a text editor) is the desktop's last resort for
+	# whatever has no type of its own, not something that opens this: it does not count
+	for n in "${DT_OWLIST[@]}"; do
+		[ "$n" != handler ] || return 0
+		case ${DT_OPENERS[$n]["types"]-} in
+		*" * "* | *" x "*) ;;
+		*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# Open the kept copy PATH of the file of event EID, or, when nothing on the desktop opens it,
+# offer to save it: the file picker comes up at once, to say where to keep it.
+fn msg_openpath(int id, path, eid, name) {
+	local j
+
+	if msg_opencan "$path"; then
+		msg_notice "$id" "Opened $name" untilsync
+		dt_openfile "$path"
+		return 0
+	fi
+	j := msg_idxof "$id" "$eid"
+	if [ -z "$j" ]; then
+		msg_notice "$id" "Nothing here opens $name: choose it and press s to save it"
+		return 0
+	fi
+	msg_notice "$id" "Nothing here opens $name: choose where to save it"
+	msg_savepick "$id" "$j"
+}
+
+# s: save the chosen file, where the desktop's file picker says. Its name is only the
+# suggestion there (its last part, as Mail suggests an attachment's).
+fn msg_filesave(int id) {
+	local j nm
+
+	j := msg_chosenfile "$id" || return 0
+	msg_filebusy "$id" && return 0
+	msg_savepick "$id" "$j"
+}
+
+# The file picker for saving file J, its name only the suggestion.
+fn msg_savepick(int id, int j) {
+	local nm
+
+	nm := mxs_plain "${MGM[$id][$j]["fname"]}"
+	nm=${nm##*/}
+	nm=${nm//\\/_}
+	[[ $nm != .* ]] || nm=_${nm#.}
+	[ -n "${nm//[[:space:]]/}" ] || nm=file
+	MG[$id]["saveeid"]=${MGM[$id][$j]["eid"]}
+	dt_filepick save "Save file" "All files:*" "$HOME" "$nm" msg_filesaved "$id"
+}
+
+# The picker's answer for s: the place the person chose, and nothing from the sender.
+fn msg_filesaved(id = "", path = "", type = "") {
+	local j
+
+	[ -n "$path" ] || return 0
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	if [[ $path != /* ]]; then
+		msg_notice "$id" "The file was not saved: choose a place in a folder"
+		return 0
+	fi
+	j := msg_idxof "$id" "${MG[$id]["saveeid"]-}"
+	[ -n "$j" ] || { msg_notice "$id" "The file was not saved: it is not in view any more"; return 0; }
+	msg_filebusy "$id" && return 0
+	msg_filefetch "$id" "$j" save "$path"
+}
+
+# p: draw the chosen picture small, or take it away again. It is fetched small, once.
+fn msg_picture(int id) {
+	local j eid f
+
+	j := msg_chosenfile "$id" || return 0
+	if [[ ${MGM[$id][$j]["ftype"]-} != image/* ]]; then
+		msg_notice "$id" "This is not a picture: o opens it" untilsync
+		return 0
+	fi
+	if ! msg_pixels; then
+		msg_notice "$id" "This screen draws no pictures: o opens it" untilsync
+		return 0
+	fi
+	if [ "${MSG_SENTPICS-ask}" = once ]; then
+		MG[$id]["status"]="Pictures are drawn at once: Control Panel, Messenger, chooses it"
+		return 0
+	fi
+	eid=${MGM[$id][$j]["eid"]}
+	if [ -n "${MG[$id]["picask:$eid"]-}" ]; then
+		MG[$id]["picask:$eid"]=
+		MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+		return 0
+	fi
+	msg_filebusy "$id" && return 0
+	MG[$id]["picask:$eid"]=1
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	f := msg_keptpath "$id" "$j" small || return 0
+	[ -f "$f" ] || msg_filefetch "$id" "$j" pic
+}
+
+# The fetch is over.
+fn msg_fetched(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why what path
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	what=${MG[$id]["fwhat"]-}
+	path=${MG[$id]["fpath"]-}
+	case $l in
+	fetched*)
+		case $what in
+		open)
+			msg_openpath "$id" "$path" "${MG[$id]["feid"]-}" "${MG[$id]["fname"]}"
+			;;
+		save) msg_notice "$id" "Saved ${MG[$id]["fsave"]##*/}" untilsync ;;
+		pic)
+			msg_notice "$id" ""
+			MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+			;;
+		esac
+		;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		msg_notice "$id" "The file could not be fetched${why:+: $why}"
+		[ "$what" != pic ] || MG[$id]["picask:${MG[$id]["feid"]-}"]=
+		;;
+	*) msg_notice "$id" "The file could not be fetched" ;;
+	esac
+	dt_want 0
+}
+
+# f: choose a file with the desktop's file picker, and send it to the open room. A room that
+# is encrypted has no box, and no sending.
+fn msg_attach(int id) {
+	msg_canwrite "$id" || return 0
+	if [ -n "${MG[$id]["fsending"]-}" ]; then
+		msg_notice "$id" "A file is being sent: wait for it"
+		return 0
+	fi
+	MG[$id]["fsrid"]=${MG[$id]["rid"]}
+	dt_filepick open "Send a file" "All files:*" "$HOME" "" msg_attached "$id"
+}
+
+# The picker's answer for f. The same file to the same room keeps the same key, so sending
+# it again after it failed is the same message, never two.
+fn msg_attached(id = "", path = "", type = "") {
+	local rid=${MG[$id]["fsrid"]-}
+
+	[ -n "$path" ] || return 0
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	[ -n "$rid" ] || return 0
+	if [ ! -f "$path" ] || [ ! -r "$path" ]; then
+		msg_notice "$id" "Not sent: that file cannot be read"
+		return 0
+	fi
+	if [ -z "${MG[$id]["fkey"]-}" ] || [ "${MG[$id]["fkpath"]-}" != "$path" ] || [ "${MG[$id]["fkrid"]-}" != "$rid" ]; then
+		MG[$id]["fkey"]="hf$EPOCHSECONDS$RANDOM$RANDOM"
+		MG[$id]["fkpath"]=$path
+		MG[$id]["fkrid"]=$rid
+	fi
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_RID=$rid
+	MSG_KEY=${MG[$id]["fkey"]}
+	MSG_FILE=$path
+	if dt_job sendfile "$id" msg_filesent msg_sendfilejob; then
+		MG[$id]["fsending"]=1
+		msg_notice "$id" "Sending ${path##*/}…"
+	else
+		msg_notice "$id" "Not sent: it could not be started"
+	fi
+	MSG_FILE=
+}
+
+# The job's side: it has its own copy of the variables above.
+fn msg_sendfilejob() {
+	mxs_sendfile_job "$MSG_DIR" "$MSG_RID" "$MSG_KEY" "$MSG_FILE"
+}
+
+fn msg_filesent(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	MG[$id]["fsending"]=
+	case $l in
+	sent*)
+		msg_notice "$id" "Sent" untilsync
+		[ "$l" != "sent later" ] || { msg_notice "$id" "Sent: it shows after the next sync" untilsync; MSG_LAST=0; }
+		MG[$id]["fkey"]=
+		MG[$id]["pin"]=
+		MG[$id]["pick"]=
+		[ -n "${MG[$id]["thread"]-}" ] || MG[$id]["off"]=0
+		msg_load "$id"
+		;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		msg_notice "$id" "Not sent. Press f to try again${why:+: $why}"
+		;;
+	*) msg_notice "$id" "Not sent. Press f to try again" ;;
+	esac
+	dt_want 0
+}

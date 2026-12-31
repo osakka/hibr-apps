@@ -1,0 +1,262 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+
+strict
+
+app huitrixbox "Messenger. Writing, replying and sending." 0.1.0
+
+# Reply: the chosen message is answered (the newest one when none is chosen), and the box has
+# the keyboard.
+fn msg_reply(int id) {
+	local pk
+
+	msg_canwrite "$id" || return 0
+	pk := msg_pickidx "$id"
+	[ -n "$pk" ] || msg_choose "$id" 1
+	msg_writing "$id"
+}
+
+# The box's emoji (ticket 19807): the same panel of the desktop opens over it, and the one chosen
+# goes into the box at its cursor, the box having the keyboard then (as Edit > Emoji pastes into a
+# field). An older desktop without the panel offers the few emojis of the keys 1 to 6 as a list.
+fn msg_boxemoji(int id) {
+	local r=${MG[$id]["by"]:-1} c=${MG[$id]["ex"]:-1}
+
+	msg_canwrite "$id" || return 0
+	# no panel while a message goes: what it would give could not go into the box
+	! msg_sending || return 0
+	[ -n "${MG[$id]["typing"]-}" ] || msg_writing "$id"
+	if command -v dt_emoji > /dev/null; then
+		dt_emoji "$id" "$r" "$c" msg_boxemojied
+	else
+		dt_droplist "$id" "$r" "$c" msg_boxemojied "${MSG_EMOJIS[@]}"
+	fi
+	return 0
+}
+
+fn msg_boxemojied(int? id = "", emoji = "") {
+	[ -n "$emoji" ] || return 0
+	msg_canwrite "$id" || return 0
+	# a panel opened before the message went answers after: the box holds still all the same
+	! msg_sending || return 0
+	MG[$id]["typing"]=1
+	# into the textarea at its cursor, over what is selected there, as a paste goes
+	msg_tbin "$id"
+	tb_insert "$id" "$emoji"
+	msg_tbout "$id"
+	msg_tyon "$id"
+	dt_want 0
+	return 0
+}
+
+# The row above the box that says what the chosen message (PK) can be given: the
+# few emojis, each with the key that gives it and a place to click (those you gave
+# already are lit), and the thread. It is registered as emo:I and thr.
+fn msg_drawoffer(int id, int row, int x0, int rw, int pk) {
+	local i c=$x0 lab wd mine=" ${MGM[$id][$pk]["mine"]-} " thr=${MG[$id]["thread"]-}
+
+	# a file can be opened or saved (and a picture drawn): first, since that is what the
+	# person came to do; each a key and a place to click
+	if [ -n "${MGM[$id][$pk]["furi"]-}" ]; then
+		local fa
+		for fa in "o:open:fopen" "s:save:fsave" "p:picture:fpic"; do
+			lab="${fa%%:*}: ${fa#*:}"
+			lab=${lab%:*}
+			[ "${fa##*:}" != fpic ] || [[ ${MGM[$id][$pk]["ftype"]-} == image/* ]] || continue
+			wd=${#lab}
+			(( c + wd <= x0 + rw )) || break
+			console pen "$DT_SELINK" "$DT_WELL"
+			console put -p "w$id" "$row" "$c" "$lab"
+			dt_wreg "$id" "$row" "$c" "$wd" "${fa##*:}"
+			c=$((c + wd + 2))
+		done
+	fi
+	console pen "$DT_DIM" "$DT_FACE"
+	console put -p "w$id" "$row" "$c" "React:"
+	c=$((c + 7))
+	for ((i = 0; i < ${#MSG_EMOJIS[@]}; i++)); do
+		lab="$((i + 1)) ${MSG_EMOJIS[$i]}"
+		wd := str width "$lab"
+		(( c + wd <= x0 + rw )) || break
+		if [[ $mine == *" ${MSG_EMOJIS[$i]} "* ]]; then
+			console pen "$DT_ACTIVE" "$DT_FACE" bold
+		else
+			console pen "$DT_DIM" "$DT_FACE"
+		fi
+		console put -p "w$id" "$row" "$c" "$lab"
+		dt_wreg "$id" "$row" "$c" "$wd" "emo:$i"
+		c=$((c + wd + 2))
+	done
+	lab="t: thread"
+	if [ "$thr" = "${MGM[$id][$pk]["eid"]}" ] || [ -n "${MGM[$id][$pk]["ind"]}" ]; then lab="t: close thread"; fi
+	console pen "$DT_DIM" "$DT_FACE"
+	if (( c + ${#lab} <= x0 + rw )); then
+		console put -p "w$id" "$row" "$c" "$lab"
+		dt_wreg "$id" "$row" "$c" "${#lab}" "thr"
+		c=$((c + ${#lab} + 2))
+	fi
+	# who gave its reactions, when it has some
+	lab="w: who"
+	if [ -n "${MGM[$id][$pk]["rwho"]-}" ] && (( c + ${#lab} <= x0 + rw )); then
+		console put -p "w$id" "$row" "$c" "$lab"
+		dt_wreg "$id" "$row" "$c" "${#lab}" "who:$pk"
+	fi
+}
+
+# Whether the open room has a box: it is there, and not encrypted.
+fn msg_canwrite(int id) {
+	local sel=${MG[$id]["sel"]:-0}
+
+	(( ${MG[$id]["n"]:-0} > 0 )) || return 1
+	[ "${MGR[$id][$sel]["enc"]}" != 1 ]
+}
+
+# Go into the box.
+fn msg_writing(int id) {
+	msg_canwrite "$id" || return 0
+	MG[$id]["typing"]=1
+	MG[$id]["composecur"]=${#MG[$id]["compose"]}
+}
+
+# While the box has the keys it is the desktop's textarea (widgets/textarea.hibr, as Stickies has
+# it), so a long text wraps and the box grows with it (ticket 19807). Its words stay in MG compose
+# and composecur, which the drafts, the send and the notices read. A message is one line here
+# (messenger_paste makes a new line a space, and enter sends), so the textarea holds them as its
+# one line, the cursor at that column; msg_tbin makes the textarea what the pair says, and keeps
+# its selection and undo while the two agree, and msg_tbout gives the pair what the textarea did.
+fn msg_tbin(int id) {
+	local t=${MG[$id]["compose"]-} c=${MG[$id]["composecur"]:-0}
+
+	if [ "${TB[$id]["n"]-}" != 1 ] || [ "${TB[$id][0]-}" != "$t" ]; then
+		tb_set "$id" "$t"
+	fi
+	(( c <= ${#t} )) || c=${#t}
+	if [ "${TB[$id]["cc"]-}" != "$c" ]; then
+		TB[$id]["cr"]=0
+		TB[$id]["cc"]=$c
+		TB[$id]["sel"]=
+		TB[$id]["goal"]=-1
+	fi
+	return 0
+}
+
+fn msg_tbout(int id) {
+	MG[$id]["compose"]=${TB[$id][0]-}
+	MG[$id]["composecur"]=${TB[$id]["cc"]:-0}
+}
+
+# Whether a message is going (msg_send started its job, msg_sent has not had its answer). The
+# box holds still then, whatever would change it: a key, Paste, Cut, Undo, Redo or an emoji, so
+# that what the send took is what the box shows until the answer, and nothing typed meanwhile is
+# cleared with it when it is sent (ticket 19807, review of version 7). Copy, Select All and moving
+# the cursor change nothing, and go on.
+fn msg_sending() {
+	[ -n "${MSG_SEND["sending"]-}" ]
+}
+
+# Whether the box has the keys, for the desktop's Copy, Cut, Undo, Redo and Select All.
+fn msg_inbox(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] && [ -n "${MG[$id]["typing"]-}" ]
+}
+
+# A key in the box: enter sends and escape leaves it; tab is the window's; up and down go along a
+# text of several rows, and on one row they are the window's as before; the rest is the textarea's.
+fn msg_boxkey(int id, key) {
+	# while a message goes, the box holds still (escape still leaves it)
+	if msg_sending; then
+		case $key in esc | escape) MG[$id]["typing"]= ;; esac
+		return 0
+	fi
+	case $key in
+	enter) msg_send "$id"; return 0 ;;
+	esc | escape) MG[$id]["typing"]=; return 0 ;;
+	tab | shift-tab) return 1 ;;
+	esac
+	msg_tbin "$id"
+	case $key in
+	up | down | shift-up | shift-down) (( ${TB[$id]["vn"]:-1} > 1 )) || return 1 ;;
+	esac
+	tb_key "$id" "$key" || return 1
+	msg_tbout "$id"
+	msg_tyon "$id"
+	return 0
+}
+
+# Send what is in the box, as a job, as the answer to the chosen message when one
+# is chosen. The same words to the same message keep the same key, so sending a
+# message again after it failed is never a second message.
+fn msg_send(int id) {
+	local txt=${MG[$id]["compose"]} reply= pk thr=${MG[$id]["thread"]-}
+
+	msg_canwrite "$id" || return 0
+	[[ $txt == *[![:space:]]* ]] || return 0
+	# with a thread open the message is said in it; it answers the chosen message only
+	# when that one is in the thread (else it answers the thread's first message)
+	pk := msg_pickidx "$id"
+	if [ -n "$pk" ] && { [ -z "$thr" ] || [ -n "${MGM[$id][$pk]["ind"]}" ]; }; then reply=${MGM[$id][$pk]["eid"]}; fi
+	if [ -z "${MSG_SEND["key"]-}" ] || [ "${MSG_SEND["text"]-}" != "$txt" ] || [ "${MSG_SEND["reply"]-}" != "$reply" ] || [ "${MSG_SEND["thr"]-}" != "$thr" ] || [ "${MSG_SEND["rid"]-}" != "${MG[$id]["rid"]}" ]; then
+		MSG_SEND["key"]="hx$EPOCHSECONDS$RANDOM$RANDOM"
+		MSG_SEND["text"]=$txt
+		MSG_SEND["reply"]=$reply
+		MSG_SEND["thr"]=$thr
+		MSG_SEND["rid"]=${MG[$id]["rid"]}
+	fi
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_RID=${MG[$id]["rid"]}
+	MSG_KEY=${MSG_SEND["key"]}
+	MSG_TEXT=$txt
+	MSG_REPLY=$reply
+	MSG_THREAD=$thr
+	if dt_job send "$id" msg_sent msg_sendjob; then
+		MSG_SEND["sending"]=$id
+		msg_notice "$id" "Sending…"
+	else
+		msg_notice "$id" "Not sent: it could not be started. Your text is kept"
+	fi
+	MSG_TEXT=
+	return 0
+}
+
+# The job's side: it has its own copy of the variables above.
+fn msg_sendjob() {
+	mxs_send_job "$MSG_DIR" "$MSG_RID" "$MSG_KEY" "$MSG_TEXT" "$MSG_REPLY" "$MSG_THREAD"
+}
+
+fn msg_sent(int n, int st) {
+	local id=$MSG_WINDOW l why rid=${MSG_SEND["rid"]-}
+
+	[ "${MSG_SEND["sending"]-}" = "${DTJ[$n]["tag"]}" ] || return 0
+	l := dt_joblast "$n"
+	MSG_SEND["sending"]=
+	if [[ $l == sent* ]]; then
+		MSG_DRAFT[$rid]=
+		MSG_SEND=()
+		[ "$l" != "sent later" ] || MSG_LAST=0
+	fi
+	[ -n "$id" ] || return 0
+	case $l in
+	sent*)
+		msg_notice "$id" "Sent" untilsync
+		[ "$l" != "sent later" ] || msg_notice "$id" "Sent: it shows after the next sync" untilsync
+		if [ "${MG[$id]["rid"]-}" = "$rid" ]; then
+			MG[$id]["compose"]=
+			MG[$id]["composecur"]=0
+			MG[$id]["pick"]=
+			# a message said in a thread leaves the room where it is
+			[ -n "${MG[$id]["thread"]-}" ] || MG[$id]["off"]=0
+		fi
+		MG[$id]["c:$rid"]=0
+		# the room shows its newest messages again, where the sent one is
+		MG[$id]["pin"]=
+		msg_load "$id"
+		;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		msg_notice "$id" "Not sent. Your text is kept: Enter sends it again${why:+ ($why)}"
+		;;
+	*) msg_notice "$id" "Not sent. Your text is kept: Enter sends it again" ;;
+	esac
+	dt_want 0
+}

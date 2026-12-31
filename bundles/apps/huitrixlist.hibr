@@ -1,0 +1,233 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+
+strict
+
+app huitrixlist "Messenger. Room list and selection." 0.1.0
+
+# --- reading the store ------------------------------------------------------
+
+# The rooms, and the chosen room's newest messages; the store opened, read, closed.
+fn msg_load(int id) {
+	if msg_snapshot "$id"; then msg_summary "$MSG_CONNECTED"; fi
+}
+
+# Read once, in store order for the bar and notes, grouped for a window.
+fn msg_snapshot(id) {
+	local d i f want found=-1 fallback=0 group pos=0
+
+	d := msg_dir
+	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 1
+	mxs_open "$d" || return 1
+	mxs_rooms
+	if [ -z "$id" ]; then
+		mxs_close
+		return 0
+	fi
+	MG[$id]["me"]=$MSG_ME
+	want=${MG[$id]["rid"]-}
+	unset MGR["$id"] MGM["$id"]
+	MG[$id]["n"]=0
+	MG[$id]["nm"]=0
+	# what the search showed beside its hits is read again when it is drawn
+	MG[$id]["pvn"]=
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	# Preserve newest-first order within each section and selection by id.
+	for group in 1 0; do
+		for ((i = 0; i < MXS_NR; i++)); do
+			[ "${MXS_ROOMS[$i]["direct"]}" = "$group" ] || continue
+			for f in rid name enc ts who body eid from unread firstu rpe; do
+				MGR[$id][$pos]["$f"]=${MXS_ROOMS[$i]["$f"]}
+			done
+			if [ "${MXS_ROOMS[$i]["rid"]}" = "$MSG_ROOM" ]; then fallback=$pos; fi
+			if [ -n "$want" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$want" ]; then found=$pos; fi
+			pos=$((pos + 1))
+		done
+		if [ "$group" = 1 ]; then MG[$id]["people"]=$pos; fi
+	done
+	MG[$id]["n"]=$MXS_NR
+	(( found >= 0 )) || found=$fallback
+	MG[$id]["sel"]=$found
+	# the room that is open for the first time (or again, after another) opens where
+	# the person stopped reading
+	if (( MXS_NR > 0 )) && [ "${MG[$id]["furid"]-}" != "${MGR[$id][$found]["rid"]}" ]; then msg_arrive "$id"; fi
+	if (( MXS_NR > 0 )); then msg_readroom "$id"; fi
+	mxs_close
+	return 0
+}
+
+# The room chosen is opened where the person stopped reading: the first message that is
+# unread is remembered (fu), and the conversation is to be brought to it once (ufocus). A
+# room that is open already stays as it is.
+fn msg_arrive(int id) {
+	local sel=${MG[$id]["sel"]:-0}
+
+	MG[$id]["furid"]=${MGR[$id][$sel]["rid"]-}
+	MG[$id]["fu"]=${MGR[$id][$sel]["firstu"]-}
+	MG[$id]["ufocus"]=
+	[ -z "${MG[$id]["fu"]}" ] || MG[$id]["ufocus"]=1
+}
+
+# A draft belongs to a room for this process's lifetime.
+fn msg_save(int id) {
+	local rid=${MG[$id]["rid"]-}
+	[ -n "$rid" ] || return 0
+	MSG_DRAFT[$rid]=${MG[$id]["compose"]}
+	MG[$id]["c:$rid"]=${MG[$id]["composecur"]}
+}
+
+fn msg_restore(int id) {
+	local rid=${MG[$id]["rid"]-}
+	[ -n "$rid" ] || return 0
+	MG[$id]["compose"]=${MSG_DRAFT[$rid]-}
+	MG[$id]["composecur"]=${MG[$id]["c:$rid"]:-${#MG[$id]["compose"]}}
+}
+
+# Choose room I: it shows at once.
+fn msg_pick(int id, int i) {
+	local n=${MG[$id]["n"]:-0} d=${MG[$id]["dir"]}
+
+	(( i >= 0 && i < n )) || return 0
+	# what was being written stays with the room it was written in
+	msg_save "$id"
+	MG[$id]["sel"]=$i
+	MG[$id]["off"]=0
+	MG[$id]["pick"]=
+	MG[$id]["typing"]=
+	if [ "${MG[$id]["furid"]-}" != "${MGR[$id][$i]["rid"]}" ]; then msg_arrive "$id"; fi
+	MG[$id]["pin"]=
+	MG[$id]["pinan"]=
+	MG[$id]["thread"]=
+	if mxs_open "$d"; then
+		msg_readroom "$id"
+		mxs_close
+	fi
+	msg_restore "$id"
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+}
+
+# The list of rooms, on a ground of its own (DT_PANE), columns 1 to LW, from row 1 to the row
+# above the hints (ticket 19801). A row of air, then a heading for people and one for rooms, each
+# with a row of air under it (the one at the top stays while scrolling), and each room in two rows
+# and one of air (msg_drawlistrow). KEYS says where the keys are: list, msgs or box. The divider is
+# column LW + 1, and the desktop's scrollbar stands on it when not every room fits.
+fn msg_drawlist(int id, int h, int lw, keys) {
+	local n=${MG[$id]["n"]:-0} sel=${MG[$id]["sel"]:-0} top=${MG[$id]["top"]:-0} people=${MG[$id]["people"]:-0}
+	local r0=2 last=$((h - 1)) extra=0 vis i r heading=Rooms
+
+	console pen "$DT_INK" "$DT_PANE"
+	console fill -p "w$id" 1 1 "$last" "$lw" " "
+	if (( people > 0 && people < n )); then extra=1; fi
+	vis=$(( (last - r0 - 2 * extra) / 3 ))
+	(( vis >= 1 )) || vis=1
+	# the chosen room is brought into view when it has changed or the window has, and otherwise
+	# only kept in range: the wheel and the bar move the view and not the choice, and are not
+	# pulled back on the next frame (the desktop's dt_scrollview says the same)
+	if [ "${MG[$id]["lseen"]-}" != "$sel" ] || [ "${MG[$id]["lvis"]-}" != "$vis" ]; then
+		(( sel >= top )) || top=$sel
+		(( sel < top + vis )) || top=$((sel - vis + 1))
+	fi
+	(( top <= n - vis )) || top=$((n - vis))
+	(( top >= 0 )) || top=0
+	MG[$id]["top"]=$top
+	MG[$id]["lseen"]=$sel
+	MG[$id]["lvis"]=$vis
+	# The section at the top keeps its heading while scrolling.
+	if (( top < people )); then heading=People; fi
+	console pen "$DT_SOFT" "$DT_PANE" bold
+	console put -p "w$id" "$r0" 3 "$heading"
+	r=$((r0 + 2))
+	if (( n == 0 )); then
+		console pen "$DT_SOFT" "$DT_PANE"
+		console put -p "w$id" "$r" 3 "No rooms yet"
+	fi
+	for ((i = top; i < n; i++)); do
+		if (( top < people && i == people )); then
+			(( r <= last )) || break
+			console pen "$DT_SOFT" "$DT_PANE" bold
+			console put -p "w$id" "$r" 3 "Rooms"
+			r=$((r + 2))
+		fi
+		(( r + 1 <= last )) || break
+		msg_drawlistrow "$id" "$r" "$lw" "$i" "$keys"
+		r=$((r + 3))
+	done
+	console pen "$DT_IDLE" "$DT_FACE"
+	console fill -p "w$id" 1 $((lw + 1)) "$last" 1 "${GL[vline]-│}"
+	dt_scrollbar "$id" 1 $((lw + 1)) "$last" "$n" "$vis" "$top" list
+}
+
+# Room I of the list at rows R and R + 1: its face, its name (bold while something in it is
+# unread) and the time of its newest message at the right, which goes before the name is cut;
+# under them who said what last, and how many are unread filled in the accent (a number, so that
+# it does not depend on the colour). The chosen room is on DT_CARD with a bar beside it, in the
+# accent while the list has the keys (KEYS is list) and DT_SOFT while they are elsewhere. Both
+# rows answer a click.
+fn msg_drawlistrow(int id, int r, int lw, int i, keys) {
+	local on=$DT_PANE s= nm l2 u badge= tm= t nw ink=$DT_INK bold= bar
+
+	nm=${MGR[$id][$i]["name"]}
+	if [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
+		nm="x $nm"
+		l2="not read yet"
+		ink=$DT_SOFT
+	elif [ "${MGR[$id][$i]["ts"]}" = 0 ]; then
+		l2="no messages yet"
+	else
+		l2="${MGR[$id][$i]["who"]}: ${MGR[$id][$i]["body"]}"
+	fi
+	if [ "${MGR[$id][$i]["ts"]}" != 0 ]; then tm := msg_short "${MGR[$id][$i]["ts"]}"; fi
+	u=${MGR[$id][$i]["unread"]:-0}
+	if (( u > 0 )) && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
+		badge=" $u "
+		(( u < 100 )) || badge=" 99+ "
+		bold=1
+	fi
+	if [ "$i" = "${MG[$id]["sel"]:-0}" ]; then
+		s=1
+		on=$DT_CARD
+	fi
+	console pen "$DT_INK" "$on"
+	console fill -p "w$id" "$r" 1 2 "$lw" " "
+	if [ -n "$s" ]; then
+		bar=$DT_SOFT
+		[ "$keys" != list ] || bar=$DT_ACTIVE
+		console pen "$DT_INK" "$bar"
+		console fill -p "w$id" "$r" 1 2 1 " "
+	fi
+	msg_avatar "$id" "$r" 3 "${MGR[$id][$i]["rid"]}" "${MGR[$id][$i]["name"]}" "" 4
+	# the name from column 8 to the column before the last of the list, the time at its right end
+	nw=$((lw - 8))
+	if [ -n "$tm" ] && (( ${#nm} + 1 + ${#tm} > nw )); then tm=; fi
+	if [ -n "$tm" ]; then
+		console pen "$DT_SOFT" "$on"
+		console put -p "w$id" "$r" $((lw - ${#tm})) "$tm"
+	fi
+	if [ -n "$bold" ] || [ -n "$s" ]; then console pen "$ink" "$on" bold; else console pen "$ink" "$on"; fi
+	t := msg_cut "$nm" "$nw"
+	console put -p "w$id" "$r" 8 "$t"
+	if [ -n "$badge" ]; then
+		nw=$((nw - ${#badge} - 1))
+		console pen "$DT_SELINK" "$DT_ACTIVE" bold
+		console put -p "w$id" $((r + 1)) $((lw - ${#badge})) "$badge"
+		console pen "$DT_INK" "$on"
+	else
+		console pen "$DT_SOFT" "$on"
+	fi
+	t := msg_fit "$l2" "$nw"
+	console put -p "w$id" $((r + 1)) 8 "$t"
+	dt_wreg "$id" "$r" 1 "$lw" "room:$i"
+	dt_wreg "$id" $((r + 1)) 1 "$lw" "room:$i"
+}
+
+# The name of room RID, as the rooms were read.
+fn msg_roomname(int id, rid) {
+	local i n=${MG[$id]["n"]:-0} nm=
+
+	for ((i = 0; i < n; i++)); do
+		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then nm=${MGR[$id][$i]["name"]}; break; fi
+	done
+	[ -n "$nm" ] || nm := mxs_plain "$rid"
+	ret "$nm"
+}
