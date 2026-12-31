@@ -18,7 +18,9 @@
 #   rooms.db   a row a room: its number, id, display name, encryption flag, the
 #              original position to page back from, and the legacy back column
 #   titles     two JSON lines, replaced together. Readers need only the first
-#              (direct flag and peer by room). Sync merges state and summary
+#              (direct flag, peer and twins by room: twins are the members shown by
+#              the same name as another, ids with a space round each, one space when
+#              there are none, and missing in a room kept before them; see mxs_title). Sync merges state and summary
 #              changes into the second. A missing file asks for fresh state.
 #   people.db  a row a person: a number, the Matrix id and the display name (empty
 #              when the person has none: then the row holds the id and nothing
@@ -168,7 +170,9 @@
 #                           ("read", "read later" or "error STATUS WHY")
 #   mxs_typing DIR RID ON   say the account is writing in the room (ON 1) or has stopped
 #                           (ON 0); mxs_typing_job as a job ("typed" or "error STATUS WHY")
-#   mxs_who UID             the name the person goes by, or the id when none
+#   mxs_who UID [RID]       the name the person goes by, or the id when none; with RID (a room,
+#                           or * for everyone the store knows) a namesake there is told apart:
+#                           `Bo (@bo:server)`
 #   mxs_sync_job DIR [RID]  mxs_sync_once as a job says it: one line, "synced" or
 #                           "error STATUS WHY", and the same status
 #   mxs_send DIR RID KEY TEXT [REPLY [THREAD]]
@@ -270,7 +274,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.10.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.11.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -1395,6 +1399,35 @@ fn mxs_hear(raw) {
 	done
 }
 
+# mxs_twins RID: who is shown by the same name as another member of the room (ticket 21306):
+# their ids, a space round each, in MXS_CHATS[RID][twins], which the readers have (mxs_who). The
+# name compared is the one drawn (mxs_who), of those who are in the room or asked into it. It
+# changes nothing else of the room: mxs_title calls it, and so does a sync for a room kept before
+# namesakes were, whose title is left as it was kept.
+fn mxs_twins(rid) {
+	local u nm was tw=" "
+	local -A shown
+
+	for u in "${!MXS_TITLES["room"]["$rid"]["member"][@]}"; do
+		case ${MXS_TITLES["room"]["$rid"]["member"]["$u"]-} in
+		join | invite) ;;
+		*) continue ;;
+		esac
+		nm := mxs_who "$u"
+		if [ -n "${shown["$nm"]+x}" ]; then
+			was=${shown["$nm"]}
+			[ -z "$was" ] || tw+="$was "
+			shown["$nm"]=
+			tw+="$u "
+		else
+			shown["$nm"]=$u
+		fi
+	done
+	# none is one space, never empty: a room worked out with no namesakes is told from one never
+	# worked out (mxs_pull), and " ID " is in it for nobody
+	MXS_CHATS["$rid"]["twins"]=$tw
+}
+
 # The title in rooms.db is also the search index. Keep its inputs separately:
 # an incremental sync may change just one of them. Heroes come first in the
 # order chosen by the server. Members fill in when there is no summary.
@@ -1404,6 +1437,7 @@ fn mxs_title(rid) {
 	local -a heroes
 	local -A seen
 
+	mxs_twins "$rid"
 	title=${MXS_TITLES["room"]["$rid"]["name"]-}
 	[ -n "$title" ] || title=${MXS_TITLES["room"]["$rid"]["alias"]-}
 	if [ -z "$title" ]; then
@@ -1824,12 +1858,14 @@ fn mxs_pull() {
 	local raw since= st id rid t src i k type out uid nm due=0 ev av
 	local seed= data key status titles chats tag_data tags_dirty=0
 	local presence_loaded=0 presence_dirty=0
-	local timeline
-	local -A rooms J want MB changed
+	local timeline drew twinsnew=0
+	local -A rooms J want MB changed drawn
 
 	mxs_account_read "$MXS_DIR" || return 1
 	mxs_people_names || return 1
 	mxs_extras || return 1
+	# how each person is drawn before this sync, to find whose name it changes (after the names are kept)
+	for uid in "${!MXS_NAME[@]}"; do drawn["$uid"]=${MXS_NAME["$uid"]}; done
 	mxs_once events mxs_clean_events || return 1
 	[ ! -f "$MXS_DIR/names-due" ] || due=1
 	# a store that has kept no pictures yet asks every room for its members, once
@@ -2036,14 +2072,34 @@ fn mxs_pull() {
 		MXS_NAME["$uid"]=${MXS_NEWNAME["$uid"]}
 	done
 	mxs_avatars_keep || return 1
+	# A person is drawn by one name in every room (mxs_who), so a name this sync changed, or gave
+	# someone for the first time, through any room changes who is a namesake in every room they are
+	# in: those rooms are worked out again too, not only the rooms the sync named (ticket 21306).
+	for uid in "${!MXS_NAME[@]}"; do
+		drew=${drawn["$uid"]-}
+		if [ -n "${drawn["$uid"]+x}" ] && [ "$drew" = "${MXS_NAME["$uid"]}" ]; then continue; fi
+		for rid in "${!MXS_RID[@]}"; do
+			[ -n "${MXS_TITLES["room"]["$rid"]["member"]["$uid"]+x}" ] || continue
+			changed["$rid"]=1
+		done
+	done
+	# A room kept before namesakes were (ticket 21306) has no twins at all, which is not the same as
+	# twins worked out with nobody in them (one space, mxs_title): it is worked out once, from the
+	# members and names already kept, by this sync however quiet it is. Only that: its title is left
+	# as it was kept (mxs_twins), unless the sync names the room, when mxs_title makes both again.
 	for rid in "${!changed[@]}"; do
 		[ -n "${MXS_RID["$rid"]+x}" ] || continue
 		mxs_title "$rid" || { mxs_fail "mxstore: a room title could not be kept"; return 1; }
 	done
+	for rid in "${!MXS_RID[@]}"; do
+		[ -z "${MXS_CHATS["$rid"]["twins"]+x}" ] || continue
+		mxs_twins "$rid"
+		twinsnew=1
+	done
 	# flush first; the caller saves how far it came only after this
 	mxs_flush || return 1
 	mxs_history_save || return 1
-	if [ "${#changed[@]}" -gt 0 ] || [ ! -s "$MXS_DIR/titles" ] || [ -n "${J["account_data"]["events"]+x}" ]; then
+	if [ "${#changed[@]}" -gt 0 ] || [ "$twinsnew" = 1 ] || [ ! -s "$MXS_DIR/titles" ] || [ -n "${J["account_data"]["events"]+x}" ]; then
 		MXS_TITLES["version"]=1
 		MXS_CHATS["version"]=1
 		chats := json emit MXS_CHATS || return 1
@@ -2125,12 +2181,17 @@ fn mxs_room(rid) {
 	fi
 }
 
-# mxs_who UID: the name the person goes by, in RET; when they have none, the part of the id
-# before the colon (`name` of `@name:server`), not the whole id, which stays in UID for
+# mxs_who UID [RID]: the name the person goes by, in RET; when they have none, the part of the
+# id before the colon (`name` of `@name:server`), not the whole id, which stays in UID for
 # whoever points at the name. A name is a stranger's text: it is one line, with no control
 # character (mxs_plain), wherever it is drawn.
-fn mxs_who(uid) {
-	local nm=${MXS_NAME["$uid"]-}
+# Two people of one name are told apart as the Matrix specification asks a client to (ticket
+# 21306): the name, then the whole id in brackets, `Bo (@bo:server)`. With RID, when another
+# member of room RID is shown by the same name (MXS_CHATS[RID][twins], which the sync keeps,
+# mxs_title); with RID `*`, when another person the store knows is (for what is said outside a
+# room: a search's reading of a name). Without RID, the name alone.
+fn mxs_who(uid, rid = "") {
+	local nm=${MXS_NAME["$uid"]-} k x
 
 	if [ -z "$nm" ]; then
 		nm=${uid#@}
@@ -2138,6 +2199,19 @@ fn mxs_who(uid) {
 		[ -n "$nm" ] || nm=$uid
 	fi
 	nm := mxs_plain "$nm"
+	if [ "$rid" = "*" ]; then
+		for k in "${!MXS_NAME[@]}"; do
+			[ "$k" != "$uid" ] || continue
+			x := mxs_who "$k"
+			if [ "$x" = "$nm" ]; then
+				nm := mxs_plain "$nm ($uid)"
+				break
+			fi
+		done
+	elif [ -n "$rid" ]; then
+		x=${MXS_CHATS["$rid"]["twins"]-}
+		if [[ $x == *" $uid "* ]]; then nm := mxs_plain "$nm ($uid)"; fi
+	fi
 	ret "$nm"
 }
 
@@ -2170,7 +2244,7 @@ fn mxs_rooms() {
 				body=${MXS_MSGS[0]["body"]}
 				eid=${MXS_MSGS[0]["eid"]}
 				from=$sender
-				who := mxs_who "$sender"
+				who := mxs_who "$sender" "$rid"
 				# the newest message is the account's own, or the one it has read to: nothing
 				# is unread, and the room's messages are not read once more to count
 				if mxs_readpos "$rid"; then
@@ -2286,7 +2360,7 @@ fn mxs_typers(rid, int now) {
 		st=$t
 		if (( now - st > MXS_TYPING_TTL )); then continue; fi
 		if [ "$u" = "${MXS_ME-}" ]; then continue; fi
-		u := mxs_who "$u"
+		u := mxs_who "$u" "$rid"
 		u := mxs_plain "$u"
 		MXS_TYPERS[$MXS_NTYPE]=$u
 		MXS_NTYPE=$((MXS_NTYPE + 1))

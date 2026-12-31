@@ -133,7 +133,7 @@
 
 strict
 
-app messenger "Matrix chat, an early version: every message kept on this computer" 0.10.0
+app messenger "Matrix chat, an early version: every message kept on this computer" 0.11.0
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: control-panel/messengerset.hibr
@@ -268,7 +268,7 @@ MSG_AH=
 # row above the box offers (the one place that says which).
 MSG_EMOJIS=("👍" "😄" "🎉" "👀" "✅" "🙏")
 # What a row of MGM holds, as msg_keep moves rows about.
-MSG_FIELDS=(who time eid qwho qbody reply body form n ts ind furi fname fsize ftype fw fh uid av)
+MSG_FIELDS=(who nm rid time eid qwho qbody reply body form n ts ind furi fname fsize ftype fw fh uid av)
 # How far a thread's messages are drawn in from the room's, in columns.
 MSG_INDENT=3
 
@@ -528,7 +528,10 @@ fn msg_menu_person(int id) {
 	pk := msg_pickidx "$id"
 	who=${MGM[$id][$pk]["who"]-}
 	uid=${MGM[$id][$pk]["uid"]-}
+	# their messages are searched for by their name, or by their whole address when another in
+	# the room has the same name (ticket 21306): the search reads either as the person
 	MG[$id]["ctxwho"]=$who
+	if [ -n "$uid" ] && [ "$who" != "${MGM[$id][$pk]["nm"]-$who}" ]; then MG[$id]["ctxwho"]=$uid; fi
 	dt_menu "Person"
 	dt_dim "${uid:-$who}"
 	dt_sep
@@ -1376,11 +1379,15 @@ fn msg_keep(int id) {
 # (looked up in MGAT, which maps event ids to places in MXS_MSGS), and IND, 1 for a
 # message of the thread that is open.
 fn msg_keeprow(int id, int dst, int j, ind) {
-	local who tm body q
+	local who tm body q rid=${MXS_MSGS[$j]["room"]-}
 
-	who := mxs_who "${MXS_MSGS[$j]["sender"]}"
+	# the name, told apart from a namesake in the room (ticket 21306); nm is the name alone, for
+	# the initials, and rid the room, for the names of who reacted
+	who := mxs_who "${MXS_MSGS[$j]["sender"]}" "$rid"
 	tm := msg_when "${MXS_MSGS[$j]["ts"]}"
 	MGM[$id][$dst]["who"]=$who
+	MGM[$id][$dst]["nm"] := mxs_who "${MXS_MSGS[$j]["sender"]}"
+	MGM[$id][$dst]["rid"]=$rid
 	MGM[$id][$dst]["time"]=$tm
 	body=${MXS_MSGS[$j]["body"]}
 	q=${MXS_MSGS[$j]["reply"]}
@@ -1391,7 +1398,7 @@ fn msg_keeprow(int id, int dst, int j, ind) {
 	if [ -n "$q" ]; then
 		body := msg_unquote "$body"
 		if [ -n "${MGAT["$q"]+x}" ]; then
-			MGM[$id][$dst]["qwho"] := mxs_who "${MXS_MSGS[${MGAT["$q"]}]["sender"]}"
+			MGM[$id][$dst]["qwho"] := mxs_who "${MXS_MSGS[${MGAT["$q"]}]["sender"]}" "$rid"
 			MGM[$id][$dst]["qbody"]=${MXS_MSGS[${MGAT["$q"]}]["body"]}
 		fi
 	fi
@@ -1440,7 +1447,7 @@ fn msg_decorate(int id) {
 		e=${MGM[$id][$j]["eid"]}
 		if [ -n "${MXS_TC["$e"]+x}" ]; then
 			MGM[$id][$j]["tc"]=${MXS_TC["$e"]}
-			MGM[$id][$j]["tl"] := mxs_who "${MXS_TL["$e"]-}"
+			MGM[$id][$j]["tl"] := mxs_who "${MXS_TL["$e"]-}" "$rid"
 		fi
 		[ -n "${MXS_RO["$e"]+x}" ] || continue
 		ks=()
@@ -1949,7 +1956,7 @@ fn msg_rxwidth(int id, int m, rxm) {
 			# as msg_rxnames writes them: the names with a comma between, and air after each emoji's
 			s=$((s + lw + 3))
 			for ((i = 0; i < n; i++)); do
-				nm := mxs_who "${f[$((i + 2))]}"
+				nm := mxs_who "${f[$((i + 2))]}" "${MGM[$id][$m]["rid"]-}"
 				lw := str width "$nm"
 				s=$((s + lw))
 				(( i == 0 )) || s=$((s + 2))
@@ -2254,7 +2261,7 @@ fn msg_rxnames(int id, int r, int x0, int rw, int m) {
 		shown=0
 		for ((i = 0; i < n; i++)); do
 			u=${f[$((i + 2))]}
-			nm := mxs_who "$u"
+			nm := mxs_who "$u" "${MGM[$id][$m]["rid"]-}"
 			cand="$t${t:+, }$nm"
 			need := str width "$cand"
 			if (( i + 1 < n )); then need=$((need + 5)); fi
@@ -3019,11 +3026,25 @@ fn msg_regline(int id, int r, int k, int x0, int rw) {
 		dt_wreg "$id" "$r" "$x0" "$rw" "who:$m"
 	elif [ "$kd" = H ]; then
 		# the line with a person's name: a click chooses the message as any other row of it does,
-		# and a right click asks what can be done with that person
+		# and a right click asks what can be done with that person; the pointer resting on it shows
+		# their whole address, as the desktop shows a tooltip (ticket 21306)
 		dt_wreg "$id" "$r" "$x0" "$rw" "per:$m"
+		msg_whotip "$id" "per:$m" "${MGM[$id][$m]["uid"]-}"
 	else
 		dt_wreg "$id" "$r" "$x0" "$rw" "msg:$m"
 	fi
+}
+
+# The whole address of person UID (a stranger's text, made plain), as the tooltip of the region
+# TAG of window ID: the desktop's own (dt_tip), which follows Control Panel > Mouse > Tooltips.
+fn msg_whotip(int id, tag, uid) {
+	local t
+
+	[ -n "$uid" ] || return 0
+	# a desktop older than its tooltips has none to give
+	command -v dt_tip > /dev/null || return 0
+	t := mxs_plain "$uid"
+	dt_tip "$id" "$tag" "$t"
 }
 
 # Line K of the open room at row R, as msg_layout laid it out with blocks (ticket 19801, the
@@ -3058,6 +3079,14 @@ fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) 
 			who := msg_cut "$who" $((rw - ${#tm} - 2))
 			console pen "$DT_INK" "$DT_FACE" bold
 			console put -p "w$id" "$r" "$x0" "$who"
+			# a namesake's address after their name is quieter than the name, as Mail draws an
+			# address after a sender's name (ticket 21306)
+			x=
+			[ -z "$m" ] || x=${MGM[$id][$m]["nm"]-}
+			if [ -n "$x" ] && [[ $who == "$x ("* ]]; then
+				console pen "$DT_SOFT" "$DT_FACE"
+				console put -p "w$id" "$r" $((x0 + ${#x})) "${who:${#x}}"
+			fi
 			console pen "$DT_SOFT" "$DT_FACE"
 			console put -p "w$id" "$r" $((x0 + ${#who} + 2)) "$tm"
 		fi
@@ -3065,7 +3094,7 @@ fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) 
 		# pixels are drawn and the row under it is in view too
 		if [ -n "$m" ] && [ -n "${MGL[$id][$k]["a"]-}" ]; then
 			if (( k - MSG_AV_ROWS + 1 >= off )) || ! msg_pixels; then
-				msg_avatar "$id" "$r" "$x0b" "${MGM[$id][$m]["uid"]}" "${MGM[$id][$m]["who"]}" "${MGM[$id][$m]["av"]-}"
+				msg_avatar "$id" "$r" "$x0b" "${MGM[$id][$m]["uid"]}" "${MGM[$id][$m]["nm"]-${MGM[$id][$m]["who"]}}" "${MGM[$id][$m]["av"]-}"
 			fi
 		fi
 		;;
@@ -3647,7 +3676,8 @@ fn msg_sq_read(int id, q) {
 		nm=${MXS_READ["$k"]["word"]-}
 		x=${MXS_READ["$k"]["value"]-}
 		case ${MXS_READ["$k"]["kind"]-} in
-		person) nm := mxs_who "$x" ;;
+		# a person read from the field: told apart from anyone of the same name (ticket 21306)
+		person) nm := mxs_who "$x" "*" ;;
 		room)
 			mxs_room "$x" || :
 			c=${MXS_INFO["name"]-}
@@ -3666,7 +3696,7 @@ fn msg_sq_read(int id, q) {
 				mxs_room "$x" || :
 				c=${MXS_INFO["name"]-}
 				;;
-			*) c := mxs_who "$x" ;;
+			*) c := mxs_who "$x" "*" ;;
 			esac
 			names+="${names:+ or }$c"
 		done
@@ -3729,7 +3759,7 @@ fn msg_sq_call(int id) {
 	for ((j = 0; j < MXS_NM; j++)); do
 		k=$((nh + j))
 		rid=${MXS_MSGS[$j]["room"]}
-		who := mxs_who "${MXS_MSGS[$j]["sender"]}"
+		who := mxs_who "${MXS_MSGS[$j]["sender"]}" "$rid"
 		tm := msg_when "${MXS_MSGS[$j]["ts"]}"
 		MGH[$id][$k]["rid"]=$rid
 		MGH[$id][$k]["room"] := msg_roomname "$id" "$rid"
@@ -3790,13 +3820,13 @@ fn msg_sq_ctx(int id) {
 		if (( at >= 0 )); then
 			p=$((at + 1))
 			if (( p < MXS_NM )); then
-				who := mxs_who "${MXS_MSGS[$p]["sender"]}"
+				who := mxs_who "${MXS_MSGS[$p]["sender"]}" "${MGH[$id][$i]["rid"]}"
 				t := msg_oneline "$p"
 				MGH[$id][$i]["pre"]="$who: $t"
 			fi
 			p=$((at - 1))
 			if (( p >= 0 )); then
-				who := mxs_who "${MXS_MSGS[$p]["sender"]}"
+				who := mxs_who "${MXS_MSGS[$p]["sender"]}" "${MGH[$id][$i]["rid"]}"
 				t := msg_oneline "$p"
 				MGH[$id][$i]["post"]="$who: $t"
 			fi
