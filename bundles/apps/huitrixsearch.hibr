@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixsearch "Messenger. Search and hits." 0.1.0
+app huitrixsearch "huitrix. Search and hits." 0.1.1
 
 # --- the search -------------------------------------------------------------
 #

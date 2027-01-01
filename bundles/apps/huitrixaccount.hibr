@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixaccount "Messenger. Sign-in, sync, notifications and shared utilities." 0.1.0
+app huitrixaccount "huitrix. Sign-in, sync, notifications and shared utilities." 0.1.1
 
 # The account's folder.
 fn msg_dir() { ret "${XDG_DATA_HOME:-$HOME/.local/share}/hibr/huitrix/main"; }
@@ -97,9 +97,9 @@ fn msg_enter(int id) {
 
 # --- the sign in form -------------------------------------------------------
 
-# The first thing anybody sees of Messenger (ticket 19807): the form as one block of its own
+# The first thing anybody sees of huitrix (ticket 19807): the form as one block of its own
 # (DT_CARD) in the middle of the window, with room around it, as the conversation's blocks are
-# drawn. In it, the heading and what Messenger is for, the desktop's three fields with their labels
+# drawn. In it, the heading and what huitrix is for, the desktop's three fields with their labels
 # beside them, as its dialogs have them, what to type, the certificate chosen, what is happening or
 # went wrong (a line a row), and the buttons. Where the window is too low for the block to stand
 # free it starts at the top. Where each field starts is kept (MG fx), for a click to place its cursor.
@@ -231,7 +231,7 @@ fn msg_do(int id) {
 fn msg_signinjob() {
 	local st=0
 
-	mxs_signin "$MSG_DIR" "$MSG_SERVER" "$MSG_CA" "$MSG_USER" "$MSG_PASS" "Messenger on hibr" || st=$?
+	mxs_signin "$MSG_DIR" "$MSG_SERVER" "$MSG_CA" "$MSG_USER" "$MSG_PASS" "huitrix on hibr" || st=$?
 	if [ "$st" = 0 ]; then
 		echo "signed"
 	elif [ "${MXC_CODE-}" = CERTIFICATE ]; then
@@ -477,9 +477,9 @@ fn msg_notify() {
 			if command -v dt_notifyfrom > /dev/null; then
 				# a 1:1 is called by the other person, so "WHO in ROOM" would say the name twice
 				if [ "${MXS_ROOMS[$i]["direct"]-0}" = 1 ]; then
-					dt_notifyfrom "Messenger" "$who: $body" msg_show "$rid"
+					dt_notifyfrom "huitrix" "$who: $body" msg_show "$rid"
 				else
-					dt_notifyfrom "Messenger" "$who in $nm: $body" msg_show "$rid"
+					dt_notifyfrom "huitrix" "$who in $nm: $body" msg_show "$rid"
 				fi
 			fi
 		fi
@@ -493,7 +493,7 @@ fn msg_show(rid = "") {
 	local i id=$MSG_WINDOW
 
 	if [ -z "$id" ]; then
-		dt_launch messenger "$rid"
+		dt_launch huitrix "$rid"
 		return 0
 	fi
 	dt_raise "$id"

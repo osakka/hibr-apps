@@ -267,6 +267,78 @@
         }
       ]
     },
+    "apps/huitrix": {
+      "title": "huitrix",
+      "version": "0.11.2",
+      "kind": "apps",
+      "bundle": "bundles/apps/Internet/huitrix.hibr",
+      "sha256": "066d85849402abf60e69ca5bd329439c5e7807e013bed4469c1a9999340fbb39",
+      "about": "huitrix, an early version: Matrix chat saved here\n\na Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "huitrix",
+      "hibr": "0.99.635",
+      "modules": "db bytes fetch html",
+      "needs": "lib/mxstore",
+      "replaces": "apps/messenger",
+      "dir": "Internet",
+      "parts": [
+        {
+          "kind": "apps",
+          "as": "huitrixcommands.hibr",
+          "path": "bundles/apps/huitrixcommands.hibr",
+          "sha256": "c04b9209743c21f1f1bcdf8a4f1a702d1a6a82ce76744fde99006e0ff602bec7"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixaccount.hibr",
+          "path": "bundles/apps/huitrixaccount.hibr",
+          "sha256": "f9f3322a87fc325427ec98aaca0f96388debe2dbeb6719d5faf49b241c00f6cb"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixlist.hibr",
+          "path": "bundles/apps/huitrixlist.hibr",
+          "sha256": "437bdb5c5a108a7ecc5a8e1eb4dd1726e753940804bc992f6f0cec86f7c1fd68"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixroom.hibr",
+          "path": "bundles/apps/huitrixroom.hibr",
+          "sha256": "ac8cef92a545c4731fac957560dfe5fc4c4afa4d22a4a92039976d72caf4cece"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixreact.hibr",
+          "path": "bundles/apps/huitrixreact.hibr",
+          "sha256": "e0646a26ffe11ff7a3a84d289c04aafbb5cade0d83e64ae7b08e302260622c71"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixbox.hibr",
+          "path": "bundles/apps/huitrixbox.hibr",
+          "sha256": "9f121135e8b69243f82a80d296a17ff36e2840a5d2562333a07cfafd05bf26b6"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixfiles.hibr",
+          "path": "bundles/apps/huitrixfiles.hibr",
+          "sha256": "5978689f80dc048b0ad87b27b3a2f3fda819c07169062c32b53bacf4f837d67e"
+        },
+        {
+          "kind": "apps",
+          "as": "huitrixsearch.hibr",
+          "path": "bundles/apps/huitrixsearch.hibr",
+          "sha256": "a0f97c50094d483b68b42967d70cff198470bc8ab52cf46ab2692d5dfdb8b8a8"
+        },
+        {
+          "kind": "control-panel",
+          "as": "huitrixset.hibr",
+          "path": "bundles/control-panel/huitrixset.hibr",
+          "sha256": "a5d03699b20f08a41c373fef53c6c59ebae2f2e83e372679decb4a1b8408d535"
+        }
+      ]
+    },
     "apps/mail": {
       "title": "Mail",
       "version": "2.5.10",
@@ -308,49 +380,49 @@
           "kind": "apps",
           "as": "huitrixcommands.hibr",
           "path": "bundles/apps/huitrixcommands.hibr",
-          "sha256": "74e758a62e37ce2eb3baaadb00b14693bb34e03a19fa2261978d8acf12c0557b"
+          "sha256": "c04b9209743c21f1f1bcdf8a4f1a702d1a6a82ce76744fde99006e0ff602bec7"
         },
         {
           "kind": "apps",
           "as": "huitrixaccount.hibr",
           "path": "bundles/apps/huitrixaccount.hibr",
-          "sha256": "bab871205a0be10ffafeab5e9e3377188060359a03d4f3ff0e7dd5d25b62c57e"
+          "sha256": "f9f3322a87fc325427ec98aaca0f96388debe2dbeb6719d5faf49b241c00f6cb"
         },
         {
           "kind": "apps",
           "as": "huitrixlist.hibr",
           "path": "bundles/apps/huitrixlist.hibr",
-          "sha256": "f08737ceda0631db31969baf26dba5ce2014b67e59d82556e5ed5cfefd9af541"
+          "sha256": "437bdb5c5a108a7ecc5a8e1eb4dd1726e753940804bc992f6f0cec86f7c1fd68"
         },
         {
           "kind": "apps",
           "as": "huitrixroom.hibr",
           "path": "bundles/apps/huitrixroom.hibr",
-          "sha256": "28b1a943bdd171d3379d771e3037d4643b5f96ad57b2ea317be7903b52ada007"
+          "sha256": "ac8cef92a545c4731fac957560dfe5fc4c4afa4d22a4a92039976d72caf4cece"
         },
         {
           "kind": "apps",
           "as": "huitrixreact.hibr",
           "path": "bundles/apps/huitrixreact.hibr",
-          "sha256": "331d4f1e9f813ab57cf3fe169006c0b74f33aa2ea22912152b99e6f110419c54"
+          "sha256": "e0646a26ffe11ff7a3a84d289c04aafbb5cade0d83e64ae7b08e302260622c71"
         },
         {
           "kind": "apps",
           "as": "huitrixbox.hibr",
           "path": "bundles/apps/huitrixbox.hibr",
-          "sha256": "36a6cf0ddd7cc271ee65e24f30420fbdca3dfcb00664bdd1afce297eb3c8dd2f"
+          "sha256": "9f121135e8b69243f82a80d296a17ff36e2840a5d2562333a07cfafd05bf26b6"
         },
         {
           "kind": "apps",
           "as": "huitrixfiles.hibr",
           "path": "bundles/apps/huitrixfiles.hibr",
-          "sha256": "a5b37b450e3b7f8e574606cd59debd40ce83529f22579cf484fd37315dbaedd4"
+          "sha256": "5978689f80dc048b0ad87b27b3a2f3fda819c07169062c32b53bacf4f837d67e"
         },
         {
           "kind": "apps",
           "as": "huitrixsearch.hibr",
           "path": "bundles/apps/huitrixsearch.hibr",
-          "sha256": "051c8dad837102e8d37cd147ab33c2eef81d67645a530ba1888c6710088e5c2d"
+          "sha256": "a0f97c50094d483b68b42967d70cff198470bc8ab52cf46ab2692d5dfdb8b8a8"
         },
         {
           "kind": "control-panel",
@@ -1826,10 +1898,10 @@
     },
     "lib/mxstore": {
       "title": "mxstore",
-      "version": "0.11.0",
+      "version": "0.11.1",
       "kind": "lib",
       "bundle": "bundles/lib/mxstore.hibr",
-      "sha256": "6a297c4da5ce4c0fd83e68882710f9a18d47df83859b29375668868a60fa6d92",
+      "sha256": "409824ef85fca8d137792c6867617c40f06c4a115494f551195d8334c3452deb",
       "about": "The store of huitrix: rooms, people and messages kept on the computer\n\nthe store of huitrix: one account's rooms, people and messages kept on the computer, and the sync that brings them. A library (kind `lib`), built to docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md section 2, on lib/mxc.hibr (the one Matrix library) and hibr's `db`. It has nothing of Worca in it.\n\nAn account's folder DIR holds:   account    the server, the user, the device and the token: mode 0600, never              on a command line, in the store or in a log. The password is              never kept.   since      where the last sync came to (what mxc_sync gave as next_batch)   presence   last known states by user ID, replaced atomically on changes   msgs.db    a row a message, or a row a piece of one (see below)   rooms.db   a row a room: its number, id, display name, encryption flag, the              original position to page back from, and the legacy back column   titles     two JSON lines, replaced together. Readers need only the first              (direct flag, peer and twins by room: twins are the members shown by              the same name as another, ids with a space round each, one space when              there are none, and missing in a room kept before them; see mxs_title). Sync merges state and summary              changes into the second. A missing file asks for fresh state.   people.db  a row a person: a number, the Matrix id and the display name (empty              when the person has none: then the row holds the id and nothing              else). One name a person, the one they go by; no per-room names.              A store made before names were kept has no name column: the              next sync makes the file again with it (see mxs_people_names)              and asks every room for its members, once.   names-due  there while that is still to do; the sync takes it away after it              has kept the names   threads.db a row a message that belongs to a thread: n (the message's number              in msgs.db), room and root (the event id of the thread's first              message). The message itself stays in msgs.db like any other, so              the search finds it; the room's own reader leaves it out (see              mxs_range). A store made before threads were kept has no such              file: the next sync or send makes it (mxs_extras). The messages              kept before that are not in it, and stay in the room as they              were: a message kept once is never read again.   reacts.db  a row a reaction: room, ts, sender (a person's number), target              (the event id reacted to), key (the emoji) and eid (the reaction's              own event id, by which it is kept once). Made as threads.db is.   files.db   a row a message that is a file (an m.file, m.image, m.audio or m.video              with an mxc:// address): n (the message's number in msgs.db), room, uri,              name, size, type, w and h (0 when the message has none). Made as threads.db              is, beside msgs.db, whose rows and columns are as they were; a store made              before files were kept has none, and its files stay plain messages. The              message's text in msgs.db is the file's name (one line, no control              character: a name is a stranger's text), and a caption after it, so that the              search finds a file by the words of its name. The readers give each file              message its uri, name, size, type, w and h in MXS_MSGS (see mxs_range).   forms.db   a row a piece of the form a message came in (ticket 15966): n (the message's              number in msgs.db), room (as in msgs.db, so that a room's forms are read by a              query on its room), pos (the character where the piece begins) and txt (MXS_WIDTH              bytes at most), for a message whose content has `formatted_body` in the format              org.matrix.custom.html. The pieces join into the stranger's HTML exactly, without              overlap. It is only kept, never read for its words: the search finds the words of              `body` in msgs.db, and the form is drawn by mxs_render. Made as threads.db is,              beside msgs.db, whose rows and columns are as they were; a message kept before              this has no form and shows its `body` as it did.   avatars    the picture each person has on the server: a line a person, USER TAB ADDRESS,              the address a plain mxc:// one (mxs_avuri; a stranger's text that is not one is              never kept). No table, as typing is none: it is small, read whole when the              store is opened (mxs_avatar says one) and written whole, and moved into place,              by the sync that brought a change (mxs_avatars_keep). A person who has none, or              who took theirs away, has no line. It is made by the first sync after it was              missing, which also asks every room for its members, once, as names-due does.   typing     who is writing: a line a person, ROOM TAB USER TAB SECONDS (the time it was              heard, in seconds). A sync that says who is writing in a room says all of              them, so it replaces the room's lines. Written whole, by the sync, and              moved into place: a reader never sees half of it. It is no table: it              changes every few seconds and says nothing the store must keep.   tags       JSON snapshot of room tags, the category event, whether the              initial sync was seen and any interrupted rename (ADR 0002).   reads      where the account has read to: a line a room, ROOM TAB EVENT TAB MS (the              time of the receipt). It is the server's position: a sync that brings the              account's own receipt (from this device or another) replaces the room's              line, and so does mxs_markread. Written as typing is.   done-NAME  empty mark left by mxs_once after a one-time upgrade. The              first sync removes duplicate messages and reactions from              older stores before setting done-events. Search reads the              surviving message rows directly. done-history marks the new ordering.   before-history/  pre-upgrade message files and sync position, set aside once   history    atomic JSON checkpoint. b and f map rooms to backward and forward              cursors. Empty means finished unless refused. wait is the server's              retry time in milliseconds. A gap is durable before since advances.   lock/      made by the sync that holds the store; only it writes",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -2165,6 +2237,22 @@
       "hibr": "0.99.613",
       "modules": "web",
       "needs": "lib/webcfg",
+      "dir": "Internet"
+    },
+    "huitrix": {
+      "title": "huitrix",
+      "version": "0.11.2",
+      "kind": "apps",
+      "bundle": "bundles/apps/Internet/huitrix.hibr",
+      "sha256": "066d85849402abf60e69ca5bd329439c5e7807e013bed4469c1a9999340fbb39",
+      "about": "huitrix, an early version: Matrix chat saved here\n\na Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
+      "licence": "LGPL-3.0-or-later",
+      "author": "",
+      "name": "huitrix",
+      "hibr": "0.99.635",
+      "modules": "db bytes fetch html",
+      "needs": "lib/mxstore",
+      "replaces": "apps/messenger",
       "dir": "Internet"
     },
     "mail": {
@@ -2956,10 +3044,10 @@
     },
     "mxstore": {
       "title": "mxstore",
-      "version": "0.11.0",
+      "version": "0.11.1",
       "kind": "lib",
       "bundle": "bundles/lib/mxstore.hibr",
-      "sha256": "6a297c4da5ce4c0fd83e68882710f9a18d47df83859b29375668868a60fa6d92",
+      "sha256": "409824ef85fca8d137792c6867617c40f06c4a115494f551195d8334c3452deb",
       "about": "The store of huitrix: rooms, people and messages kept on the computer\n\nthe store of huitrix: one account's rooms, people and messages kept on the computer, and the sync that brings them. A library (kind `lib`), built to docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md section 2, on lib/mxc.hibr (the one Matrix library) and hibr's `db`. It has nothing of Worca in it.\n\nAn account's folder DIR holds:   account    the server, the user, the device and the token: mode 0600, never              on a command line, in the store or in a log. The password is              never kept.   since      where the last sync came to (what mxc_sync gave as next_batch)   presence   last known states by user ID, replaced atomically on changes   msgs.db    a row a message, or a row a piece of one (see below)   rooms.db   a row a room: its number, id, display name, encryption flag, the              original position to page back from, and the legacy back column   titles     two JSON lines, replaced together. Readers need only the first              (direct flag, peer and twins by room: twins are the members shown by              the same name as another, ids with a space round each, one space when              there are none, and missing in a room kept before them; see mxs_title). Sync merges state and summary              changes into the second. A missing file asks for fresh state.   people.db  a row a person: a number, the Matrix id and the display name (empty              when the person has none: then the row holds the id and nothing              else). One name a person, the one they go by; no per-room names.              A store made before names were kept has no name column: the              next sync makes the file again with it (see mxs_people_names)              and asks every room for its members, once.   names-due  there while that is still to do; the sync takes it away after it              has kept the names   threads.db a row a message that belongs to a thread: n (the message's number              in msgs.db), room and root (the event id of the thread's first              message). The message itself stays in msgs.db like any other, so              the search finds it; the room's own reader leaves it out (see              mxs_range). A store made before threads were kept has no such              file: the next sync or send makes it (mxs_extras). The messages              kept before that are not in it, and stay in the room as they              were: a message kept once is never read again.   reacts.db  a row a reaction: room, ts, sender (a person's number), target              (the event id reacted to), key (the emoji) and eid (the reaction's              own event id, by which it is kept once). Made as threads.db is.   files.db   a row a message that is a file (an m.file, m.image, m.audio or m.video              with an mxc:// address): n (the message's number in msgs.db), room, uri,              name, size, type, w and h (0 when the message has none). Made as threads.db              is, beside msgs.db, whose rows and columns are as they were; a store made              before files were kept has none, and its files stay plain messages. The              message's text in msgs.db is the file's name (one line, no control              character: a name is a stranger's text), and a caption after it, so that the              search finds a file by the words of its name. The readers give each file              message its uri, name, size, type, w and h in MXS_MSGS (see mxs_range).   forms.db   a row a piece of the form a message came in (ticket 15966): n (the message's              number in msgs.db), room (as in msgs.db, so that a room's forms are read by a              query on its room), pos (the character where the piece begins) and txt (MXS_WIDTH              bytes at most), for a message whose content has `formatted_body` in the format              org.matrix.custom.html. The pieces join into the stranger's HTML exactly, without              overlap. It is only kept, never read for its words: the search finds the words of              `body` in msgs.db, and the form is drawn by mxs_render. Made as threads.db is,              beside msgs.db, whose rows and columns are as they were; a message kept before              this has no form and shows its `body` as it did.   avatars    the picture each person has on the server: a line a person, USER TAB ADDRESS,              the address a plain mxc:// one (mxs_avuri; a stranger's text that is not one is              never kept). No table, as typing is none: it is small, read whole when the              store is opened (mxs_avatar says one) and written whole, and moved into place,              by the sync that brought a change (mxs_avatars_keep). A person who has none, or              who took theirs away, has no line. It is made by the first sync after it was              missing, which also asks every room for its members, once, as names-due does.   typing     who is writing: a line a person, ROOM TAB USER TAB SECONDS (the time it was              heard, in seconds). A sync that says who is writing in a room says all of              them, so it replaces the room's lines. Written whole, by the sync, and              moved into place: a reader never sees half of it. It is no table: it              changes every few seconds and says nothing the store must keep.   tags       JSON snapshot of room tags, the category event, whether the              initial sync was seen and any interrupted rename (ADR 0002).   reads      where the account has read to: a line a room, ROOM TAB EVENT TAB MS (the              time of the receipt). It is the server's position: a sync that brings the              account's own receipt (from this device or another) replaces the room's              line, and so does mxs_markread. Written as typing is.   done-NAME  empty mark left by mxs_once after a one-time upgrade. The              first sync removes duplicate messages and reactions from              older stores before setting done-events. Search reads the              surviving message rows directly. done-history marks the new ordering.   before-history/  pre-upgrade message files and sync position, set aside once   history    atomic JSON checkpoint. b and f map rooms to backward and forward              cursors. Empty means finished unless refused. wait is the server's              retry time in milliseconds. A gap is durable before since advances.   lock/      made by the sync that holds the store; only it writes",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",

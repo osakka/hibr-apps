@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixlist "Messenger. Room list and selection." 0.1.0
+app huitrixlist "huitrix. Room list and selection." 0.1.1
 
 # --- reading the store ------------------------------------------------------
 

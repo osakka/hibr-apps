@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixfiles "Messenger. Files and pictures." 0.1.0
+app huitrixfiles "huitrix. Files and pictures." 0.1.1
 
 # The size of a person's picture as the person chose it (MSG_PICSIZE): the cells it takes, and the
 # narrowest conversation, in columns, that has room for it and its words. Called before anything
@@ -26,7 +26,7 @@ fn msg_avsize() {
 #
 # A file somebody sent is a line in the conversation: its name, its size and its type.
 # Nothing is fetched, opened or drawn by itself: o opens it (it is fetched in the
-# background into Messenger's own folder, under a name made from its address, and
+# background into huitrix's own folder, under a name made from its address, and
 # handed to the desktop's opener), s saves it where the file picker says, p draws a
 # picture small, f (or a click on + file) sends one. A name, a caption and a type are a
 # stranger's text: they are only ever drawn, and never decide where a file is written.
@@ -82,7 +82,7 @@ fn msg_picpx() {
 	MSG_PH=$(( MSG_PIC_ROWS * p[2] ))
 }
 
-# The kept copy of the file J is: in Messenger's own folder, under a name made from its
+# The kept copy of the file J is: in huitrix's own folder, under a name made from its
 # address (and its extension when it is a plain one), never from what a sender said. With
 # SMALL its small picture's.
 fn msg_keptpath(int id, int j, small = "") {
@@ -110,7 +110,7 @@ fn msg_picshown(int id, int j) {
 	[ -f "$f" ]
 }
 
-# The one drawing of a picture in Messenger: FILE in ROWS by COLS cells at row R, column C of
+# The one drawing of a picture in huitrix: FILE in ROWS by COLS cells at row R, column C of
 # the window. The desktop's own (img draw) places pixels, or leaves what it cannot.
 fn msg_picdraw(int id, int r, int c, int rows, int cols, file) {
 	need img 2> /dev/null || return 1
@@ -144,7 +144,7 @@ fn msg_avpx() {
 	MSG_AH=$(( MSG_AV_ROWS * p[2] ))
 }
 
-# The kept copy of the small picture AV (an address) is, in Messenger's own folder, under the
+# The kept copy of the small picture AV (an address) is, in huitrix's own folder, under the
 # name made from the address and the size alone.
 fn msg_avpath(int id, av) {
 	local k
@@ -328,7 +328,7 @@ fn msg_sentfetched(int n, int st) {
 	dt_want 0
 }
 
-# The Control Panel changed a setting of Messenger: the room is laid out again with it at once, and
+# The Control Panel changed a setting of huitrix: the room is laid out again with it at once, and
 # the pictures it now needs are fetched. Called on every idle; it does nothing when nothing changed.
 fn msg_settings(int id) {
 	local sig="${MSG_SHOWPICS-1}/${MSG_PICSIZE-small}/${MSG_REACTS-pictures}/${MSG_SENTPICS-ask}"
@@ -515,7 +515,7 @@ fn msg_picture(int id) {
 		return 0
 	fi
 	if [ "${MSG_SENTPICS-ask}" = once ]; then
-		MG[$id]["status"]="Pictures are drawn at once: Control Panel, Messenger, chooses it"
+		MG[$id]["status"]="Pictures are drawn at once: Control Panel, huitrix, chooses it"
 		return 0
 	fi
 	eid=${MGM[$id][$j]["eid"]}

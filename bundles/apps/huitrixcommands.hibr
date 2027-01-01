@@ -4,11 +4,11 @@
 
 strict
 
-app huitrixcommands "Messenger. Desktop callbacks, commands and menus." 0.1.0
+app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.1
 
 # --- the window -------------------------------------------------------------
 
-fn messenger_open(int id, arg = "") {
+fn huitrix_open(int id, arg = "") {
 	local d
 
 	MSG_EXITING=
@@ -40,7 +40,7 @@ fn messenger_open(int id, arg = "") {
 	return 0
 }
 
-fn messenger_close(int id) {
+fn huitrix_close(int id) {
 	if [ "$MSG_WINDOW" = "$id" ]; then
 		if [ "${MG[$id]["mode"]-}" = rooms ]; then
 			msg_save "$id"
@@ -55,14 +55,14 @@ fn messenger_close(int id) {
 	return 0
 }
 
-fn messenger_idle(int id) {
+fn huitrix_idle(int id) {
 	msg_settings "$id"
 	[ "${MG[$id]["mode"]-}" != rooms ] || msg_live "$id"
 	msg_sq_idle "$id"
 }
 
 # The Edit menu's Find: the same as /, the search bar of the desktop.
-fn messenger_find(int id) {
+fn huitrix_find(int id) {
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
 	dt_searchopen "$id"
 	return 0
@@ -71,9 +71,9 @@ fn messenger_find(int id) {
 # --- commands, menus and the right button -----------------------------------
 #
 # Everything the window can do is one name of MSG_COMMANDS, and every way to it goes through
-# msg_cmd: the keys (messenger_key), the menus (messenger_menus) and the menus of the right
-# button (messenger_context). A command with no item in a menu is not a command here:
-# tests/messenger/menus holds this list against the text of the menus, and fails when a name
+# msg_cmd: the keys (huitrix_key), the menus (huitrix_menus) and the menus of the right
+# button (huitrix_context). A command with no item in a menu is not a command here:
+# tests/huitrix/menus holds this list against the text of the menus, and fails when a name
 # is in one and not the other. msg_mi is the one way an item is made: it is dimmed, never
 # left out, when the command cannot be done just now (a menu that changes shape cannot be
 # learned), and shows the letter that does it beside its words.
@@ -97,10 +97,10 @@ fn msg_cmd(int id, what) {
 	save) msg_filesave "$id" ;;
 	picture) msg_picture "$id" ;;
 	attach) MG[$id]["typing"]=; msg_attach "$id" ;;
-	find) messenger_find "$id" ;;
+	find) huitrix_find "$id" ;;
 	sync) msg_sync ;;
 	signout) msg_signout "$id" ;;
-	settings) dt_panelpane messenger ;;
+	settings) dt_panelpane huitrix ;;
 	exit) msg_exit ;;
 	prevroom) msg_pick "$id" $((sel - 1)) ;;
 	nextroom) msg_pick "$id" $((sel + 1)) ;;
@@ -157,7 +157,7 @@ fn msg_mi(int id, label, key, acc, what) {
 
 # The bar: File, Edit, the room's and the message's own, Window (the desktop's order). Nothing
 # is left out while the window is on its sign in: its items are there, dim.
-fn messenger_menus() {
+fn huitrix_menus() {
 	local id=$DT_FOCUS
 
 	dt_menu "File"
@@ -230,9 +230,9 @@ fn msg_menu_person(int id) {
 	msg_mi "$id" "Search Messages from $who${GL[ellipsis]}" s "" searchfrom
 }
 
-# The menu of the right button: of what it was pressed on (messenger_mouse). Opened by key
+# The menu of the right button: of what it was pressed on (huitrix_mouse). Opened by key
 # (Shift+F10), of the message that is chosen, else of the room.
-fn messenger_context(int id) {
+fn huitrix_context(int id) {
 	local ctx=${MG[$id]["ctx"]-} pk
 
 	if [ -z "$ctx" ]; then
@@ -273,14 +273,14 @@ fn msg_rightclick(int id, int r, int c) {
 		;;
 	*) return 0 ;;
 	esac
-	dt_context_open messenger "$id" $((${DT[$id]["row"]} + r)) $((${DT[$id]["col"]} + c))
+	dt_context_open huitrix "$id" $((${DT[$id]["row"]} + r)) $((${DT[$id]["col"]} + c))
 	return 0
 }
 
 # Edit > Paste, and the emoji of Edit > Emoji (the desktop's panel pastes what was chosen
 # into a window with a _paste): into the box, where the cursor is. Nothing where there is no
 # box. A new line is a space: a message is one line here.
-fn messenger_paste(int id, text, op = "") {
+fn huitrix_paste(int id, text, op = "") {
 	local c=${MG[$id]["compose"]-} cur=${MG[$id]["composecur"]:-0}
 
 	msg_canwrite "$id" || return 0
@@ -312,7 +312,7 @@ fn msg_searchfor(int id, q) {
 	return 0
 }
 
-fn messenger_draw(int id, int h, int w, int row, int col) {
+fn huitrix_draw(int id, int h, int w, int row, int col) {
 	dt_wclear "$id"
 	# the body is rows 1 to H and columns 1 to W (row 0 and column 0 are the frame's), in one fill
 	console pen "$DT_INK" "$DT_FACE"
@@ -320,7 +320,7 @@ fn messenger_draw(int id, int h, int w, int row, int col) {
 	case ${MG[$id]["mode"]} in
 	nolib)
 		console pen "$DT_DIM" "$DT_FACE"
-		dt_tput "$id" 2 2 "Messenger cannot start: its library, lib/mxstore, is not installed."
+		dt_tput "$id" 2 2 "huitrix cannot start: its library, lib/mxstore, is not installed."
 		;;
 	signin) msg_drawform "$id" "$h" "$w" ;;
 	rooms)
@@ -337,7 +337,7 @@ fn messenger_draw(int id, int h, int w, int row, int col) {
 
 # --- keys and clicks --------------------------------------------------------
 
-fn messenger_key(int id, key) {
+fn huitrix_key(int id, key) {
 	local sel=${MG[$id]["sel"]:-0} step q0 q1
 
 	# a menu opened by key (Shift+F10) is of what is chosen, not of where a pointer was
@@ -403,7 +403,7 @@ fn messenger_key(int id, key) {
 # The desktop's Edit menu in the box, the textarea's own (as Stickies has them). Where the box does
 # not have the keys nothing here is selected, and they fail: a field that has them (the search's)
 # is the desktop's, asked before these.
-fn messenger_copy(int id) {
+fn huitrix_copy(int id) {
 	local t
 
 	msg_inbox "$id" || return 1
@@ -412,7 +412,7 @@ fn messenger_copy(int id) {
 	ret "$t"
 }
 
-fn messenger_cut(int id) {
+fn huitrix_cut(int id) {
 	local t
 
 	msg_inbox "$id" || return 1
@@ -423,7 +423,7 @@ fn messenger_cut(int id) {
 	ret "$t"
 }
 
-fn messenger_undo(int id) {
+fn huitrix_undo(int id) {
 	msg_inbox "$id" || return 1
 	! msg_sending || return 1
 	msg_tbin "$id"
@@ -431,7 +431,7 @@ fn messenger_undo(int id) {
 	msg_tbout "$id"
 }
 
-fn messenger_redo(int id) {
+fn huitrix_redo(int id) {
 	msg_inbox "$id" || return 1
 	! msg_sending || return 1
 	msg_tbin "$id"
@@ -439,7 +439,7 @@ fn messenger_redo(int id) {
 	msg_tbout "$id"
 }
 
-fn messenger_selall(int id) {
+fn huitrix_selall(int id) {
 	msg_inbox "$id" || return 1
 	msg_tbin "$id"
 	tb_selall "$id"
@@ -460,7 +460,7 @@ fn msg_escape(int id) {
 # conversation is counted from its newest line, as page up and page down count it, so reading
 # further back by wheel is reading further back by page up; a view that moves does not move the
 # choice. While the search is up its hits are on the screen, and the wheel leaves them.
-fn messenger_wheel(int id, dir, int r = 0, int c = 0) {
+fn huitrix_wheel(int id, dir, int r = 0, int c = 0) {
 	local top nl vm n vis
 
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
@@ -497,7 +497,7 @@ fn msg_back(int id, int step) {
 
 # A bar held and dragged, by the desktop's word: KEY is the bar that was drawn (conv or list), TOP
 # the first line (or room) it stands for. The same offset as the wheel and the page keys.
-fn messenger_scroll(int id, key, int top) {
+fn huitrix_scroll(int id, key, int top) {
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
 	case $key in
 	conv) msg_setoff "$id" $(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} - top )) ;;
@@ -519,10 +519,10 @@ fn msg_setoff(int id, int off) {
 }
 
 # A press: the left one is a click as ever, the right one asks what can be done with what is
-# under the pointer (messenger_context). With a _mouse the desktop gives the press to it and not
+# under the pointer (huitrix_context). With a _mouse the desktop gives the press to it and not
 # to _click, as it does Files'; a right press would otherwise open the menu before the app had
 # chosen what it was on.
-fn messenger_mouse(int id, act, btn, int r, int c, mods = "") {
+fn huitrix_mouse(int id, act, btn, int r, int c, mods = "") {
 	local tag=
 
 	# while the box has the keys, a press in it puts the cursor where it lands and a drag selects:
@@ -553,13 +553,13 @@ fn messenger_mouse(int id, act, btn, int r, int c, mods = "") {
 	MG[$id]["tbdrag"]=
 	[ "$act" = press ] || return 0
 	case $btn in
-	left) messenger_click "$id" "$r" "$c" left ;;
+	left) huitrix_click "$id" "$r" "$c" left ;;
 	right) msg_rightclick "$id" "$r" "$c" ;;
 	esac
 	return 0
 }
 
-fn messenger_click(int? id = "", int? r = "", int? c = "", btn = "") {
+fn huitrix_click(int? id = "", int? r = "", int? c = "", btn = "") {
 	local tag cur
 	local -a wb
 

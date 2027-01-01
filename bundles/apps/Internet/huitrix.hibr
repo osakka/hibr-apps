@@ -1,0 +1,284 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+#
+# huitrix -- a Matrix chat client for the hibr desktop. The first time it
+# asks for a server and an account; after that it shows two columns: the rooms,
+# each with what was said last, and the open conversation beside them. An
+# encrypted room is dim with an x, and says plainly that it is not read yet. It
+# reads and writes: a message box at the foot of an open room, and a reply to a
+# chosen message. / opens the search (hibr's own search bar).
+#
+# Everything it shows is read from the store of lib/mxstore.hibr, kept under
+# ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never
+# held, since the sync and the send (mxs_send, which takes the same lock) are the
+# only writers. The sync, the send and the sign in run as jobs (dt_job), so no
+# callback waits for the network. The password is typed into a field, handed to
+# the job in a variable of this process, and forgotten at once; it is never on a
+# command line, in the store or in a log. The token is read by the send job from
+# the account file, and is never an argument.
+#
+# The wheel moves the side under the pointer. Drag either scrollbar to move
+# that view. Wheel up or Page Up reads further back in the stored conversation.
+# Keys: up and down (or k and j) choose a room, and the conversation shows at
+# once; pageup and pagedown read further back; r syncs now. [ and ] choose an
+# older or a newer message to reply to; Esc lets the choice go. Enter goes into
+# the message box (as a click on it does); there every key is a letter, Enter
+# sends and Esc leaves the box. A click on a room chooses it, a click on a message
+# chooses it for a reply. A message that is not sent keeps its text in the box,
+# and sending it again is the same message (the same key), never two. An
+# encrypted room has no box. What is written in a room and not sent stays with
+# that room until the session ends.
+#
+# Menus (ticket 17248). Every command is in the menus, in the desktop's order (File, Edit, Room,
+# Message, Window), each with its key beside its words; what cannot be done just now is dim,
+# not gone. The right button on a room, a message or the line with a person's name opens a
+# menu of what can be done with it (Shift+F10 does, of what is chosen). The keys stay. The one
+# list of commands is MSG_COMMANDS and every way to one goes through msg_cmd; the bottom row
+# says what is happening, as Mail's does, and no keys (ticket 19807).
+#
+# Files (ticket 5172). A file somebody sent is one line in the room, in a thread and in a
+# search hit: its name, its size and its type. Nothing is fetched, opened or drawn by
+# itself. With a file chosen, o opens it (it is fetched in the background, kept in the
+# account's folder `files` under a name made from its address, and handed to the
+# desktop's opener; a kept copy is opened at once and asks the server nothing), s saves
+# it where the desktop's file picker says (the sender's name is only the suggestion
+# there), and p draws a picture small, in pixels, where the terminal draws them: until
+# the owner chooses otherwise a picture is drawn only when asked, and elsewhere it is its
+# line. f, or a click on + file, sends a file chosen with the picker; sending it again
+# after a failure is the same message, never two. A name, a caption and a type are a
+# stranger's text: drawn as plain text, and never what decides where a file is written.
+# A file is found by the words of its name in the search, and the hit opens its room.
+#
+# How a message is shown (ticket 15966). A message that came with a `formatted_body` (the format
+# org.matrix.custom.html, as Worca's and most clients' do) is shown as it was written to be read: its
+# lists, quotes, headings and links laid out, and none of its marks. In the open room and in a search
+# hit's conversation its bold, italic, struck words, code, links and quotes are drawn by the desktop's
+# dt_putstyled (hibr 0.99.631, which Mail uses too); the chosen message, and the hit that was opened,
+# are in the selection's one pen (ticket 19017). The library keeps that form beside the message (forms.db) and lays it out
+# with hibr's html module (mxs_render); it is a stranger's text, so a script, a style, a colour and a
+# picture's address are never taken, nothing is fetched or run, and a link opens only when the person
+# asks. A message without it is its plain `body`, as before. The search finds the words of `body`, and
+# a hit's conversation is drawn in the same form. With a message chosen, l goes to its next link and
+# says where it leads, u opens it (so does a click on its words); when the words read as another
+# address than the one it leads to, that is said first and the second u or click opens it. Only
+# http and https links open. Other addresses in the layout read as plain words, and l says why.
+#
+# Threads and reactions (as the owner chose, way B: a thread unfolds in place, under
+# its first message, inside the conversation, and there is no third column). Under a
+# message its reactions are one line (each emoji once, with how many gave it; yours in
+# brackets), and under a thread's first message one line says how many answers there
+# are and who wrote last. With a message chosen, 1 to 6 give it an emoji (a click on
+# the emoji in the row above the box does too) and t opens its thread (so does a click
+# on the thread's line, or on `t: thread`). Where there is room (MSG_AV_MIN columns), a reaction's
+# line is two rows: each emoji once, with how many gave it (yours in brackets), and each person who
+# gave it as the small picture or initials of msg_avatar (those who do not fit are counted, `+3`);
+# w, or a click on it, lists who gave each one by name, with the picture over the id, and Esc, w or a
+# click outside it closes the list and the room is as it was. An open thread's messages are drawn in
+# under it; the box then writes into it, a message chosen in it is answered in it, and
+# Esc, or a click on the line again, folds it and the room is where it was. A search
+# hit in a thread opens the room with the thread unfolded, at the hit. A thread's
+# messages are not mixed into the room: the store leaves them out of the room's reader.
+#
+# Unread and who is writing (ticket 5173). huitrix syncs every MSG_EVERY seconds
+# even with no window (a short round that does not wait). A
+# room with messages unread is in bold, with how many at the right end of its name; the
+# account's read position is the server's (a receipt), so reading on another device clears
+# it here and reading here clears it there. A room opens where the person stopped: at the
+# first unread message, with a plain line above it that says where the new ones begin; one
+# with nothing unread opens at its newest. The open room is said to be read when its newest
+# message is in view and the window is in front (an encrypted room has none). One row under
+# the conversation says who is writing there ("Bo is writing…"), and is empty when nobody
+# is; the person's own writing in the box is said to the room once, and taken back when they
+# send, leave the box or the room. A new message in a room that is not the one open and in
+# front is one notification of the desktop's own, a room at a time, and not for the person's
+# own messages nor the first time the rooms are read; a click on one brings the window to the
+# front, in front already or not, and opens the room it spoke of (msg_show). No key is taken for any of it: a room is chosen as always, by
+# up and down, or by a click on it.
+#
+# The search (/): one field, and whatever is typed is read by the library
+# (mxs_read) into readings: a person, a room, a time or a word, each shown above
+# the hits and each to be dropped (the number of a reading, or a click on it; again
+# it is searched as a word, and again as it was read). The hits come newest first on
+# every key, older ones in the next frames. Up and down move through them and the
+# conversation around the one the cursor is on shows beside them; enter or a click
+# opens it in its room, at that message. In a window narrower than MSG_NARROW the
+# hits are small conversations at full width. Escape leaves the search and the room
+# that was open is as it was. Nothing of how a field is read is in this file.
+#
+# The look (ticket 19801, the drawing the owner chose on ticket 19001). The window is laid out
+# on the desktop's grounds (hibr 0.99.631), and mixes no colour of its own. The list is a pane
+# (DT_PANE): a heading for people and one for rooms, each with a row of air under it, and each
+# room in two rows and one of air: its face, its name, the time of its newest message at the
+# right (cut before the name is), what was said last, and how many are unread filled in the
+# accent; the chosen room is on DT_CARD with a bar beside it, in the accent while the list has
+# the keys. The open room has a head of its own, clear of the frame (its face, its name, what
+# it is), one quiet line for each new day, and what one person wrote in a row on one block
+# (DT_CARD), name and time once; the person's own on DT_MINE at the right, its time outside the
+# block. Reactions are one row of buttons under their block. Both sides have the desktop's
+# scrollbar. Below about 28 rows or 90 columns the head and the box have one row each.
+#
+# The second half of the look (ticket 19807). The box is a ground of its own (DT_CARD) across the
+# conversation, a row of air above it and nothing under it but the row that says what is happening,
+# with the bar of the accent while it has the keys: + file, the hint that says where the words go
+# ("Write to Lab…", "Write in the thread…"), and at its right end the emoji, which opens the
+# desktop's own panel and puts the one chosen in the box, and send, a button that is the box's
+# Enter; while it has the keys "↵ send" says so where it is done, and the box is the desktop's
+# textarea, so a long text wraps and the box grows with it, to six rows (three in a small window)
+# and the conversation above it a little shorter; out of it, a draft is its start on one row. Copy,
+# Cut, Undo, Redo and Select All are the textarea's there. With no rooms yet the right side
+# is the drawn empty screen: a sign, "Nothing written yet", what comes, and the box's ground. The
+# sign in form is one block in the middle of the window, with the desktop's fields and buttons. The
+# search and the list of who reacted are as they were.
+
+strict
+
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.11.2
+# replaces: apps/messenger
+# needs: lib/mxstore
+# modules: db bytes fetch html
+# part: apps/huitrixcommands.hibr
+# part: apps/huitrixaccount.hibr
+# part: apps/huitrixlist.hibr
+# part: apps/huitrixroom.hibr
+# part: apps/huitrixreact.hibr
+# part: apps/huitrixbox.hibr
+# part: apps/huitrixfiles.hibr
+# part: apps/huitrixsearch.hibr
+# part: control-panel/huitrixset.hibr
+
+command -v dt_app > /dev/null && dt_app huitrix "huitrix" 32 110 once "☺"
+
+# What the person chose (ticket 14423), kept where the Control Panel shows it (the huitrix pane,
+# control-panel/huitrixset.hibr), each with the beginning the owner chose on ticket 14407:
+#   MSG_ATSTART   1 to sync at desktop sign-in if there is an account
+#   MSG_SHOWPICS  1 or 0: people's pictures beside their words (0: nothing stands there)
+#   MSG_PICSIZE   small (2 rows by 4 columns) or large (4 by 8)
+#   MSG_REACTS    pictures, names or number: how a reaction shows who gave it
+#   MSG_SENTPICS  ask (a picture somebody sent is drawn when p asks) or once (drawn by itself,
+#                 fetched in the background; it is never opened by itself)
+declare -g MSG_ATSTART="${MSG_ATSTART-1}"
+declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}"
+declare -g MSG_PICSIZE="${MSG_PICSIZE-small}"
+declare -g MSG_REACTS="${MSG_REACTS-pictures}"
+declare -g MSG_SENTPICS="${MSG_SENTPICS-ask}"
+command -v dt_keep > /dev/null &&
+	dt_keep MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
+
+# The library comes from the catalogue (# needs: above). A checkout of huitrix is
+# used as it stands, for its tests and for whoever works on it, when
+# HUITRIX_LIB names its lib folder.
+if [ -z "${MXS_LIBDONE-}" ] && [ -n "${HUITRIX_LIB-}" ] && [ -r "$HUITRIX_LIB/mxstore.hibr" ]; then
+	. "$HUITRIX_LIB/mxstore.hibr"
+fi
+
+declare -gA MG
+declare -gA MGR
+declare -gA MGM
+declare -gA MGL
+# Where each event id of the messages being read is in MXS_MSGS (msg_keep).
+declare -gA MGAT
+# The search: MGQ the readings of the field, MGH the hits; MGT the words to mark.
+declare -gA MGQ
+declare -gA MGH
+declare -ga MGT
+
+# huitrix has one account (msg_dir) and at most one window (once).
+declare -g MSG_WINDOW=
+declare -g MSG_ROOM=
+declare -g MSG_ME=
+declare -g MSG_CHECKED=
+declare -g MSG_EXITING=
+declare -g MSG_LAST=0
+declare -g MSG_BASE=
+declare -gA MSG_SEEN
+declare -gA MSG_DRAFT
+# A send may finish after close. Keep its retry key with the pending draft.
+declare -gA MSG_SEND
+# The bar reads these on startup and from msg_bar_changed on change.
+# MSG_WINDOW is empty while closed. msg_show [room] opens or raises,
+# msg_hide closes while keeping drafts in this process.
+declare -g MSG_SIGNED=0
+declare -g MSG_CONNECTED=0
+declare -g MSG_UNREAD=0
+declare -g MSG_NEWEST=
+# The request someone is waiting for and the last sync failure belong
+# to the account. Window actions have their own notices.
+declare -g MSG_SYNC_VISIBLE=
+declare -g MSG_SYNC_ERROR=
+
+# Seconds between syncs, with or without a window: a short round, so that
+# new messages, what is unread and who is writing come within a few seconds. Each round is
+# one sync that does not wait (the store's lock is held no longer than before, and a send
+# waits for it no longer), so a send is not made worse by it. HUITRIX_EVERY sets another
+# number, as HUITRIX_NOW sets the day, for a test.
+declare -g MSG_EVERY=5
+# How many seconds after it said that the person is writing it says so again (the server
+# forgets it after 30): once, and again before then, never on every key.
+declare -g MSG_TYPING_AGAIN=25
+# How many seconds a read receipt that failed waits before it is tried again.
+declare -g MSG_READ_WAIT=15
+# How many characters of a message a notification shows.
+declare -g MSG_NOTE_MAX=80
+# A window narrower than this many columns shows the hits as small conversations
+# (way B of the search); the one place that says where narrow begins.
+declare -g MSG_NARROW=80
+# How many hits are kept at most, however far the history goes.
+declare -g MSG_HITS_MAX=100
+# How many hits one frame reads the conversation of, in a narrow window.
+declare -g MSG_CTX_STEP=4
+declare -ga MSG_ORDER=(server user pass ok choose)
+declare -g MSG_DIR=
+declare -g MSG_SERVER=
+declare -g MSG_CA=
+declare -g MSG_USER=
+declare -g MSG_PASS=
+# What the send job is given (it has its own copy, as the sign in job has).
+declare -g MSG_RID=
+declare -g MSG_KEY=
+declare -g MSG_TEXT=
+declare -g MSG_REPLY=
+declare -g MSG_THREAD=
+declare -g MSG_TARGET=
+declare -g MSG_EMOJI=
+# What the read and typing jobs are given: the event read up to, and 1 or 0 for writing.
+declare -g MSG_EID=
+declare -g MSG_ON=
+# What the file jobs are given (the same: a job has its own copy). MSG_URI is the file's
+# address, MSG_FNAME its name as a stranger wrote it (only its extension is used, to name a
+# kept copy), MSG_SAVE the path the person chose, MSG_FILE the file to send, MSG_PW and
+# MSG_PH the size of a small picture in pixels.
+declare -g MSG_URI=
+declare -g MSG_FNAME=
+declare -g MSG_SAVE=
+declare -g MSG_FILE=
+declare -g MSG_PW=
+declare -g MSG_PH=
+# How big a picture is drawn, in cells: the one place that says it, and the one drawing
+# (msg_picdraw) that any picture of huitrix is drawn with.
+declare -g MSG_PIC_ROWS=6
+declare -g MSG_PIC_COLS=24
+# A person's picture beside what they say (the owner chose it on ticket 14407): small, 2 rows by
+# 4 columns, once where somebody else begins to speak; the one drawing is msg_avatar. The
+# colours are the ones a person's initials stand on (white letters; each is 5:1 or more against
+# white), and the narrowest conversation, in columns, that has room for the picture and its words.
+declare -g MSG_AV_ROWS=2
+declare -g MSG_AV_COLS=4
+declare -g MSG_AV_MIN=40
+declare -ga MSG_AV_COLORS=("#2b6cb0" "#276749" "#975a16" "#9b2c2c" "#553c9a" "#97266d" "#086f83" "#9c4221")
+# What the picture job is given (it has its own copy): the addresses to fetch, one a line, and
+# the size of a small picture in pixels; MSG_DIR is the file job's.
+declare -g MSG_AVLIST=
+# the same for the pictures people sent: an address, a tab and a name a line, and the size in MSG_PW and MSG_PH
+declare -g MSG_SLIST=
+declare -g MSG_AW=
+declare -g MSG_AH=
+# The few emojis a message is reacted to with: the keys 1 to 6, and the places the
+# row above the box offers (the one place that says which).
+declare -ga MSG_EMOJIS=("👍" "😄" "🎉" "👀" "✅" "🙏")
+# What a row of MGM holds, as msg_keep moves rows about.
+declare -ga MSG_FIELDS=(who nm rid time eid qwho qbody reply body form n ts ind furi fname fsize ftype fw fh uid av)
+# How far a thread's messages are drawn in from the room's, in columns.
+declare -g MSG_INDENT=3
+
+command -v dt_atstart > /dev/null && dt_atstart msg_atstart

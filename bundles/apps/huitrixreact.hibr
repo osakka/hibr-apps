@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixreact "Messenger. Threads and reactions." 0.1.0
+app huitrixreact "huitrix. Threads and reactions." 0.1.1
 
 # React: the desktop's panel of emojis opens by the box; and if it is not there yet (an older
 # desktop), the few emojis of the keys 1 to 6 as a list. The choice comes to msg_emojipicked.

@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixroom "Messenger. Conversation, links, typing and receipts." 0.1.0
+app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.1.1
 
 # Only a window has typing and read receipts.
 fn msg_live(int id) {
@@ -1027,7 +1027,7 @@ fn msg_drawrooms(int id, int h, int w) {
 		hb := msg_drawhead "$id" "$x0" "$rw" "$big" "$sel"
 		if [ "${MGR[$id][$sel]["enc"]}" = 1 ]; then
 			console pen "$DT_INK" "$DT_FACE" bold
-			msg_putnotice "$id" $((hb + 2)) "$x0" "$rw" "Messenger cannot read this room yet"
+			msg_putnotice "$id" $((hb + 2)) "$x0" "$rw" "huitrix cannot read this room yet"
 			console pen "$DT_SOFT" "$DT_FACE"
 			msg_putnotice "$id" $((hb + 4)) "$x0" "$rw" "Encrypted rooms are not read for now. Read it in another Matrix app."
 		else
@@ -1168,7 +1168,7 @@ fn msg_drawrooms(int id, int h, int w) {
 	elif [ -z "$st" ] && [ "$MSG_CONNECTED" = 1 ]; then
 		st="Up to date"
 	fi
-	# the commands are in the menus (messenger_menus), how to send is in the box and how to close a
+	# the commands are in the menus (huitrix_menus), how to send is in the box and how to close a
 	# thread on its line (ticket 19807): this row says only what is happening, as Mail's does, on
 	# the body's last row, H, so that nothing is left empty under the box
 	console pen "$DT_DIM" "$DT_FACE"
@@ -1216,7 +1216,7 @@ fn msg_drawempty(int id, int h, int x0, int rw, int big) {
 	console put -p "w$id" "$brow" $((x0 + 1)) "$t"
 }
 
-# The links of layout line K, which is drawn on row R from column C: each that Messenger may open is
+# The links of layout line K, which is drawn on row R from column C: each that huitrix may open is
 # underlined in the link colour and answers a click on its words (tag link:K:COLUMN), and the one that
 # is chosen (l) is lit. BG is the ground the line stands on (its block's), DT_FACE unless said.
 fn msg_linkreg(int id, int r, int c, int k, bg = "") {
@@ -1268,7 +1268,7 @@ fn msg_linkgo(int id, int k, int col, go = "", expect = "") {
 	MG[$id]["lurl"]=$url
 	if ! mxs_linkopen "$url"; then
 		MG[$id]["lwarn"]=
-		MG[$id]["status"]="This link is not one Messenger opens: $url"
+		MG[$id]["status"]="This link is not one huitrix opens: $url"
 		return 0
 	fi
 	if [ -z "$go" ]; then

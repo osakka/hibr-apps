@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixbox "Messenger. Writing, replying and sending." 0.1.0
+app huitrixbox "huitrix. Writing, replying and sending." 0.1.1
 
 # Reply: the chosen message is answered (the newest one when none is chosen), and the box has
 # the keyboard.
@@ -122,7 +122,7 @@ fn msg_writing(int id) {
 # While the box has the keys it is the desktop's textarea (widgets/textarea.hibr, as Stickies has
 # it), so a long text wraps and the box grows with it (ticket 19807). Its words stay in MG compose
 # and composecur, which the drafts, the send and the notices read. A message is one line here
-# (messenger_paste makes a new line a space, and enter sends), so the textarea holds them as its
+# (huitrix_paste makes a new line a space, and enter sends), so the textarea holds them as its
 # one line, the cursor at that column; msg_tbin makes the textarea what the pair says, and keeps
 # its selection and undo while the two agree, and msg_tbout gives the pair what the textarea did.
 fn msg_tbin(int id) {
