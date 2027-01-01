@@ -133,10 +133,27 @@
 # is the drawn empty screen: a sign, "Nothing written yet", what comes, and the box's ground. The
 # sign in form is one block in the middle of the window, with the desktop's fields and buttons. The
 # search and the list of who reacted are as they were.
+#
+# The list and the room, as drawn and then better (ticket 23410). The line between the list and the
+# conversation is the desktop's divider (dt_split): dragged by the mouse, moved by > and < (View >
+# Wider List, Narrower List), the search cut at the same line, and kept where it was left
+# (MSG_LISTW); the list's scrollbar stands on it, its thumb the bar's, as the Catalogue has it. The
+# list has three headings, Unread, People and Rooms, with the desktop's tree marks: a room with
+# something unread stands under Unread (the one open stays there until another is chosen), a click
+# or <- and -> fold them as the Catalogue's fold, a shut one says how many are unread under it, and
+# which are shut is kept (MSG_SHUT). Up and down go from room to room over an open heading and stop
+# on a shut one. In the search the wheel moves the hits or the conversation beside them, whichever
+# it is over, each side has its scrollbar, and [ and ] read that conversation back and forward. Each room's
+# face follows the one picture setting, and a chat of two has the other person's own picture where
+# pixels are drawn. n, or File > New Conversation..., asks with the desktop's question with whom:
+# @name:server begins a chat of two, any other words a new room, opened when the server sends it. i,
+# or View > People in This Room, shows who is in the room over the conversation, in the list of who
+# reacted: those who joined and those asked in, each with their face and name, moved by the keys, the
+# wheel over it and its scrollbar.
 
 strict
 
-app huitrix "huitrix, an early version: Matrix chat saved here" 0.11.3
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.12.0
 # replaces: apps/messenger
 # needs: lib/mxstore
 # modules: db bytes fetch html
@@ -167,6 +184,25 @@ declare -g MSG_REACTS="${MSG_REACTS-pictures}"
 declare -g MSG_SENTPICS="${MSG_SENTPICS-ask}"
 command -v dt_keep > /dev/null &&
 	dt_keep MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
+
+# Where the window was left (ticket 23410), kept by the desktop so that it is so the next time:
+#   MSG_LISTW  the list's width, where the line between it and the conversation was dragged to
+#              (the desktop's dt_split); empty until it was ever moved
+#   MSG_SHUT   the headings of the list that are shut: unread, people, rooms, a space between
+# State and not a choice made in the Control Panel, as the desktop's own dividers are (CP_DIVCOL,
+# CAT_SPLIT): tests/huitrix/settings leaves these two out of what must be in the pane.
+declare -g MSG_LISTW="${MSG_LISTW-}"
+declare -g MSG_SHUT="${MSG_SHUT-}"
+command -v dt_keep > /dev/null && dt_keep MSG_LISTW MSG_SHUT
+# The list's headings, in the order they stand; the rows of the list a frame draws (msg_listitems);
+# and how many columns Wider List and Narrower List move the line.
+declare -ga MSG_SECTIONS=(unread people rooms)
+declare -ga MSG_LI
+declare -g MSG_LISTSTEP=4
+# What the job that begins a conversation is given (it has its own copy): person or room, and who
+# or what it is called.
+declare -g MSG_NEWKIND=
+declare -g MSG_NEWWHAT=
 
 # The library comes from the catalogue (# needs: above). A checkout of huitrix is
 # used as it stands, for its tests and for whoever works on it, when

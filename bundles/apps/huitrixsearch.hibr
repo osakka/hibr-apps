@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixsearch "huitrix. Search and hits." 0.1.1
+app huitrixsearch "huitrix. Search and hits." 0.1.2
 
 # --- the search -------------------------------------------------------------
 #
@@ -335,8 +335,9 @@ fn msg_sq_open(int id, int i) {
 		if [ "${MGR[$id][$j]["rid"]}" = "$rid" ]; then idx=$j; break; fi
 	done
 	(( idx >= 0 )) || return 0
-	MG[$id]["sel"]=$idx
-	MG[$id]["off"]=0
+	# the room changes as any room chosen does (msg_leaveto, ticket 23410): the draft of the room
+	# left stays with it, the keys are on the room and not on a heading; then the hit is its anchor
+	msg_leaveto "$id" "$idx"
 	MG[$id]["pin"]=$n
 	MG[$id]["pints"]=$ts
 	MG[$id]["pinscroll"]=1
@@ -359,6 +360,8 @@ fn msg_sq_open(int id, int i) {
 		msg_readroom "$id"
 		mxs_close
 	fi
+	# the room read is MG rid now: its own draft, never the room's left (the review of ticket 23410)
+	msg_restore "$id"
 	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
 	msg_sq_edge "$id"
 	return 0
@@ -601,11 +604,15 @@ fn msg_drawsearch(int id, int h, int w) {
 # Way A: the hits, two rows each, on the left; the conversation around the one the
 # cursor is on on the right, with its words marked.
 fn msg_drawhits_a(int id, int h, int w) {
-	local divider=$((w / 3)) lw x0 rw nh sel top vis i r t last=$((h - 3)) n
+	local divider lw x0 rw nh sel top vis i r t last=$((h - 3)) n
 
-	(( divider >= 20 )) || divider=20
-	(( divider <= 34 )) || divider=34
-	lw=$((divider - 1))
+	# the hits and the conversation are cut at the line the list and the room are (msg_listw,
+	# ticket 23410), one line in one place, which is dragged here too
+	lw := msg_listw "$id" "$w"
+	MG[$id]["lw"]=$lw
+	MG[$id]["w"]=$w
+	MG[$id]["ldr"]=$last
+	divider=$((lw + 1))
 	x0=$((divider + 2))
 	rw=$((w - x0 - 1))
 	nh=${MG[$id]["nh"]:-0}
@@ -614,9 +621,17 @@ fn msg_drawhits_a(int id, int h, int w) {
 	vis=$(( (last - 1) / 2 ))
 	(( vis >= 1 )) || vis=1
 	MG[$id]["hvis"]=$vis
-	(( sel >= top )) || top=$sel
-	(( sel < top + vis )) || top=$((sel - vis + 1))
+	# the hit the cursor is on is brought into view when it has moved, and otherwise the view is only
+	# kept in range: the wheel and the bar move the hits and not the cursor (ticket 23410, as the
+	# list of rooms and the desktop's dt_scrollview have it)
+	if [ "${MG[$id]["hseen"]-}" != "$sel" ]; then
+		(( sel >= top )) || top=$sel
+		(( sel < top + vis )) || top=$((sel - vis + 1))
+	fi
+	(( top <= nh - vis )) || top=$((nh - vis))
+	(( top >= 0 )) || top=0
 	MG[$id]["htop"]=$top
+	MG[$id]["hseen"]=$sel
 	for ((i = top; i < nh && i < top + vis; i++)); do
 		r=$((2 + (i - top) * 2))
 		if [ "$i" = "$sel" ]; then
@@ -638,14 +653,16 @@ fn msg_drawhits_a(int id, int h, int w) {
 		dt_wreg "$id" "$r" 1 "$lw" "hit:$i"
 		dt_wreg "$id" "$((r + 1))" 1 "$lw" "hit:$i"
 	done
-	console pen "$DT_DIM" "$DT_FACE"
-	for ((r = 2; r <= last; r++)); do
-		console put -p "w$id" "$r" "$divider" "│"
-	done
+	dt_splitbar "$id" "$divider" 2 $((last - 1)) "${MG[$id]["split"]:-0}"
+	# the hits' scrollbar stands on the line, its thumb the bar's and the rest of the line the line's,
+	# as the list of rooms has it
+	dt_scrollbar "$id" 2 "$divider" $((last - 1)) "$nh" "$vis" "$top" hits 1
 	if (( nh > sel )); then
 		n=${MGH[$id][$sel]["n"]}
 		if [ "${MG[$id]["pvn"]-}" != "$n" ]; then msg_sq_preview "$id"; fi
 		msg_drawconv "$id" 2 "$last" "$x0" "$rw" "${MGH[$id][$sel]["room"]}" 1
+		# and the conversation beside them has the room's: the same view (MG off), the same key (conv)
+		dt_scrollbar "$id" 3 $((x0 + rw + 1)) "${MG[$id]["vm"]:-1}" "${MG[$id]["nl"]:-0}" "${MG[$id]["vm"]:-1}" $(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-1} - ${MG[$id]["off"]:-0} )) conv
 	fi
 }
 
@@ -725,6 +742,12 @@ fn msg_sq_nav(int id, key) {
 		k=$((key - 1))
 		(( k < nq )) && msg_sq_cycle "$id" "$k"
 		;;
+	# the conversation beside the hits read further back and forward, as the room's older and newer
+	# are [ and ], and the line moved, as in the room (ticket 23410); typed in the field they are letters
+	"[") msg_back "$id" "${DT_SCROLLWHEEL:-3}" ;;
+	"]") msg_setoff "$id" $(( ${MG[$id]["off"]:-0} - ${DT_SCROLLWHEEL:-3} )) ;;
+	">") msg_listmove "$id" 1 ;;
+	"<") msg_listmove "$id" -1 ;;
 	*) return 1 ;;
 	esac
 	return 0

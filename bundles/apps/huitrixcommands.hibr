@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.2
+app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.3
 
 # --- the window -------------------------------------------------------------
 
@@ -78,7 +78,8 @@ fn huitrix_find(int id) {
 # left out, when the command cannot be done just now (a menu that changes shape cannot be
 # learned), and shows the letter that does it beside its words.
 MSG_COMMANDS=(write reply react thread who older newer nextlink openlink open save picture attach find sync
-	signout settings exit prevroom nextroom firstroom lastroom searchroom searchfrom)
+	signout settings exit prevroom nextroom firstroom lastroom searchroom newchat members fold unfold wider
+	narrower searchfrom)
 
 fn msg_cmd(int id, what) {
 	local sel=${MG[$id]["sel"]:-0}
@@ -102,19 +103,30 @@ fn msg_cmd(int id, what) {
 	signout) msg_signout "$id" ;;
 	settings) dt_panelpane huitrix ;;
 	exit) msg_exit ;;
-	prevroom) msg_pick "$id" $((sel - 1)) ;;
-	nextroom) msg_pick "$id" $((sel + 1)) ;;
-	firstroom) msg_pick "$id" 0 ;;
-	lastroom) msg_pick "$id" $(( ${MG[$id]["n"]:-0} - 1 )) ;;
+	prevroom) msg_roomstep "$id" -1 ;;
+	nextroom) msg_roomstep "$id" 1 ;;
+	firstroom) msg_roomend "$id" 1 ;;
+	lastroom) msg_roomend "$id" -1 ;;
 	searchroom) msg_searchfor "$id" "${MGR[$id][$sel]["name"]-}" ;;
 	searchfrom) msg_searchfor "$id" "${MG[$id]["ctxwho"]-}" ;;
+	# ticket 23410: a new conversation, who is in the room, the headings and the line
+	newchat) msg_newchat "$id" ;;
+	members) msg_members "$id" ;;
+	fold) msg_fold "$id" shut ;;
+	unfold) msg_fold "$id" open ;;
+	wider) msg_listmove "$id" 1 ;;
+	narrower) msg_listmove "$id" -1 ;;
 	esac
+	# a command chosen in a menu may come after the desktop has drawn the window for the menu going
+	# away: a frame is asked for, so that what it did is seen (ticket 23410: who is here, from the View
+	# menu, stayed unseen until the next key); a key is drawn after anyway
+	if command -v dt_want > /dev/null; then dt_want 0; fi
 	return 0
 }
 
 # Whether the command can be done just now (0), or the item is dimmed (1).
 fn msg_can(int id, what) {
-	local pk n=${MG[$id]["n"]:-0}
+	local pk n=${MG[$id]["n"]:-0} sel=${MG[$id]["sel"]:-0}
 
 	case $what in settings | exit) return 0 ;; esac
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 1
@@ -124,8 +136,10 @@ fn msg_can(int id, what) {
 		return 1
 	fi
 	case $what in
-	find | sync | signout) return 0 ;;
-	prevroom | nextroom | firstroom | lastroom | searchroom) (( n > 0 )) ; return $? ;;
+	find | sync | signout | newchat | wider | narrower) return 0 ;;
+	prevroom | nextroom | firstroom | lastroom | searchroom | fold | unfold) (( n > 0 )) ; return $? ;;
+	# who is in it: drawn over the conversation, so of a room whose conversation is shown
+	members) (( n > 0 )) && [ "${MGR[$id][$sel]["enc"]-}" != 1 ] ; return $? ;;
 	esac
 	msg_canwrite "$id" || return 1
 	case $what in
@@ -161,6 +175,7 @@ fn huitrix_menus() {
 	local id=$DT_FOCUS
 
 	dt_menu "File"
+	msg_mi "$id" "New Conversation${GL[ellipsis]}" n n newchat
 	msg_mi "$id" "Send a File${GL[ellipsis]}" f f attach
 	dt_sep
 	msg_mi "$id" "Sync Now" s r sync
@@ -170,6 +185,15 @@ fn huitrix_menus() {
 	dt_item "Close Window" w dt_close_focused
 	msg_mi "$id" "Exit" x "" exit
 	dt_editmenu
+	# how the window is seen (ticket 23410): who is in the room, the list's headings and its line
+	dt_menu "View"
+	msg_mi "$id" "People in This Room" p i members
+	dt_sep
+	msg_mi "$id" "Fold Heading" f "←" fold
+	msg_mi "$id" "Unfold Heading" u "→" unfold
+	dt_sep
+	msg_mi "$id" "Wider List" w ">" wider
+	msg_mi "$id" "Narrower List" n "<" narrower
 	dt_menu "Room"
 	msg_mi "$id" "Write a Message" w Enter write
 	msg_mi "$id" "Search${GL[ellipsis]}" s / find
@@ -209,6 +233,7 @@ fn msg_menu_room(int id) {
 	dt_menu "Room"
 	msg_mi "$id" "Write a Message" w Enter write
 	msg_mi "$id" "Search in this Room${GL[ellipsis]}" s "" searchroom
+	msg_mi "$id" "People in This Room" p i members
 	dt_sep
 	msg_mi "$id" "Sync Now" y r sync
 }
@@ -371,10 +396,24 @@ fn huitrix_key(int id, key) {
 		return $?
 	fi
 	step=$(( ${MG[$id]["vm"]:-10} - 1 ))
+	# with the keys on a heading of the list (ticket 23410), Enter folds or unfolds it as the
+	# Catalogue's do, and Esc gives the keys back to the room (MG hsec; hsel is the search's cursor)
+	if [ -n "${MG[$id]["hsec"]-}" ]; then
+		case $key in
+		enter) msg_fold "$id" toggle "${MG[$id]["hsec"]}"; return 0 ;;
+		esc | escape) MG[$id]["hsec"]=; return 0 ;;
+		esac
+	fi
 	case $key in
 	"[") msg_cmd "$id" older ;;
 	"]") msg_cmd "$id" newer ;;
 	esc | escape) msg_escape "$id" ;;
+	left) msg_cmd "$id" fold ;;
+	right) msg_cmd "$id" unfold ;;
+	n) msg_cmd "$id" newchat ;;
+	i) msg_cmd "$id" members ;;
+	">") msg_cmd "$id" wider ;;
+	"<") msg_cmd "$id" narrower ;;
 	t) msg_cmd "$id" thread ;;
 	w) msg_cmd "$id" who ;;
 	o) msg_cmd "$id" open ;;
@@ -459,19 +498,39 @@ fn msg_escape(int id) {
 # room. A notch is the desktop's DT_SCROLLWHEEL rows, moved by dt_scrollmove as everywhere. The
 # conversation is counted from its newest line, as page up and page down count it, so reading
 # further back by wheel is reading further back by page up; a view that moves does not move the
-# choice. While the search is up its hits are on the screen, and the wheel leaves them.
+# choice. While the search is up, the wheel over the hits moves them, and over the conversation
+# beside them moves that, as in the room (the review of ticket 23410); a narrow window's hits are the
+# whole width, and the wheel goes through them. While a list of people stands over the room, the
+# wheel over the room's side moves the list, and the room under it stays where it was.
 fn huitrix_wheel(int id, dir, int r = 0, int c = 0) {
-	local top nl vm n vis
+	local top nl vm n vis step=${DT_SCROLLWHEEL:-3}
 
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
-	! msg_sq_showing "$id" || return 0
 	case $dir in up | down) ;; *) return 0 ;; esac
+	if msg_sq_showing "$id"; then
+		if [ -n "${MG[$id]["narrow"]-}" ]; then
+			if [ "$dir" = up ]; then step=-1; else step=1; fi
+			msg_sq_move "$id" $(( ${MG[$id]["hsel"]:-0} + step ))
+			return 0
+		fi
+		if (( c <= ${MG[$id]["lw"]:-0} + 1 )); then
+			top := dt_scrollmove "$dir" "${MG[$id]["htop"]:-0}" "${MG[$id]["nh"]:-0}" "${MG[$id]["hvis"]:-5}" "$step"
+			MG[$id]["htop"]=$top
+			MG[$id]["hseen"]=${MG[$id]["hsel"]:-0}
+			return 0
+		fi
+	elif [ -n "${MG[$id]["whom"]-}" ] && (( c > ${MG[$id]["lw"]:-0} + 1 )); then
+		if [ "$dir" = up ]; then step=$((0 - step)); fi
+		msg_whoto "$id" $(( ${MG[$id]["whotop"]:-0} + step ))
+		return 0
+	fi
 	if (( c <= ${MG[$id]["lw"]:-0} + 1 )); then
-		n=${MG[$id]["n"]:-0}
+		# the list's rows: its headings and the rooms under the open ones (msg_listitems)
+		n=${MG[$id]["ln"]:-${MG[$id]["n"]:-0}}
 		vis=${MG[$id]["lvis"]:-1}
 		top := dt_scrollmove "$dir" "${MG[$id]["top"]:-0}" "$n" "$vis" "${DT_SCROLLWHEEL:-3}"
 		MG[$id]["top"]=$top
-		MG[$id]["lseen"]=${MG[$id]["sel"]:-0}
+		MG[$id]["lseen"] := msg_listfocus "$id"
 		return 0
 	fi
 	if [ "$dir" = up ]; then msg_back "$id" "${DT_SCROLLWHEEL:-3}"; return 0; fi
@@ -521,9 +580,17 @@ fn huitrix_scroll(int id, key, int top) {
 		msg_older "$id"
 		;;
 	list)
-		MG[$id]["top"]=$top
-		MG[$id]["lseen"]=${MG[$id]["sel"]:-0}
+		# the bar counts the first heading and its first room as one place (msg_drawlist)
+		MG[$id]["top"]=$(( top + ${MG[$id]["lead"]:-0} ))
+		MG[$id]["lseen"] := msg_listfocus "$id"
 		;;
+	# the search's hits (their bar stands on the line, as the list's does), and the list of people
+	# over the room (ticket 23410)
+	hits)
+		MG[$id]["htop"]=$top
+		MG[$id]["hseen"]=${MG[$id]["hsel"]:-0}
+		;;
+	who) msg_whoto "$id" "$top" ;;
 	esac
 	return 0
 }
@@ -544,6 +611,32 @@ fn msg_setoff(int id, int off) {
 fn huitrix_mouse(int id, act, btn, int r, int c, mods = "") {
 	local tag=
 
+	# the line between the list and the conversation (ticket 23410), as the Catalogue's: a press on
+	# it begins a drag (its thumb is the list's scrollbar, which the desktop takes before this), each
+	# step of the drag moves it, in the accent, and the release keeps it where it was let go
+	if [ -n "${MG[$id]["split"]-}" ]; then
+		case $act in
+		drag | release)
+			MG[$id]["live"] := msg_listat "$id" $((c - 1)) "${MG[$id]["w"]:-100}"
+			if [ "$act" = release ]; then
+				MG[$id]["split"]=
+				dt_splitdone MSG_LISTW "${MG[$id]["live"]}"
+				MG[$id]["live"]=
+			fi
+			return 0
+			;;
+		esac
+		MG[$id]["split"]=
+		MG[$id]["live"]=
+	fi
+	if [ "$act" = press ] && [ "$btn" = left ] && [ "${MG[$id]["mode"]-}" = rooms ] && [ -z "${MG[$id]["whom"]-}" ] &&
+	   (( c == ${MG[$id]["lw"]:-0} + 1 && r >= 1 && r <= ${MG[$id]["ldr"]:-0} )); then
+		# a narrow window's search has no line: its hits are the whole width
+		if ! msg_sq_showing "$id" || [ -z "${MG[$id]["narrow"]-}" ]; then
+			MG[$id]["split"]=1
+			return 0
+		fi
+	fi
 	# while the box has the keys, a press in it puts the cursor where it lands and a drag selects:
 	# the textarea's own (ticket 19807)
 	if msg_inbox "$id" && [ "$btn" = left ]; then
@@ -588,7 +681,9 @@ fn huitrix_click(int? id = "", int? r = "", int? c = "", btn = "") {
 	# closes it, and is no more than that
 	if [ "${MG[$id]["mode"]-}" = rooms ] && [ -n "${MG[$id]["whom"]-}" ]; then
 		read -ra wb <<< "${MG[$id]["whobox"]-}"
-		if [ -z "${wb[0]-}" ] || (( r < wb[0] || r > wb[1] || c < wb[2] || c > wb[3] )); then MG[$id]["whom"]=; fi
+		# a click before the list is drawn, or one outside the window's body (the one that chose it in a
+		# menu above the window, ticket 23410), is not a click on the room beside the list
+		if [ -n "${wb[0]-}" ] && (( r >= 1 && c >= 1 )) && (( r < wb[0] || r > wb[1] || c < wb[2] || c > wb[3] )); then MG[$id]["whom"]=; fi
 		return 0
 	fi
 	tag := dt_hit "$id" "$r" "$c" || return 0
@@ -611,6 +706,8 @@ fn huitrix_click(int? id = "", int? r = "", int? c = "", btn = "") {
 	rooms)
 		case $tag in
 		room:*) msg_pick "$id" "${tag#room:}" ;;
+		# a click on a heading of the list folds it, or unfolds it (ticket 23410)
+		head:*) msg_fold "$id" toggle "${tag#head:}" ;;
 		thread:*)
 			# a click on a thread's line opens the thread, or folds it when it is open
 			msg_canwrite "$id" || return 0

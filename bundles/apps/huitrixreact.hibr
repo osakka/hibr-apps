@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixreact "huitrix. Threads and reactions." 0.1.1
+app huitrixreact "huitrix. Threads and reactions." 0.1.2
 
 # React: the desktop's panel of emojis opens by the box; and if it is not there yet (an older
 # desktop), the few emojis of the keys 1 to 6 as a list. The choice comes to msg_emojipicked.
@@ -174,6 +174,7 @@ fn msg_who(int id, int j) {
 	[ -n "${MGM[$id][$j]["rwho"]-}" ] || { msg_notice "$id" "Nobody has reacted to this message" untilsync; return 0; }
 	MG[$id]["whom"]=${MGM[$id][$j]["eid"]}
 	MG[$id]["whotop"]=0
+	MG[$id]["whomax"]=
 	MG[$id]["whobox"]=
 	return 0
 }
@@ -190,50 +191,134 @@ fn msg_whokey(int id) {
 	msg_who "$id" "$pk"
 }
 
+# i, or View > People in This Room (ticket 23410): who is in the open room, in the list Who Reacted
+# is drawn in (msg_whodraw, MG whom @room), over the conversation, which stays as it was under it:
+# those who joined, then those asked in, each with their face and their name over their address.
+# Read once, when it is asked for, from what the store keeps of the room (mxs_members): nothing is
+# asked of the server. Their pictures are fetched as the conversation's are (msg_avstart).
+fn msg_members(int id) {
+	local sel=${MG[$id]["sel"]:-0} d=${MG[$id]["dir"]-} rid i nj=0 ni=0 ents= inv= avs=
+
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	(( ${MG[$id]["n"]:-0} > 0 )) || return 0
+	rid=${MGR[$id][$sel]["rid"]}
+	if [ "${MGR[$id][$sel]["enc"]-}" = 1 ]; then
+		msg_notice "$id" "huitrix cannot read this room yet, nor who is in it" untilsync
+		return 0
+	fi
+	MXS_NMEMB=0
+	if mxs_open "$d"; then
+		mxs_members "$rid" || MXS_NMEMB=0
+		mxs_close
+	fi
+	if (( MXS_NMEMB == 0 )); then
+		msg_notice "$id" "Who is in this room comes with the next sync" untilsync
+		return 0
+	fi
+	for ((i = 0; i < MXS_NMEMB; i++)); do
+		# each by the name the room knows them by (one who has said nothing yet has none in the store)
+		if [ "${MXS_MEMB[$i]["state"]}" = join ]; then
+			nj=$((nj + 1))
+			ents+="P"$'\t'"${MXS_MEMB[$i]["uid"]}"$'\t'"${MXS_MEMB[$i]["name"]}"$'\t'"${MXS_MEMB[$i]["face"]}"$'\n'
+		else
+			ni=$((ni + 1))
+			inv+="P"$'\t'"${MXS_MEMB[$i]["uid"]}"$'\t'"${MXS_MEMB[$i]["name"]}"$'\t'"${MXS_MEMB[$i]["face"]}"$'\n'
+		fi
+		[ -z "${MXS_MEMB[$i]["av"]}" ] || avs+="${MXS_MEMB[$i]["av"]}"$'\n'
+	done
+	ents="E"$'\t'"In the room"$'\t'0$'\t'"$nj"$'\n'"$ents"
+	(( ni == 0 )) || ents+="E"$'\t'"Asked in"$'\t'0$'\t'"$ni"$'\n'"$inv"
+	MG[$id]["whoents"]=$ents
+	MG[$id]["whoav"]=$avs
+	MG[$id]["whom"]=@room
+	MG[$id]["whotop"]=0
+	MG[$id]["whomax"]=
+	MG[$id]["whobox"]=
+	MG[$id]["typing"]=
+	msg_avstart "$id"
+	return 0
+}
+
 # A key while the list is up: it is the list's, and nothing else is done.
 fn msg_whonav(int id, key) {
-	local top=${MG[$id]["whotop"]:-0}
+	local top=${MG[$id]["whotop"]:-0} page=5
 
 	case $key in
-	esc | escape | w) MG[$id]["whom"]= ;;
-	down | j) MG[$id]["whotop"]=$((top + 1)) ;;
-	up | k) (( top <= 0 )) || MG[$id]["whotop"]=$((top - 1)) ;;
+	# the key that opened it closes it: w for who reacted, i for who is in the room
+	esc | escape | w | i) MG[$id]["whom"]= ;;
+	down | j) msg_whoto "$id" $((top + 1)) ;;
+	up | k) msg_whoto "$id" $((top - 1)) ;;
+	pagedown) msg_whoto "$id" $((top + page)) ;;
+	pageup) msg_whoto "$id" $((top - page)) ;;
+	home) msg_whoto "$id" 0 ;;
+	end) msg_whoto "$id" "${MG[$id]["whomax"]:-$top}" ;;
 	esac
 	return 0
+}
+
+# The list of who reacted, or who is in the room, from entry TOP: the one way it moves, by key, by
+# the wheel over it and by its bar (ticket 23410), kept between the first entry and where the last is
+# in sight (MG whomax, as msg_whodraw found it). Nothing of the room under it moves.
+fn msg_whoto(int id, int top) {
+	local max=${MG[$id]["whomax"]-}
+
+	[ -z "$max" ] || (( top <= max )) || top=$max
+	(( top >= 0 )) || top=0
+	MG[$id]["whotop"]=$top
 }
 
 # The list, over the conversation (rows 2 to BOT, from column X0, RW wide): a title, then each
 # emoji with how many gave it and under it each person, with their picture or initials and their
 # name ("you" for the account) over their id. It is drawn last, so it stands over what is under it.
 fn msg_whodraw(int id, int bot, int x0, int rw) {
-	local e=${MG[$id]["whom"]-} me=${MG[$id]["me"]-} m g k mine n i u nm a t row top ne=0 ht bw bx more=
+	local e=${MG[$id]["whom"]-} me=${MG[$id]["me"]-} m g k mine n i u nm a t row top ne=0 ht bw bx more= title=" Who gave them" maxtop used=0
 	local -a f gl ents
 
 	[ -n "$e" ] || return 0
-	m := msg_idxof "$id" "$e"
-	if [ -z "$m" ] || [ -z "${MGM[$id][$m]["rwho"]-}" ]; then
-		MG[$id]["whom"]=
-		return 0
-	fi
 	(( bot >= 5 )) || return 0
-	mapfile -t gl <<< "${MGM[$id][$m]["rwho"]}"
-	for g in "${gl[@]}"; do
-		f=()
-		IFS=$'\t' read -ra f <<< "$g"
-		ents[$ne]="E"$'\t'"${f[0]}"$'\t'"${f[1]}"$'\t'"$(( ${#f[@]} - 2 ))"
-		ne=$((ne + 1))
-		for ((i = 2; i < ${#f[@]}; i++)); do
-			ents[$ne]="P"$'\t'"${f[$i]}"
+	if [ "$e" = @room ]; then
+		# who is in the room (msg_members): the same list, its groups those who joined and those
+		# asked in
+		mapfile -t ents <<< "${MG[$id]["whoents"]%$'\n'}"
+		ne=${#ents[@]}
+		title=" Who is here"
+	else
+		m := msg_idxof "$id" "$e"
+		if [ -z "$m" ] || [ -z "${MGM[$id][$m]["rwho"]-}" ]; then
+			MG[$id]["whom"]=
+			return 0
+		fi
+		mapfile -t gl <<< "${MGM[$id][$m]["rwho"]}"
+		for g in "${gl[@]}"; do
+			f=()
+			IFS=$'\t' read -ra f <<< "$g"
+			ents[$ne]="E"$'\t'"${f[0]}"$'\t'"${f[1]}"$'\t'"$(( ${#f[@]} - 2 ))"
 			ne=$((ne + 1))
+			for ((i = 2; i < ${#f[@]}; i++)); do
+				ents[$ne]="P"$'\t'"${f[$i]}"
+				ne=$((ne + 1))
+			done
 		done
-	done
+	fi
 	bw=$rw
 	(( bw <= 44 )) || bw=44
 	bx=$((x0 + (rw - bw) / 2))
 	top=${MG[$id]["whotop"]:-0}
-	(( top < ne )) || top=$((ne - 1))
+	# the furthest it goes: where the last entry is in sight at the foot (rows 3 to BOT), so that the
+	# keys, the wheel and the bar stop there (the review of ticket 23410)
+	maxtop=$ne
+	for ((i = ne - 1; i >= 0; i--)); do
+		ht=$MSG_AV_ROWS
+		[[ ${ents[$i]} != E* ]] || ht=1
+		(( used + ht <= bot - 2 )) || break
+		used=$((used + ht))
+		maxtop=$i
+	done
+	(( maxtop < ne )) || maxtop=$((ne - 1))
+	(( top <= maxtop )) || top=$maxtop
 	(( top >= 0 )) || top=0
 	MG[$id]["whotop"]=$top
+	MG[$id]["whomax"]=$maxtop
 	MG[$id]["whobox"]="2 $bot $bx $((bx + bw - 1))"
 	console pen "$DT_INK" "$DT_WELL"
 	t := str pad "" "$bw"
@@ -255,9 +340,12 @@ fn msg_whodraw(int id, int bot, int x0, int rw) {
 			console put -p "w$id" "$row" "$bx" "$t"
 		else
 			u=${f[1]}
-			nm := mxs_who "$u"
+			# the name the entry brings (who is in the room), else the one the store keeps
+			nm=${f[2]-}
+			[ -n "$nm" ] || nm := mxs_who "$u"
 			a := mxs_avatar "$u"
-			msg_avatar "$id" "$row" $((bx + 1)) "$u" "$nm" "$a"
+			# the face's letters from the name alone, not the id a namesake is told apart by
+			msg_avatar "$id" "$row" $((bx + 1)) "$u" "${f[3]:-$nm}" "$a"
 			t=$nm
 			if [ "$u" = "$me" ]; then t="$nm (you)"; fi
 			console pen "$DT_INK" "$DT_WELL" bold
@@ -273,11 +361,14 @@ fn msg_whodraw(int id, int bot, int x0, int rw) {
 		row=$((row + ht))
 	done
 	console pen "$DT_ACTIVE" "$DT_WELL" bold
-	t=" Who gave them  (Esc: close"
+	t="$title  (Esc: close"
 	[ -z "$more" ] || t+=", down: more"
 	t+=")"
 	t := msg_fit "$t" "$bw"
 	console put -p "w$id" 2 "$bx" "$t"
+	# the desktop's scrollbar at its right edge when not every entry fits: held and dragged, or
+	# clicked, it moves the list (huitrix_scroll, key who), as the wheel over it does
+	dt_scrollbar "$id" 3 $((bx + bw - 1)) $((bot - 2)) "$ne" $((ne - maxtop)) "$top" who
 }
 
 # Open the thread of the message with event id EID, or close the one that is open

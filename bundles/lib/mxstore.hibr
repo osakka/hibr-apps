@@ -141,7 +141,8 @@
 #                           [i][n sender ts kind eid reply body]
 #   mxs_rooms               every room with what was said last, the room with the
 #                           newest message first, in MXS_ROOMS (MXS_NR of them):
-#                           [i][rid name direct enc ts who body eid from unread firstu rpe].
+#                           [i][rid name direct peer enc ts who body eid from unread firstu rpe].
+#                           peer is the other person of a chat of two (a user id), empty else.
 #                           An encrypted room, or one with no message, has ts 0 and no
 #                           who or body, and comes after the others, by name. eid and
 #                           from are the newest message's event id and sender (a user
@@ -174,6 +175,13 @@
 #                           ("read", "read later" or "error STATUS WHY")
 #   mxs_typing DIR RID ON   say the account is writing in the room (ON 1) or has stopped
 #                           (ON 0); mxs_typing_job as a job ("typed" or "error STATUS WHY")
+#   mxs_members RID         who is in the room, as the sync keeps it: MXS_NMEMB of them in
+#                           MXS_MEMB[i][uid name face av state], joined first, then asked in
+#                           (state join or invite), each by name; nothing is asked of the server
+#   mxs_create DIR KIND WHAT   begin a conversation: KIND person, a chat of two with WHAT
+#                           (@name:server, asked in); KIND room, a new room named WHAT. The id
+#                           in MXS_NEWROOM; the room comes with the next sync. mxs_create_job
+#                           says it in one line, "created ROOM" or "error STATUS WHY"
 #   mxs_who UID [RID]       the name the person goes by, or the id when none; with RID (a room,
 #                           or * for everyone the store knows) a namesake there is told apart:
 #                           `Bo (@bo:server)`
@@ -278,7 +286,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.11.3
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.12.0
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -398,6 +406,10 @@ MXS_CUT=0
 MXS_ROWS=0
 declare -gA MXS_ROOMS
 MXS_NR=0
+# what mxs_members says (who is in a room) and the room mxs_create made
+declare -gA MXS_MEMB
+MXS_NMEMB=0
+MXS_NEWROOM=
 # How long after it was heard "is writing" still counts when the server has not said that
 # the person stopped (a server says it after 30 seconds: this is a little longer), the
 # most messages mxs_unread counts, and what mxs_typers, mxs_unread and mxs_readpos say.
@@ -2288,13 +2300,14 @@ fn mxs_rooms() {
 			p=$((p + 1))
 		done
 		for ((q = n; q > p; q--)); do
-			for f in rid name direct enc ts who body eid from unread firstu rpe; do
+			for f in rid name direct peer enc ts who body eid from unread firstu rpe; do
 				MXS_ROOMS["$q"]["$f"]=${MXS_ROOMS["$((q - 1))"]["$f"]}
 			done
 		done
 		MXS_ROOMS["$p"]["rid"]=$rid
 		MXS_ROOMS["$p"]["name"]=$nm
 		MXS_ROOMS["$p"]["direct"]=${MXS_CHATS["$rid"]["direct"]-0}
+		MXS_ROOMS["$p"]["peer"]=${MXS_CHATS["$rid"]["peer"]-}
 		MXS_ROOMS["$p"]["enc"]=$enc
 		MXS_ROOMS["$p"]["ts"]=$ts
 		MXS_ROOMS["$p"]["who"]=$who
@@ -2448,6 +2461,154 @@ fn mxs_typing_job(dir, rid, on) {
 
 	mxs_typing "$dir" "$rid" "$on" || st=$?
 	if [ "$st" != 0 ]; then echo "error $st $MXS_ERR"; else echo "typed"; fi
+	return "$st"
+}
+
+# mxs_members RID: who is in the room, as the sync keeps it (the second line of `titles`, the
+# members the server said, ticket 23410): MXS_NMEMB of them in MXS_MEMB[i][uid name face av state],
+# those who joined first and then those asked in, each by the name they are drawn by (mxs_who,
+# with a namesake told apart; face the name without that, for their letters) and then by id. state
+# is join or invite; av the address of their
+# picture, empty when none. Nothing is asked of the server and nothing is written: the file is read
+# when the person asks to see who is there, never on a frame. The store need not be open, but
+# MXS_DIR is the account's folder and MXS_NAME and MXS_AV were read (mxs_open does both). 1, and
+# none, when the room is unknown or nothing of it is kept yet.
+fn mxs_members(rid) {
+	local chats= titles= u st nm k i j p q
+	local -A T
+	local -a keys
+
+	MXS_MEMB=()
+	MXS_NMEMB=0
+	[ -s "$MXS_DIR/titles" ] || return 1
+	{
+		IFS= read -r chats
+		IFS= read -r titles
+	} < "$MXS_DIR/titles" || :
+	[ -n "$titles" ] || return 1
+	json parse T "$titles" 2> /dev/null || return 1
+	keys=()
+	for u in "${!T["room"]["$rid"]["member"][@]}"; do
+		st=${T["room"]["$rid"]["member"]["$u"]-}
+		case $st in join | invite) ;; *) continue ;; esac
+		mxc_clean_field "$u" || continue
+		nm := mxs_memname "$u" "$rid" "${T["room"]["$rid"]["display"]["$u"]-}"
+		# the order: joined before asked in, then by name as a person reads it, then by id
+		p=1
+		[ "$st" = join ] || p=2
+		k="$p"$'\t'"${nm,,}"$'\t'"$u"
+		# put in its place (the rooms of a person are few: tens, never thousands)
+		for ((i = ${#keys[@]}; i > 0; i--)); do
+			[[ ${keys[$((i - 1))]} > $k ]] || break
+			keys[$i]=${keys[$((i - 1))]}
+		done
+		keys[$i]=$k
+	done
+	for ((j = 0; j < ${#keys[@]}; j++)); do
+		u=${keys[$j]##*$'\t'}
+		q=${keys[$j]%%$'\t'*}
+		nm := mxs_memname "$u" "$rid" "${T["room"]["$rid"]["display"]["$u"]-}"
+		MXS_MEMB[$j]["uid"]=$u
+		MXS_MEMB[$j]["name"]=$nm
+		# the name alone, without the id a namesake is told apart by: what a face's letters are made of
+		nm := mxs_memname "$u" "" "${T["room"]["$rid"]["display"]["$u"]-}"
+		MXS_MEMB[$j]["face"]=$nm
+		MXS_MEMB[$j]["av"]=${MXS_AV["$u"]-}
+		MXS_MEMB[$j]["state"]=join
+		[ "$q" = 1 ] || MXS_MEMB[$j]["state"]=invite
+	done
+	MXS_NMEMB=${#keys[@]}
+	(( MXS_NMEMB > 0 ))
+}
+
+# mxs_memname UID RID SHOWN: the name member UID of room RID is drawn by: the one the store keeps
+# for them (mxs_who, a namesake told apart), or, for one the store keeps no name of (a person who
+# has said nothing yet, or who is only asked in), the name the room's state gives them (SHOWN),
+# made plain; else the part of the id before the colon, as mxs_who says it.
+fn mxs_memname(uid, rid, shown = "") {
+	local nm
+
+	if [ -z "${MXS_NAME["$uid"]-}" ] && [ -n "$shown" ]; then
+		nm := mxs_plain "$shown"
+		[ -z "${nm//[[:space:]]/}" ] || { ret "$nm"; return 0; }
+	fi
+	nm := mxs_who "$uid" "$rid"
+	ret "$nm"
+}
+
+# mxs_create DIR KIND WHAT: begin a conversation (ticket 23410). KIND person: a chat of two with
+# WHAT, a Matrix id as @name:server, who is asked in (the specification's trusted_private_chat,
+# marked is_direct); KIND room: a new room named WHAT (private_chat: whoever is asked in may join).
+# The room's id is in MXS_NEWROOM; the room itself comes with the next sync, like any other. WHAT is
+# a person's text: a name is made one line (mxs_plain) and sent as a JSON string, and an id that is
+# not one is refused before anything is sent (status 1, MXS_ERR says why in words). The account's
+# m.direct is not changed: the library has no call to read it, and writing it without reading
+# would lose the person's other chats of two. Nothing is kept here, so no lock is taken. createRoom
+# has no key of the caller's, so a retry after no answer (3) may make a second room: the window
+# never retries by itself.
+fn mxs_create(dir, kind, what) {
+	local st=0 body q v
+	local -A Q r
+
+	MXS_NEWROOM=
+	mxs_account_read "$dir" || return 1
+	case $kind in
+	person)
+		if ! [[ $what =~ ^@[^:[:space:]]+:[^[:space:]]+$ ]] || ! mxc_clean_field "$what"; then
+			mxs_fail "mxstore: a person is written as @name:server"
+			return 1
+		fi
+		if [ "$what" = "$MXS_USER" ]; then
+			mxs_fail "mxstore: that is this account itself"
+			return 1
+		fi
+		Q["v"]=$what
+		q := json emit Q || { mxs_fail "mxstore: the id could not be written"; return 1; }
+		# the id as a JSON string: what json emit wrote after the key, whatever space it put there
+		v=${q#*:}
+		v=${v%\}}
+		v=${v#"${v%%[![:space:]]*}"}
+		v=${v%"${v##*[![:space:]]}"}
+		body='{"preset":"trusted_private_chat","is_direct":true,"invite":['"$v"']}'
+		;;
+	room)
+		what := mxs_plain "$what"
+		what := mxs_clip "$what" 255
+		if [ -z "${what//[[:space:]]/}" ]; then
+			mxs_fail "mxstore: a room needs a name"
+			return 1
+		fi
+		Q["name"]=$what
+		q := json emit Q || { mxs_fail "mxstore: the name could not be written"; return 1; }
+		body='{"preset":"private_chat",'"${q#\{}"
+		;;
+	*)
+		mxs_fail "mxstore: a conversation is with a person or a room"
+		return 1
+		;;
+	esac
+	r := mxc_create "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$body"
+	st=$?
+	if [ "$st" != 0 ]; then
+		mxs_fail "$MXC_ERR"
+		return "$st"
+	fi
+	MXS_NEWROOM=${r["room_id"]-}
+	if [[ $MXS_NEWROOM != "!"* ]] || ! mxc_clean_field "$MXS_NEWROOM"; then
+		MXS_NEWROOM=
+		mxs_fail "mxstore: the server answered no room id"
+		return 3
+	fi
+	return 0
+}
+
+# mxs_create_job DIR KIND WHAT: mxs_create as a job says it: one line, "created ROOM" or
+# "error STATUS WHY", and the status.
+fn mxs_create_job(dir, kind, what) {
+	local st=0
+
+	mxs_create "$dir" "$kind" "$what" || st=$?
+	if [ "$st" != 0 ]; then echo "error $st $MXS_ERR"; else echo "created $MXS_NEWROOM"; fi
 	return "$st"
 }
 

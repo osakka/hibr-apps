@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixfiles "huitrix. Files and pictures." 0.1.1
+app huitrixfiles "huitrix. Files and pictures." 0.1.2
 
 # The size of a person's picture as the person chose it (MSG_PICSIZE): the cells it takes, and the
 # narrowest conversation, in columns, that has room for it and its words. Called before anything
@@ -222,6 +222,15 @@ fn msg_avstart(int id) {
 			[ -z "$a" ] || want+="$a"$'\n'
 		done
 	done
+	# and where faces are shown (ticket 23410): the other person of each chat of two in the list, and
+	# who is in the room while that list is up (msg_members)
+	if [ "${MSG_SHOWPICS-1}" = 1 ]; then
+		for ((j = 0; j < ${MG[$id]["n"]:-0}; j++)); do
+			a=${MGR[$id][$j]["av"]-}
+			[ -z "$a" ] || want+="$a"$'\n'
+		done
+	fi
+	[ "${MG[$id]["whom"]-}" != @room ] || want+=${MG[$id]["whoav"]-}
 	while IFS= read -r a; do
 		[ -n "$a" ] || continue
 		[ -z "${once["$a"]+x}" ] || continue

@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.1.2
+app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.1.3
 
 # Only a window has typing and read receipts.
 fn msg_live(int id) {
@@ -15,13 +15,10 @@ fn msg_live(int id) {
 	msg_markread "$id"
 }
 
-# The chosen room's newest messages into MGM, the store being open; or, when the room
-# was opened from a hit (pin), what was said around that message.
-fn msg_readroom(int id) {
-	local sel=${MG[$id]["sel"]} rid
-
-	rid=${MGR[$id][$sel]["rid"]}
-	MG[$id]["rid"]=$rid
+# Nothing of the room shown is left: its messages, who is writing, and what the store said of its
+# history. msg_readroom starts so; msg_leaveto so too, so that a room whose store cannot be opened
+# shows none of the room left under its own name (the review of version 12 of ticket 23410).
+fn msg_clearroom(int id) {
 	unset MGM["$id"]
 	MG[$id]["nm"]=0
 	MG[$id]["tw"]=
@@ -32,6 +29,18 @@ fn msg_readroom(int id) {
 	MG[$id]["gap"]=0
 	MG[$id]["missing"]=0
 	MG[$id]["hwait"]=0
+}
+
+# The chosen room's newest messages into MGM, the store being open; or, when the room
+# was opened from a hit (pin), what was said around that message. From here the room is read
+# (MG notread goes): what it shows is its own, and a receipt may say so.
+fn msg_readroom(int id) {
+	local sel=${MG[$id]["sel"]} rid
+
+	rid=${MGR[$id][$sel]["rid"]}
+	MG[$id]["rid"]=$rid
+	msg_clearroom "$id"
+	MG[$id]["notread"]=
 	[ "${MGR[$id][$sel]["enc"]}" != 1 ] || return 0
 	msg_typingline "$id" "$rid"
 	if [ -n "${MG[$id]["pin"]-}" ]; then
@@ -767,6 +776,70 @@ fn msg_short(int ms) {
 
 # --- the rooms and the conversation -----------------------------------------
 
+# Where the conversation laid out by msg_layout stands in VM rows (MG off, lines back from the newest;
+# MG vm): where it was, or where it was to be brought, once: a hit in the middle (pinscroll), a thread
+# just opened into view (tfocus), and in the open room (REP 1) the line where the unread begin at the
+# top (ufocus). Each waits while there is nothing to show, as when the room's store could not be
+# read: it is for the messages, once they are read (the review of version 13 of ticket 23410).
+# msg_markread reads MG off only after this.
+fn msg_place(int id, int vm, int rep) {
+	local nl=${MG[$id]["nl"]:-0} off=${MG[$id]["off"]:-0}
+
+	if (( nl > 0 )) && [ -n "${MG[$id]["pinscroll"]-}" ]; then
+		if [ -n "${MG[$id]["plo"]-}" ]; then
+			off=$(( (${MG[$id]["plo"]} + ${MG[$id]["phi"]}) / 2 - vm / 2 ))
+		fi
+		MG[$id]["pinscroll"]=
+	fi
+	# its first message at the top if it does not all fit; the room is not moved otherwise
+	if (( nl > 0 )) && [ -n "${MG[$id]["tfocus"]-}" ]; then
+		if [ -n "${MG[$id]["tlo"]-}" ] && [ -n "${MG[$id]["thi"]-}" ]; then
+			(( off <= ${MG[$id]["tlo"]} )) || off=${MG[$id]["tlo"]}
+			(( ${MG[$id]["thi"]} < off + vm )) || off=$(( ${MG[$id]["thi"]} - vm + 1 ))
+		fi
+		MG[$id]["tfocus"]=
+	fi
+	# a room with none unread is at its newest message
+	if (( rep && nl > 0 )) && [ -n "${MG[$id]["ufocus"]-}" ]; then
+		if [ -n "${MG[$id]["ulo"]-}" ] && [ -z "${MG[$id]["pin"]-}" ]; then
+			off=$(( ${MG[$id]["ulo"]} - vm + 1 ))
+		fi
+		MG[$id]["ufocus"]=
+	fi
+	(( off <= nl - vm )) || off=$((nl - vm))
+	(( off >= 0 )) || off=0
+	MG[$id]["off"]=$off
+	MG[$id]["vm"]=$vm
+}
+
+# What a conversation with nothing to show says, in RET, in RW columns; REP is 1 for the open room.
+# It says it has nothing only when that is all there is (ticket 28629): what its gap is comes first,
+# as at the end of a room with messages (newer ones coming, or some the server did not give), then
+# what is true of the older ones. A room chosen whose store could not be read says that instead
+# (msg_leaveto; the next sync reads it again, as choosing it again does). Each in its short form
+# when narrow.
+fn msg_emptyline(int id, int rw, int rep) {
+	local t="No messages here yet" p=""
+
+	if (( ! rep )); then
+		:
+	elif [ -n "${MG[$id]["notread"]-}" ]; then
+		p="This conversation could not be read now. Trying again with the next sync"$'\t'"Could not be read. Trying again"
+	else
+		p := msg_gapline "$id"
+		if [ -z "$p" ]; then
+			case ${MG[$id]["hist"]-} in
+			fetching | catching | waiting | refused | unknown) p := msg_histline "$id" ;;
+			esac
+		fi
+	fi
+	if [ -n "$p" ]; then
+		t=${p%%$'\t'*}
+		if (( ${#t} > rw )) && [[ $p == *$'\t'* ]]; then t=${p#*$'\t'}; fi
+	fi
+	ret "$t"
+}
+
 # One conversation, from the lines msg_layout made: its title on row R0, and its
 # lines on the rows below it down to row LAST, the newest at the bottom, from the
 # line MG off. The message picked out (a hit that was opened) has its own colour, a
@@ -812,51 +885,10 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	nl=${MG[$id]["nl"]:-0}
 	vm=$((last - r0))
 	(( vm >= 1 )) || vm=1
-	off=${MG[$id]["off"]:-0}
-	if [ -n "${MG[$id]["pinscroll"]-}" ]; then
-		if [ -n "${MG[$id]["plo"]-}" ]; then
-			off=$(( (${MG[$id]["plo"]} + ${MG[$id]["phi"]}) / 2 - vm / 2 ))
-		fi
-		MG[$id]["pinscroll"]=
-	fi
-	# a thread that has just been opened is brought into view, its first message at the
-	# top if it does not all fit; the room is not moved otherwise
-	if [ -n "${MG[$id]["tfocus"]-}" ]; then
-		if [ -n "${MG[$id]["tlo"]-}" ] && [ -n "${MG[$id]["thi"]-}" ]; then
-			(( off <= ${MG[$id]["tlo"]} )) || off=${MG[$id]["tlo"]}
-			(( ${MG[$id]["thi"]} < off + vm )) || off=$(( ${MG[$id]["thi"]} - vm + 1 ))
-		fi
-		MG[$id]["tfocus"]=
-	fi
-	# a room opened with messages unread is brought to the line that says where they
-	# begin, once, at the top (a room with none is at its newest message)
-	if (( rep )) && [ -n "${MG[$id]["ufocus"]-}" ]; then
-		if [ -n "${MG[$id]["ulo"]-}" ] && [ -z "${MG[$id]["pin"]-}" ]; then
-			off=$(( ${MG[$id]["ulo"]} - vm + 1 ))
-		fi
-		MG[$id]["ufocus"]=
-	fi
-	(( off <= nl - vm )) || off=$((nl - vm))
-	(( off >= 0 )) || off=0
-	MG[$id]["off"]=$off
-	MG[$id]["vm"]=$vm
+	msg_place "$id" "$vm" "$rep"
+	off=${MG[$id]["off"]}
 	if (( nl == 0 )); then
-		# a room with nothing to show says so only when that is all there is (ticket 28629): what its gap
-		# is comes first, as at the end of a room with messages (newer ones coming, or some the server
-		# did not give), then what is true of the older ones; each in its short form when narrow
-		t="No messages here yet"
-		if (( rep )); then
-			p := msg_gapline "$id"
-			if [ -z "$p" ]; then
-				case ${MG[$id]["hist"]-} in
-				fetching | catching | waiting | refused | unknown) p := msg_histline "$id" ;;
-				esac
-			fi
-			if [ -n "$p" ]; then
-				t=${p%%$'\t'*}
-				if (( ${#t} > rw )) && [[ $p == *$'\t'* ]]; then t=${p#*$'\t'}; fi
-			fi
-		fi
+		t := msg_emptyline "$id" "$rw" "$rep"
 		console pen "$DT_DIM" "$DT_FACE"
 		msg_putnotice "$id" $((r0 + 2)) "$x0" "$rw" "$t"
 	fi
@@ -1115,11 +1147,12 @@ fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) 
 # over the conversation's width from X0, RW wide, and its scrollbar's column. It answers the last
 # row it took.
 fn msg_drawhead(int id, int x0, int rw, int big, int sel) {
-	local r=1 nm st t people=${MG[$id]["people"]:-0}
+	local r=1 nm st t
 
 	nm=${MGR[$id][$sel]["name"]}
 	st=Room
-	(( sel >= people )) || st="Direct chat"
+	# what it is, said by the room itself (a chat of two stands under Unread too, ticket 23410)
+	[ "${MGR[$id][$sel]["direct"]-}" != 1 ] || st="Direct chat"
 	if [ "${MGR[$id][$sel]["enc"]}" = 1 ]; then
 		nm="x $nm"
 		st="Encrypted: not read here yet"
@@ -1150,11 +1183,12 @@ fn msg_drawrooms(int id, int h, int w) {
 	h=$((h - sr))
 	# below about 28 rows or 90 columns the window is small: the head has one row, the box one
 	if (( h >= 28 && w >= 90 )); then big=1; fi
-	lw=$((w * 36 / 100))
-	(( lw >= 22 )) || lw=22
-	(( lw <= 40 )) || lw=40
-	# the wheel asks which side the pointer is over
+	# the list's width: where the person left the line (msg_listw, ticket 23410)
+	lw := msg_listw "$id" "$w"
+	# the wheel and a press on the line ask which side the pointer is over, and a key that moves
+	# the line how wide the window is
 	MG[$id]["lw"]=$lw
+	MG[$id]["w"]=$w
 	# the list is columns 1 to LW, the divider LW + 1, a column of air, then the conversation, a
 	# column of air, and its scrollbar on the last column, W
 	x0=$((lw + 3))
@@ -1575,6 +1609,13 @@ fn msg_markread(int id) {
 
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
 	(( ${MG[$id]["n"]:-0} > 0 )) || return 0
+	# a room chosen whose store could not be read shows nothing of it: nothing of it is read yet
+	[ -z "${MG[$id]["notread"]-}" ] || return 0
+	# and what is in view is known only once the room as read was laid out as the open room and put
+	# where it was to be brought (msg_drawconv): until then MG off says nothing (the review of version
+	# 13 of ticket 23410)
+	[ "${MG[$id]["lgen"]-}" = "${MG[$id]["gen"]-}" ] && [ "${MG[$id]["lblk"]-}" = 1 ] || return 0
+	[ -z "${MG[$id]["ufocus"]-}" ] && [ -z "${MG[$id]["pinscroll"]-}" ] || return 0
 	[ "${MGR[$id][$sel]["enc"]-}" != 1 ] || return 0
 	[ -z "${DT_FOCUS-}" ] || [ "$DT_FOCUS" = "$id" ] || return 0
 	[ -z "${MG[$id]["pin"]-}" ] || return 0
