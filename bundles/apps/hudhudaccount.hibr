@@ -1,0 +1,564 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+
+strict
+
+app hudhudaccount "Hudhud. Sign-in, sync, notifications and shared utilities." 0.1.4
+
+# The old client keeps syncing with its window shut. Check its process
+# title under the store lock, including jobs still finishing after Exit.
+fn msg_previous_running() {
+	local file name
+	[ -r /proc/self/comm ] || return 0
+	for file in /proc/[0-9]*/comm; do
+		IFS= read -r name 2> /dev/null < "$file" || continue
+		case $name in app:huitrix | app:messenger) return 0 ;; esac
+	done
+	return 1
+}
+
+# Move between sibling names only. A populated destination always wins.
+# mv -n can skip successfully, so check where the source ended up.
+fn msg_move_store(base) {
+	local old="$base/huitrix" new="$base/hudhud" locked=
+	[ ! -e "$new" ] && [ ! -L "$new" ] || return 0
+	[ -d "$old" ] || return 0
+	[ ! -L "$old" ] || return 1
+	[ ! -L "$old/main" ] || return 1
+	if msg_previous_running; then return 1; fi
+	if [ -d "$old/main" ]; then
+		mxs_lock "$old/main" || return 1
+		locked=1
+	fi
+	if ! msg_previous_running && mv -n -T -- "$old" "$new" && [ ! -e "$old" ]; then
+		[ -z "$locked" ] || mxs_unlock "$new/main"
+		return 0
+	fi
+	[ -z "$locked" ] || mxs_unlock "$old/main"
+	return 1
+}
+
+fn msg_dir() { ret "${XDG_DATA_HOME:-$HOME/.local/share}/hibr/hudhud/main"; }
+
+# The time now, in seconds. HUDHUD_NOW fixes it, so that a test has its own day.
+fn msg_now() { ret "${HUDHUD_NOW:-$EPOCHSECONDS}"; }
+
+# Seconds between one sync and the next.
+fn msg_every() { ret "${HUDHUD_EVERY:-$MSG_EVERY}"; }
+
+# TEXT on one line, cut to N characters (with an ellipsis) and padded to N.
+fn msg_fit(t, int n) {
+	(( n > 0 )) || { ret ""; return 0; }
+	t=${t//$'\n'/ }
+	(( ${#t} <= n )) || t="${t:0:$((n - 1))}…"
+	t := str pad "$t" "$n"
+	ret "$t"
+}
+
+# Keep a translated notice inside its pane even in a narrow window.
+fn msg_putnotice(int id, int r, int c, int width, text) {
+	local t
+	t := dt_tr "$text"
+	t := msg_fit "$t" "$width"
+	console put -p "w$id" "$r" "$c" "$t"
+}
+
+# Sign out: this session ends on the server and the account is forgotten here (what was read
+# stays on this computer). It is a job, as the sign in is; the sign in form comes back.
+fn msg_signout(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	dt_jobrunning signout "$id" > /dev/null && return 0
+	MSG_DIR=${MG[$id]["dir"]}
+	if dt_job signout "$id" msg_signedout msg_signoutjob; then
+		MG[$id]["status"]="Signing out…"
+	else
+		MG[$id]["status"]="It could not be started"
+	fi
+	return 0
+}
+
+# The job's side: it has its own copy of the variables.
+fn msg_signoutjob() {
+	mxs_signout_job "$MSG_DIR"
+}
+
+fn msg_signedout(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why
+
+	l := dt_joblast "$n"
+	if [[ $l == signedout* ]]; then
+		dt_untick msg_tick
+		msg_state 0 0 0 ""
+		id=$MSG_WINDOW
+	fi
+	[ -n "$id" ] && [ -n "${MG[$id]["mode"]-}" ] || return 0
+	case $l in
+	signedout*)
+		MG[$id]["typing"]=
+		MG[$id]["compose"]=
+		MG[$id]["composecur"]=0
+		msg_form "$id"
+		MG[$id]["status"]="You are signed out. What was read stays on this computer"
+		;;
+	*)
+		why=${l#error }
+		why=${why#* }
+		MG[$id]["status"]="Could not sign out${why:+: $why}"
+		;;
+	esac
+	dt_want 0
+}
+
+# The sign in form, empty.
+fn msg_form(int id) {
+	MG[$id]["mode"]=signin
+	MG[$id]["server"]=
+	MG[$id]["servercur"]=0
+	MG[$id]["user"]=
+	MG[$id]["usercur"]=0
+	MG[$id]["pass"]=
+	MG[$id]["passcur"]=0
+	MG[$id]["ca"]=
+	MG[$id]["focus"]=server
+	MG[$id]["busy"]=
+}
+
+# Opening a window reads the account without changing its sync schedule.
+fn msg_enter(int id) {
+	MG[$id]["mode"]=rooms
+	MG[$id]["status"]=
+	msg_load "$id"
+	msg_restore "$id"
+}
+
+# --- the sign in form -------------------------------------------------------
+
+# The first thing anybody sees of Hudhud (ticket 19807): the form as one block of its own
+# (DT_CARD) in the middle of the window, with room around it, as the conversation's blocks are
+# drawn. In it, the heading and what Hudhud is for, the desktop's three fields with their labels
+# beside them, as its dialogs have them, what to type, the certificate chosen, what is happening or
+# went wrong (a line a row), and the buttons. Where the window is too low for the block to stand
+# free it starts at the top. Where each field starts is kept (MG fx), for a click to place its cursor.
+fn msg_drawform(int id, int h, int w) {
+	local f=${MG[$id]["focus"]} k on t sec cw ch x y r fx fw ns=0 bw
+	local -A labs=([server]="Server:" [user]="User:" [pass]="Password:")
+
+	if [ -n "${MG[$id]["busy"]}" ]; then
+		ns=1
+	elif [ -n "${MG[$id]["status"]}" ]; then
+		while IFS= read -r k; do ns=$((ns + 1)); done <<< "${MG[$id]["status"]}"
+	fi
+	(( ns >= 1 )) || ns=1
+	# the block: 68 columns at most, with air at both sides; the whole width of a small window
+	cw=$((w - 8))
+	(( cw <= 68 )) || cw=68
+	(( cw >= 40 )) || cw=$((w - 2))
+	ch=$((16 + ns))
+	x=$((1 + (w - cw) / 2))
+	y=$((1 + (h - ch) / 2))
+	(( y >= 1 )) || y=1
+	fx=$((x + 13))
+	fw=$((cw - 15))
+	(( fw >= 4 )) || fw=4
+	MG[$id]["fx"]=$fx
+	console pen "$DT_INK" "$DT_CARD"
+	console fill -p "w$id" "$y" "$x" "$ch" "$cw" " "
+
+	console pen "$DT_INK" "$DT_CARD" bold
+	dt_tput "$id" $((y + 1)) $((x + 2)) "Sign in to Matrix"
+	console pen "$DT_SOFT" "$DT_CARD"
+	t := msg_cut "Messages are kept on this computer, so they can be found." $((cw - 4))
+	console put -p "w$id" $((y + 2)) $((x + 2)) "$t"
+	r=$((y + 4))
+	for k in server user pass; do
+		console pen "$DT_INK" "$DT_CARD"
+		dt_tput "$id" "$r" $((x + 2)) "${labs[$k]}"
+		on=0
+		[ "$f" = "$k" ] && on=1
+		t=${MG[$id]["$k"]}
+		sec=
+		if [ "$k" = pass ]; then
+			t := str repeat "*" "${#t}"
+			sec=1
+		fi
+		dt_textdraw "$id" "$r" "$fx" "$fw" "$t" "${MG[$id]["${k}cur"]}" "$on" "" "$sec"
+		dt_wreg "$id" "$r" "$fx" "$fw" "$k"
+		r=$((r + 2))
+	done
+	console pen "$DT_SOFT" "$DT_CARD"
+	t := msg_cut "The server's address, then your Matrix id, as @you:example.org" $((cw - 4))
+	console put -p "w$id" "$r" $((x + 2)) "$t"
+	# the certificate file the person chose, said where they can see it; there is none until they do
+	if [ -n "${MG[$id]["ca"]-}" ]; then
+		console pen "$DT_INK" "$DT_CARD"
+		t := msg_cut "Certificate: ${MG[$id]["ca"]##*/}" $((cw - 4))
+		console put -p "w$id" $((r + 1)) $((x + 2)) "$t"
+	fi
+	r=$((r + 3))
+	if [ -n "${MG[$id]["busy"]}" ]; then
+		console pen "$DT_SOFT" "$DT_CARD"
+		t := msg_cut "${MG[$id]["busy"]}" $((cw - 4))
+		console put -p "w$id" "$r" $((x + 2)) "$t"
+	elif [ -n "${MG[$id]["status"]}" ]; then
+		# a status may be several lines: each on a row of its own, never cut into the next
+		console pen "$DT_BAD" "$DT_CARD"
+		while IFS= read -r k; do
+			t := msg_cut "$k" $((cw - 4))
+			console put -p "w$id" "$r" $((x + 2)) "$t"
+			r=$((r + 1))
+		done <<< "${MG[$id]["status"]}"
+	fi
+	# the buttons, in the middle of the block's last row but one: the last is for their shadow
+	bw := dt_btnw "Sign in" "Certificate…"
+	dt_buttons "$id" $((y + ch - 2)) $((x + (cw - bw) / 2)) "$f" ok "Sign in" choose "Certificate…"
+}
+
+fn msg_formkey(int id, k) {
+	local f=${MG[$id]["focus"]} d onb=1 res
+
+	[ -z "${MG[$id]["busy"]}" ] || return 0
+	case $f in server | user | pass) onb=0 ;; esac
+	if d := dt_focuskey "$k" "$onb"; then
+		MG[$id]["focus"] := dt_focus "$f" "$d" "${MSG_ORDER[@]}"
+		return 0
+	fi
+	case $k in
+	enter)
+		if [ "$f" = choose ]; then msg_cafile "$id"; else msg_do "$id"; fi
+		return 0
+		;;
+	esac
+	case $f in server | user | pass) ;; *) return 1 ;; esac
+	res := dt_textkey "${MG[$id]["$f"]}" "${MG[$id]["${f}cur"]}" "$k" || return 1
+	MG[$id]["$f"]=${res% *}
+	MG[$id]["${f}cur"]=${res##* }
+	return 0
+}
+
+# Sign in, as a job.
+fn msg_do(int id) {
+	local s=${MG[$id]["server"]} u=${MG[$id]["user"]} p=${MG[$id]["pass"]}
+
+	[ -z "${MG[$id]["busy"]}" ] || return 0
+	if [ -z "$s" ] || [ -z "$u" ] || [ -z "$p" ]; then
+		MG[$id]["status"]="The server, the user and the password are all needed"
+		return 0
+	fi
+	if ! mxs_address "$s"; then
+		MG[$id]["status"]=$MXS_ERR
+		return 0
+	fi
+	MSG_DIR=${MG[$id]["dir"]}
+	MSG_SERVER=$RET
+	MSG_CA=${MG[$id]["ca"]-}
+	MSG_USER=$u
+	MSG_PASS=$p
+	if dt_job signin "$id" msg_signed msg_signinjob; then
+		MG[$id]["busy"]="Signing in…"
+		MG[$id]["status"]=
+	else
+		MG[$id]["status"]="It could not be started"
+	fi
+	MSG_PASS=
+	return 0
+}
+
+# The job's side: it has its own copy of the variables above.
+fn msg_signinjob() {
+	local st=0
+
+	mxs_signin "$MSG_DIR" "$MSG_SERVER" "$MSG_CA" "$MSG_USER" "$MSG_PASS" "Hudhud on hibr" || st=$?
+	if [ "$st" = 0 ]; then
+		echo "signed"
+	elif [ "${MXC_CODE-}" = CERTIFICATE ]; then
+		# the one failure the person can mend: said apart, so that the window says what to do
+		echo "certificate $st"
+	else
+		echo "error $st $MXS_ERR"
+	fi
+	return "$st"
+}
+
+fn msg_signed(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why
+
+	[ -z "$MSG_EXITING" ] || return 0
+	if [ "$st" = 0 ]; then
+		msg_session
+		if [ -n "$MSG_WINDOW" ]; then
+			MG[$MSG_WINDOW]["pass"]=
+			MG[$MSG_WINDOW]["passcur"]=0
+			MG[$MSG_WINDOW]["busy"]=
+			msg_enter "$MSG_WINDOW"
+		fi
+		msg_sync
+		return 0
+	fi
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	MG[$id]["busy"]=
+	# The password goes, but not when the secure connection failed for the certificate: nothing was
+	# sent, and the person is about to choose a file and sign in again, not to type it all anew.
+	case $l in
+	certificate*) ;;
+	*)
+		MG[$id]["pass"]=
+		MG[$id]["passcur"]=0
+		;;
+	esac
+	why=
+	case $l in
+	certificate*)
+		# plain words, and where to go: the button that takes the file
+		if [ -n "${MG[$id]["ca"]-}" ]; then
+			MG[$id]["status"]=$'This certificate file does not fit this server.\nChoose another one with the button below.'
+		else
+			MG[$id]["status"]=$'This computer does not know this server\'s certificate.\nChoose the file its people gave you (button below).'
+		fi
+		MG[$id]["focus"]=choose
+		dt_want 0
+		return 0
+		;;
+	error*) why=${l#error }; why=${why#* } ;;
+	esac
+	MG[$id]["status"]="Could not sign in${why:+: $why}"
+	MG[$id]["focus"]=pass
+	dt_want 0
+}
+
+# The certificate file, chosen with the desktop's own file picker (as Mail's Save Attachment).
+# It starts where the person last chose from, and the answer comes to msg_chosen. (Not msg_choose: that one picks a message to reply to.)
+fn msg_cafile(int id) {
+	[ -z "${MG[$id]["busy"]}" ] || return 0
+	dt_filepick open "Certificate file" "Certificates:pem crt cer|All files:*" "" "" msg_chosen "$id"
+}
+
+fn msg_chosen(id = "", path = "", type = "") {
+	[ -n "$path" ] || return 0
+	[ "${MG[$id]["mode"]-}" = signin ] || return 0
+	MG[$id]["ca"]=$path
+	MG[$id]["status"]=
+	MG[$id]["focus"]=ok
+	dt_want 0
+}
+
+# --- the sync ---------------------------------------------------------------
+
+# One main account per process. A window can come and go while a job runs.
+# Only publish a changed snapshot to the optional menu bar part.
+fn msg_state(signed, connected, count, newest) {
+	if [ "$MSG_SIGNED" = "$signed" ] && [ "$MSG_CONNECTED" = "$connected" ] &&
+	   [ "$MSG_UNREAD" = "$count" ] && [ "$MSG_NEWEST" = "$newest" ]; then return 0; fi
+	MSG_SIGNED=$signed
+	MSG_CONNECTED=$connected
+	MSG_UNREAD=$count
+	MSG_NEWEST=$newest
+	if dt_has msg_bar_changed; then msg_bar_changed; fi
+	return 0
+}
+
+fn msg_summary(connected) {
+	local i u count=0 newest=
+
+	for ((i = 0; i < MXS_NR; i++)); do
+		[ "${MXS_ROOMS[$i]["enc"]}" != 1 ] || continue
+		u=${MXS_ROOMS[$i]["unread"]:-0}
+		(( u > 0 )) || continue
+		count=$((count + u))
+		[ -n "$newest" ] || newest=${MXS_ROOMS[$i]["rid"]}
+	done
+	msg_state 1 "$connected" "$count" "$newest"
+}
+
+# A restored window may already have checked the account.
+fn msg_atstart() {
+	[ "$MSG_ATSTART" = 1 ] && [ -z "$MSG_CHECKED" ] || return 0
+	msg_session
+}
+
+# A job can outlive the window. Let it finish without restarting or notifying.
+fn msg_exit() {
+	MSG_EXITING=1
+	MSG_CHECKED=
+	dt_untick msg_tick
+	msg_state 0 0 0 ""
+	[ -z "$MSG_WINDOW" ] || dt_del "$MSG_WINDOW"
+	return 0
+}
+
+fn msg_session() {
+	local d
+
+	d := msg_dir
+	if [ -n "${MXS_LIBDONE-}" ] && ! msg_move_store "${d%/hudhud/main}"; then
+		return 0
+	fi
+	MSG_CHECKED=1
+	if [ -n "${MXS_LIBDONE-}" ] && mxs_me "$d"; then
+		MSG_ME=$MXS_ME
+		dt_ticker msg_tick
+		msg_state 1 0 0 ""
+	else
+		msg_state 0 0 0 ""
+	fi
+}
+
+# Room notices belong to the window. Only a success or a passing hint
+# gives way to the next successful sync. Keep failures and work in flight.
+fn msg_notice(int id, text, untilsync = "") {
+	MG[$id]["status"]=$text
+	MG[$id]["untilsync"]=$untilsync
+}
+
+# With ROOM, the store fetches that room's history before any other's (mxs_sync_job DIR RID):
+# somebody turned back to the top of what it has (msg_older). While a sync runs, the room is
+# kept in MSG_WANT, and msg_synced starts the next one at once.
+fn msg_sync(quiet = "", room = "") {
+	local d want
+
+	[ "$MSG_SIGNED" = 1 ] || return 0
+	# A refresh can join the clock's request. Keep any previous sync
+	# failure visible until a successful answer, including across reopen.
+	if [ -z "$quiet" ]; then
+		MSG_SYNC_VISIBLE=1
+	fi
+	[ -z "$room" ] || MSG_WANT=$room
+	d := msg_dir
+	if dt_jobrunning sync main > /dev/null; then return 0; fi
+	MSG_LAST=$EPOCHSECONDS
+	want=$MSG_WANT
+	MSG_WANT=
+	if ! dt_job sync main msg_synced msg_pull "$d" "$want"; then
+		MSG_SYNC_VISIBLE=
+		MSG_SYNC_ERROR="The sync could not be started"
+		msg_state 1 0 "$MSG_UNREAD" "$MSG_NEWEST"
+	fi
+	return 0
+}
+
+fn msg_synced(int n, int st) {
+	local id=$MSG_WINDOW l why connected=0
+
+	[ -z "$MSG_EXITING" ] && [ "$MSG_SIGNED" = 1 ] || return 0
+	msg_presence_result "$n"
+
+	MSG_SYNC_VISIBLE=
+	MSG_SYNC_ERROR=
+	l := dt_joblast "$n"
+	case $l in
+	synced)
+		connected=1
+		if [ -n "$id" ]; then
+			MG[$id]["avgen"]=$(( ${MG[$id]["avgen"]:-0} + 1 ))
+			# a notice that waits for the room to catch up goes in msg_readroom, when it has
+			if [ -n "${MG[$id]["untilsync"]-}" ] && [ "${MG[$id]["untilsync"]}" != caught ]; then msg_notice "$id" ""; fi
+		fi
+		;;
+	"error 4"*)
+		if [ -n "$id" ]; then
+			MG[$id]["compose"]=
+			MG[$id]["composecur"]=0
+			MG[$id]["rid"]=
+		fi
+		MSG_ME=
+		MSG_BASE=
+		MSG_SEEN=()
+		MSG_DRAFT=()
+		MSG_SEND=()
+		MSG_ROOM=
+		msg_state 0 0 0 ""
+		if [ -n "$id" ]; then
+			msg_form "$id"
+			MG[$id]["status"]="Your session has ended: sign in again"
+			dt_want 0
+		fi
+		return 0
+		;;
+	"error 5"*) MSG_SYNC_ERROR="Another sync is running" ;;
+	error*)
+		why=${l#error }
+		why=${why#* }
+		MSG_SYNC_ERROR="Could not sync${why:+: $why}"
+		;;
+	*) MSG_SYNC_ERROR="Could not sync" ;;
+	esac
+	if msg_snapshot "$id"; then
+		msg_notify
+		msg_summary "$connected"
+	else
+		msg_state 1 "$connected" "$MSG_UNREAD" "$MSG_NEWEST"
+	fi
+	# somebody turned back to a room's oldest message meanwhile: that room is fetched now
+	if [ -n "$MSG_WANT$MSG_PENDING_STATUS" ]; then msg_sync quiet; fi
+	[ -z "$id" ] || dt_want 0
+	return 0
+}
+
+# A job wakes the loop when it finishes. Never poll a slow job.
+fn msg_tick() {
+	local ev w
+
+	[ "$MSG_SIGNED" = 1 ] || return 0
+	ev := msg_every
+	if (( EPOCHSECONDS - MSG_LAST >= ev )); then
+		msg_sync quiet
+	fi
+	w=$(( (ev - (EPOCHSECONDS - MSG_LAST)) * 1000 + 500 ))
+	(( w > 0 )) && dt_want "$w"
+	return 0
+}
+
+# Only the sync callback advances the baseline, even with no window.
+fn msg_notify() {
+	local i rid eid from nm who body open= id=$MSG_WINDOW
+
+	if [ -n "$id" ] && [ "${DT_FOCUS:-$id}" = "$id" ]; then open=${MG[$id]["rid"]-}; fi
+	for ((i = 0; i < MXS_NR; i++)); do
+		rid=${MXS_ROOMS[$i]["rid"]}
+		eid=${MXS_ROOMS[$i]["eid"]-}
+		[ -n "$eid" ] || continue
+		from=${MXS_ROOMS[$i]["from"]-}
+		if [ -n "$MSG_BASE" ] && [ "${MSG_SEEN[$rid]-}" != "$eid" ] && [ "$from" != "$MSG_ME" ] &&
+		   [ "${MXS_ROOMS[$i]["enc"]}" != 1 ] && [ "$rid" != "$open" ]; then
+			nm := mxs_plain "${MXS_ROOMS[$i]["name"]}"
+			who := mxs_plain "${MXS_ROOMS[$i]["who"]}"
+			body := mxs_plain "${MXS_ROOMS[$i]["body"]}"
+			(( ${#body} <= MSG_NOTE_MAX )) || body="${body:0:$((MSG_NOTE_MAX - 1))}…"
+			if [ "$MSG_STATUS" != quiet ] && command -v dt_notifyfrom > /dev/null; then
+				# a 1:1 is called by the other person, so "WHO in ROOM" would say the name twice
+				if [ "${MXS_ROOMS[$i]["direct"]-0}" = 1 ]; then
+					dt_notifyfrom "Hudhud" "$who: $body" msg_show "$rid"
+				else
+					dt_notifyfrom "Hudhud" "$who in $nm: $body" msg_show "$rid"
+				fi
+			fi
+		fi
+		MSG_SEEN[$rid]=$eid
+	done
+	MSG_BASE=1
+}
+
+# A launch of a once-only app drops its argument when a window exists.
+fn msg_show(rid = "") {
+	local i id=$MSG_WINDOW
+
+	if [ -z "$id" ]; then
+		dt_launch hudhud "$rid"
+		return 0
+	fi
+	dt_raise "$id"
+	if [ -n "$rid" ] && [ "${MG[$id]["mode"]-}" = rooms ]; then
+		for ((i = 0; i < ${MG[$id]["n"]:-0}; i++)); do
+			[ "${MGR[$id][$i]["rid"]}" = "$rid" ] || continue
+			dt_searchclear "$id"
+			msg_pick "$id" "$i"
+			break
+		done
+	fi
+	dt_want 0
+}
+
+fn msg_hide() {
+	[ -z "$MSG_WINDOW" ] || dt_wantclose "$MSG_WINDOW"
+}

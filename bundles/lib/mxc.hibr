@@ -1,7 +1,7 @@
 #!/usr/bin/env hibr
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # hibr: 0.99.628
-# mxc -- the one Matrix library of huitrix: the read side and the write side. A
+# mxc -- the one Matrix library of Hudhud: the read side and the write side. A
 # library (kind `lib`) for scripts; written from the Matrix client-server
 # specification, to the interface of
 # docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md.
@@ -216,7 +216,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.8.1
+app mxc "The Matrix library of Hudhud: sign in, listen, rooms, older messages, writing and files" 0.8.2
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}

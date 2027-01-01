@@ -1,0 +1,820 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+
+strict
+
+app hudhudcommands "Hudhud. Desktop callbacks, commands and menus." 0.2.2
+
+# --- the window -------------------------------------------------------------
+
+fn hudhud_open(int id, arg = "") {
+	local d
+
+	MSG_EXITING=
+	MSG_WINDOW=$id
+	d := msg_dir
+	MG[$id]["dir"]=$d
+	MG[$id]["sel"]=0
+	MG[$id]["off"]=0
+	MG[$id]["n"]=0
+	MG[$id]["nm"]=0
+	MG[$id]["gen"]=0
+	MG[$id]["status"]=
+	MG[$id]["busy"]=
+	MG[$id]["compose"]=
+	MG[$id]["composecur"]=0
+	MG[$id]["typing"]=
+	MG[$id]["pick"]=
+	if [ -z "${MXS_LIBDONE-}" ]; then
+		MG[$id]["mode"]=nolib
+		return 0
+	fi
+	[ -n "$MSG_CHECKED" ] || msg_session
+	if [ -z "$MSG_CHECKED" ]; then
+		MG[$id]["mode"]=move
+	elif [ "$MSG_SIGNED" = 1 ]; then
+		MG[$id]["rid"]=${arg:-$MSG_ROOM}
+		msg_enter "$id"
+	else
+		msg_form "$id"
+	fi
+	return 0
+}
+
+fn hudhud_close(int id) {
+	if [ "$MSG_WINDOW" = "$id" ]; then
+		if [ "${MG[$id]["mode"]-}" = rooms ]; then
+			msg_save "$id"
+			MSG_ROOM=${MG[$id]["rid"]-}
+		fi
+		MSG_WINDOW=
+	fi
+	unset MG["$id"] MGR["$id"] MGM["$id"] MGL["$id"] MGQ["$id"] MGH["$id"]
+	dt_searchfree "$id"
+	# the box's textarea (msg_tbin), as Stickies frees its own
+	tb_free "$id"
+	return 0
+}
+
+fn hudhud_idle(int id) {
+	msg_settings "$id"
+	[ "${MG[$id]["mode"]-}" != rooms ] || msg_live "$id"
+	msg_sq_idle "$id"
+}
+
+# The Edit menu's Find: the same as /, the search bar of the desktop.
+fn hudhud_find(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	dt_searchopen "$id"
+	return 0
+}
+
+# --- commands, menus and the right button -----------------------------------
+#
+# Everything the window can do is one name of MSG_COMMANDS, and every way to it goes through
+# msg_cmd: the keys (hudhud_key), the menus (hudhud_menus) and the menus of the right
+# button (hudhud_context). A command with no item in a menu is not a command here:
+# tests/hudhud/menus holds this list against the text of the menus, and fails when a name
+# is in one and not the other. msg_mi is the one way an item is made: it is dimmed, never
+# left out, when the command cannot be done just now (a menu that changes shape cannot be
+# learned), and shows the letter that does it beside its words.
+MSG_COMMANDS=(write reply react thread who older newer nextlink openlink open save picture attach find sync
+	signout settings exit prevroom nextroom firstroom lastroom searchroom newchat members fold unfold wider
+	narrower category newcat renamecat removecat headup headdown roomup roomdown searchfrom)
+
+fn msg_cmd(int id, what) {
+	local sel=${MG[$id]["sel"]:-0}
+
+	case $what in
+	write) msg_writing "$id" ;;
+	reply) msg_reply "$id" ;;
+	react) msg_reactask "$id" ;;
+	thread) msg_thread "$id" ;;
+	who) msg_whokey "$id" ;;
+	older) msg_choose "$id" 1 ;;
+	newer) msg_choose "$id" -1 ;;
+	nextlink) msg_linknext "$id" ;;
+	openlink) msg_linkopen "$id" ;;
+	open) msg_fileopen "$id" ;;
+	save) msg_filesave "$id" ;;
+	picture) msg_picture "$id" ;;
+	attach) MG[$id]["typing"]=; msg_attach "$id" ;;
+	find) hudhud_find "$id" ;;
+	sync) msg_sync ;;
+	signout) msg_signout "$id" ;;
+	settings) dt_panelpane hudhudset ;;
+	exit) msg_exit ;;
+	prevroom) msg_roomstep "$id" -1 ;;
+	nextroom) msg_roomstep "$id" 1 ;;
+	firstroom) msg_roomend "$id" 1 ;;
+	lastroom) msg_roomend "$id" -1 ;;
+	searchroom) msg_searchfor "$id" "${MGR[$id][$sel]["name"]-}" ;;
+	searchfrom) msg_searchfor "$id" "${MG[$id]["ctxwho"]-}" ;;
+	# ticket 23410: a new conversation, who is in the room, the headings and the line
+	newchat) msg_newchat "$id" ;;
+	members) msg_members "$id" ;;
+	fold) msg_fold "$id" shut ;;
+	unfold) msg_fold "$id" open ;;
+	wider) msg_listmove "$id" 1 ;;
+	narrower) msg_listmove "$id" -1 ;;
+	# ticket 15950: the person's own categories
+	category) msg_category "$id" ;;
+	newcat) msg_newcat "$id" ;;
+	renamecat) msg_renamecat "$id" ;;
+	removecat) msg_removecat "$id" ;;
+	headup) msg_headmove "$id" -1 ;;
+	headdown) msg_headmove "$id" 1 ;;
+	roomup) msg_roommove "$id" -1 ;;
+	roomdown) msg_roommove "$id" 1 ;;
+	esac
+	# a command chosen in a menu may come after the desktop has drawn the window for the menu going
+	# away: a frame is asked for, so that what it did is seen (ticket 23410: who is here, from the View
+	# menu, stayed unseen until the next key); a key is drawn after anyway
+	if command -v dt_want > /dev/null; then dt_want 0; fi
+	return 0
+}
+
+# Whether the command can be done just now (0), or the item is dimmed (1).
+fn msg_can(int id, what) {
+	local pk n=${MG[$id]["n"]:-0} sel=${MG[$id]["sel"]:-0} hs tg
+
+	case $what in settings | exit) return 0 ;; esac
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 1
+	# with the search up the rooms and the messages are the search's: only these go on
+	if msg_sq_showing "$id"; then
+		case $what in find | sync | signout) return 0 ;; esac
+		return 1
+	fi
+	case $what in
+	find | sync | signout | newchat | wider | narrower) return 0 ;;
+	prevroom | nextroom | firstroom | lastroom | searchroom | fold | unfold) (( n > 0 )) ; return $? ;;
+	# who is in it: drawn over the conversation, so of a room whose conversation is shown
+	members) (( n > 0 )) && [ "${MGR[$id][$sel]["enc"]-}" != 1 ] ; return $? ;;
+	# the categories (ticket 15950): none is changed before the rooms' tags have come in
+	category | newcat | renamecat | removecat | headup | headdown | roomup | roomdown)
+		[ -n "${MSG_SEEDED-}" ] || return 1
+		case $what in
+		newcat) return 0 ;;
+		category) (( n > 0 )); return $? ;;
+		roomup | roomdown)
+			(( n > 0 )) || return 1
+			tg := msg_sectag "${MGR[$id][$sel]["sec"]:-rooms}"
+			[ -n "$tg" ]; return $?
+			;;
+		esac
+		hs := msg_cathead "$id"
+		[[ $hs == t:* ]]; return $?
+		;;
+	esac
+	msg_canwrite "$id" || return 1
+	case $what in
+	write | attach | reply | older | newer) return 0 ;;
+	esac
+	pk := msg_pickidx "$id"
+	[ -n "$pk" ] || return 1
+	case $what in
+	who) [ -n "${MGM[$id][$pk]["rwho"]-}" ]; return $? ;;
+	open | save) [ -n "${MGM[$id][$pk]["furi"]-}" ]; return $? ;;
+	picture) [[ ${MGM[$id][$pk]["ftype"]-} == image/* ]]; return $? ;;
+	nextlink) [ -n "${MGM[$id][$pk]["form"]-}" ]; return $? ;;
+	openlink) [ -n "${MG[$id]["lsel"]-}" ]; return $? ;;
+	esac
+	return 0
+}
+
+# One item: LABEL, the letter that picks it while the menu is open, and the key it has in the
+# window (shown beside the words; empty for none).
+fn msg_mi(int id, label, key, acc, what) {
+	if msg_can "$id" "$what"; then
+		dt_item "$label" "$key" msg_cmd "$id" "$what"
+	else
+		dt_dim "$label"
+	fi
+	[ -z "$acc" ] || dt_rowaccel "$acc"
+	return 0
+}
+
+# The bar: File, Edit, the room's and the message's own, Window (the desktop's order). Nothing
+# is left out while the window is on its sign in: its items are there, dim.
+fn hudhud_menus() {
+	local id=$DT_FOCUS
+
+	dt_menu "File"
+	msg_mi "$id" "New Conversation${GL[ellipsis]}" n n newchat
+	msg_mi "$id" "Send a File${GL[ellipsis]}" f f attach
+	dt_sep
+	msg_mi "$id" "Sync Now" s r sync
+	msg_mi "$id" "Settings${GL[ellipsis]}" t "" settings
+	msg_mi "$id" "Sign Out${GL[ellipsis]}" o "" signout
+	dt_sep
+	dt_item "Close Window" w dt_close_focused
+	msg_mi "$id" "Exit" x "" exit
+	dt_editmenu
+	# how the window is seen (ticket 23410): who is in the room, the list's headings and its line
+	dt_menu "View"
+	msg_mi "$id" "People in This Room" p i members
+	dt_sep
+	msg_mi "$id" "Fold Heading" f "←" fold
+	msg_mi "$id" "Unfold Heading" u "→" unfold
+	dt_sep
+	# the person's own headings (ticket 15950): of the heading the keys are on, else the room's
+	msg_mi "$id" "New Category${GL[ellipsis]}" c "" newcat
+	msg_mi "$id" "Rename Category${GL[ellipsis]}" r "" renamecat
+	msg_mi "$id" "Remove Category${GL[ellipsis]}" m "" removecat
+	msg_mi "$id" "Move Category Up" a "Shift+↑" headup
+	msg_mi "$id" "Move Category Down" d "Shift+↓" headdown
+	dt_sep
+	msg_mi "$id" "Wider List" w ">" wider
+	msg_mi "$id" "Narrower List" n "<" narrower
+	dt_menu "Room"
+	msg_mi "$id" "Write a Message" w Enter write
+	msg_mi "$id" "Search${GL[ellipsis]}" s / find
+	dt_sep
+	msg_mi "$id" "Category${GL[ellipsis]}" c c category
+	msg_mi "$id" "Move Room Up" u "Shift+↑" roomup
+	msg_mi "$id" "Move Room Down" o "Shift+↓" roomdown
+	dt_sep
+	msg_mi "$id" "Previous Room" p "↑" prevroom
+	msg_mi "$id" "Next Room" n "↓" nextroom
+	msg_mi "$id" "First Room" f Home firstroom
+	msg_mi "$id" "Last Room" l End lastroom
+	msg_menu_message "$id"
+}
+
+# The Message menu, and the menu of the right button on a message: the same items, since
+# they are the same commands, said once.
+fn msg_menu_message(int id) {
+	local th="Open Thread"
+
+	[ -z "${MG[$id]["thread"]-}" ] || th="Close Thread"
+	dt_menu "Message"
+	msg_mi "$id" "Reply" r "" reply
+	msg_mi "$id" "React${GL[ellipsis]}" a "" react
+	msg_mi "$id" "$th" t t thread
+	msg_mi "$id" "Who Reacted" w w who
+	dt_sep
+	msg_mi "$id" "Next Link" l l nextlink
+	msg_mi "$id" "Open Link" u u openlink
+	dt_sep
+	msg_mi "$id" "Open File" o o open
+	msg_mi "$id" "Save File As${GL[ellipsis]}" s s save
+	msg_mi "$id" "Show Picture" p p picture
+	dt_sep
+	msg_mi "$id" "Older Message" d "[" older
+	msg_mi "$id" "Newer Message" e "]" newer
+}
+
+# The right button on a room: what can be done with it.
+fn msg_menu_room(int id) {
+	dt_menu "Room"
+	msg_mi "$id" "Write a Message" w Enter write
+	msg_mi "$id" "Search in this Room${GL[ellipsis]}" s "" searchroom
+	msg_mi "$id" "People in This Room" p i members
+	msg_mi "$id" "Category${GL[ellipsis]}" c c category
+	dt_sep
+	msg_mi "$id" "Sync Now" y r sync
+}
+
+# The right button on a heading (ticket 15950): fold it, and, of a category, what is done to it.
+fn msg_menu_heading(int id) {
+	dt_menu "Heading"
+	msg_mi "$id" "Fold Heading" f "←" fold
+	msg_mi "$id" "Unfold Heading" u "→" unfold
+	dt_sep
+	msg_mi "$id" "New Category${GL[ellipsis]}" c "" newcat
+	msg_mi "$id" "Rename Category${GL[ellipsis]}" r "" renamecat
+	msg_mi "$id" "Remove Category${GL[ellipsis]}" m "" removecat
+	msg_mi "$id" "Move Category Up" a "Shift+↑" headup
+	msg_mi "$id" "Move Category Down" d "Shift+↓" headdown
+}
+
+# The right button on a person (the line with their name): who they are, and what is theirs.
+fn msg_menu_person(int id) {
+	local pk who uid
+
+	pk := msg_pickidx "$id"
+	who=${MGM[$id][$pk]["who"]-}
+	uid=${MGM[$id][$pk]["uid"]-}
+	# their messages are searched for by their name, or by their whole address when another in
+	# the room has the same name (ticket 21306): the search reads either as the person
+	MG[$id]["ctxwho"]=$who
+	if [ -n "$uid" ] && [ "$who" != "${MGM[$id][$pk]["nm"]-$who}" ]; then MG[$id]["ctxwho"]=$uid; fi
+	dt_menu "Person"
+	dt_dim "${uid:-$who}"
+	dt_sep
+	msg_mi "$id" "Search Messages from $who${GL[ellipsis]}" s "" searchfrom
+}
+
+# The menu of the right button: of what it was pressed on (hudhud_mouse). Opened by key
+# (Shift+F10), of the message that is chosen, else of the room.
+fn hudhud_context(int id) {
+	local ctx=${MG[$id]["ctx"]-} pk
+
+	if [ -z "$ctx" ]; then
+		pk := msg_pickidx "$id"
+		ctx=room
+		[ -z "$pk" ] || ctx=message
+	fi
+	case $ctx in
+	person) msg_menu_person "$id" ;;
+	message) msg_menu_message "$id" ;;
+	heading) msg_menu_heading "$id" ;;
+	*) msg_menu_room "$id" ;;
+	esac
+}
+
+# A right press at row R, column C of the window: choose what is under it, as a left press
+# does, and open the menu of it at the pointer (as Files does).
+fn msg_rightclick(int id, int r, int c) {
+	local tag k cur
+
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	if [ -n "${MG[$id]["whom"]-}" ]; then MG[$id]["whom"]=; return 0; fi
+	MG[$id]["ctx"]=
+	tag := dt_hit "$id" "$r" "$c" || return 0
+	case $tag in
+	room:*)
+		msg_pick "$id" "${tag#room:}"
+		MG[$id]["ctx"]=room
+		;;
+	head:*)
+		# a heading (ticket 15950): the keys go to it, and it is not folded, as a left press would
+		MG[$id]["hsec"]=${tag#head:}
+		MG[$id]["ctx"]=heading
+		;;
+	msg:* | per:* | thread:* | who:*)
+		msg_canwrite "$id" || return 0
+		k=${tag#*:}
+		cur=${MGM[$id][$k]["eid"]-}
+		[ -n "$cur" ] || return 0
+		MG[$id]["typing"]=
+		MG[$id]["pick"]=$cur
+		MG[$id]["ctx"]=message
+		case $tag in per:*) MG[$id]["ctx"]=person ;; esac
+		;;
+	*) return 0 ;;
+	esac
+	dt_context_open hudhud "$id" $((${DT[$id]["row"]} + r)) $((${DT[$id]["col"]} + c))
+	return 0
+}
+
+# Edit > Paste, and the emoji of Edit > Emoji (the desktop's panel pastes what was chosen
+# into a window with a _paste): into the box, where the cursor is. Nothing where there is no
+# box. A new line is a space: a message is one line here.
+fn hudhud_paste(int id, text, op = "") {
+	local c=${MG[$id]["compose"]-} cur=${MG[$id]["composecur"]:-0}
+
+	msg_canwrite "$id" || return 0
+	! msg_sending || return 0
+	text=${text//$'\n'/ }
+	if msg_inbox "$id"; then
+		# into the textarea, over what is selected there, so that Undo takes it back (ticket 19807)
+		msg_tbin "$id"
+		tb_insert "$id" "$text"
+		msg_tbout "$id"
+		msg_tyon "$id"
+		return 0
+	fi
+	(( cur <= ${#c} )) || cur=${#c}
+	MG[$id]["compose"]="${c:0:$cur}$text${c:$cur}"
+	MG[$id]["composecur"]=$((cur + ${#text}))
+	MG[$id]["typing"]=1
+	msg_tyon "$id"
+	return 0
+}
+
+# The search bar up with Q in it, as if it had been typed: a person's name or a room's.
+fn msg_searchfor(int id, q) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	[ -n "$q" ] || return 0
+	dt_searchopen "$id"
+	dt_searchset "$id" "$q"
+	msg_sq_new "$id" "$q"
+	return 0
+}
+
+fn hudhud_draw(int id, int h, int w, int row, int col) {
+	dt_wclear "$id"
+	# the body is rows 1 to H and columns 1 to W (row 0 and column 0 are the frame's), in one fill
+	console pen "$DT_INK" "$DT_FACE"
+	console fill -p "w$id" 1 1 "$h" "$w" " "
+	case ${MG[$id]["mode"]} in
+	move)
+		console pen "$DT_DIM" "$DT_FACE"
+		dt_tput "$id" 2 2 "Could not move your messages."
+		dt_tput "$id" 3 2 "Exit the previous app, then reopen Hudhud."
+		;;
+	nolib)
+		console pen "$DT_DIM" "$DT_FACE"
+		dt_tput "$id" 2 2 "Hudhud cannot start: its library, lib/mxstore, is not installed."
+		;;
+	signin) msg_drawform "$id" "$h" "$w" ;;
+	rooms)
+		msg_live "$id"
+		msg_sq_edge "$id"
+		if msg_sq_showing "$id"; then
+			msg_drawsearch "$id" "$h" "$w"
+		else
+			msg_drawrooms "$id" "$h" "$w"
+		fi
+		;;
+	esac
+}
+
+# --- keys and clicks --------------------------------------------------------
+
+fn hudhud_key(int id, key) {
+	local sel=${MG[$id]["sel"]:-0} step q0 q1
+
+	# a menu opened by key (Shift+F10) is of what is chosen, not of where a pointer was
+	MG[$id]["ctx"]=
+	case ${MG[$id]["mode"]} in
+	signin) msg_formkey "$id" "$key"; return $? ;;
+	rooms) ;;
+	*) return 1 ;;
+	esac
+	# while the list of who reacted is up, every key is the list's
+	if [ -n "${MG[$id]["whom"]-}" ] && ! msg_sq_showing "$id"; then msg_whonav "$id" "$key"; return 0; fi
+	if [ -n "${MG[$id]["typing"]-}" ] && ! msg_sq_showing "$id"; then
+		# in the box every key is a letter (/ too), but keys
+		# the field declines still belong to the desktop (including Close)
+		case $key in pageup | pagedown) ;; *) msg_boxkey "$id" "$key"; return $? ;; esac
+	fi
+	# enter opens the hit the cursor is on, with the bar up or not
+	if msg_sq_showing "$id" && [ "$key" = enter ] && (( ${MG[$id]["nh"]:-0} > 0 )); then
+		msg_sq_open "$id" "${MG[$id]["hsel"]:-0}"
+		return 0
+	fi
+	q0 := dt_searchq "$id"
+	if dt_searchkey "$id" "$key"; then
+		q1 := dt_searchq "$id"
+		[ "$q0" = "$q1" ] || msg_sq_new "$id" "$q1"
+		msg_sq_edge "$id"
+		return 0
+	fi
+	if msg_sq_showing "$id"; then
+		msg_sq_nav "$id" "$key"
+		return $?
+	fi
+	step=$(( ${MG[$id]["vm"]:-10} - 1 ))
+	# with the keys on a heading of the list (ticket 23410), Enter folds or unfolds it as the
+	# Catalogue's do, and Esc gives the keys back to the room (MG hsec; hsel is the search's cursor)
+	if [ -n "${MG[$id]["hsec"]-}" ]; then
+		case $key in
+		enter) msg_fold "$id" toggle "${MG[$id]["hsec"]}"; return 0 ;;
+		esc | escape) MG[$id]["hsec"]=; return 0 ;;
+		esac
+	fi
+	case $key in
+	"[") msg_cmd "$id" older ;;
+	"]") msg_cmd "$id" newer ;;
+	esc | escape) msg_escape "$id" ;;
+	left) msg_cmd "$id" fold ;;
+	right) msg_cmd "$id" unfold ;;
+	n) msg_cmd "$id" newchat ;;
+	i) msg_cmd "$id" members ;;
+	# the categories (ticket 15950): c puts the room under one; Shift+↑ and Shift+↓ move the
+	# heading the keys are on, else the room, as the View and Room menus say
+	c) msg_cmd "$id" category ;;
+	shift-up)
+		if [[ ${MG[$id]["hsec"]-} == t:* ]]; then msg_cmd "$id" headup; else msg_cmd "$id" roomup; fi
+		;;
+	shift-down)
+		if [[ ${MG[$id]["hsec"]-} == t:* ]]; then msg_cmd "$id" headdown; else msg_cmd "$id" roomdown; fi
+		;;
+	">") msg_cmd "$id" wider ;;
+	"<") msg_cmd "$id" narrower ;;
+	t) msg_cmd "$id" thread ;;
+	w) msg_cmd "$id" who ;;
+	o) msg_cmd "$id" open ;;
+	l) msg_cmd "$id" nextlink ;;
+	u) msg_cmd "$id" openlink ;;
+	s) msg_cmd "$id" save ;;
+	p) msg_cmd "$id" picture ;;
+	f) msg_cmd "$id" attach ;;
+	[1-6]) msg_react "$id" $((key - 1)) ;;
+	down | j) msg_cmd "$id" nextroom ;;
+	up | k) msg_cmd "$id" prevroom ;;
+	home) msg_cmd "$id" firstroom ;;
+	end) msg_cmd "$id" lastroom ;;
+	pageup) msg_back "$id" "$step" ;;
+	pagedown)
+		MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} - step ))
+		(( ${MG[$id]["off"]} >= 0 )) || MG[$id]["off"]=0
+		;;
+	r | f5) msg_cmd "$id" sync ;;
+	enter) msg_cmd "$id" write ;;
+	*) return 1 ;;
+	esac
+	return 0
+}
+
+# The desktop's Edit menu in the box, the textarea's own (as Stickies has them). Where the box does
+# not have the keys nothing here is selected, and they fail: a field that has them (the search's)
+# is the desktop's, asked before these.
+fn hudhud_copy(int id) {
+	local t
+
+	msg_inbox "$id" || return 1
+	msg_tbin "$id"
+	t := tb_seltext "$id" || return 1
+	ret "$t"
+}
+
+fn hudhud_cut(int id) {
+	local t
+
+	msg_inbox "$id" || return 1
+	! msg_sending || return 1
+	msg_tbin "$id"
+	t := tb_cut "$id" || return 1
+	msg_tbout "$id"
+	ret "$t"
+}
+
+fn hudhud_undo(int id) {
+	msg_inbox "$id" || return 1
+	! msg_sending || return 1
+	msg_tbin "$id"
+	tb_undo "$id" || return 1
+	msg_tbout "$id"
+}
+
+fn hudhud_redo(int id) {
+	msg_inbox "$id" || return 1
+	! msg_sending || return 1
+	msg_tbin "$id"
+	tb_redo "$id" || return 1
+	msg_tbout "$id"
+}
+
+fn hudhud_selall(int id) {
+	msg_inbox "$id" || return 1
+	msg_tbin "$id"
+	tb_selall "$id"
+	msg_tbout "$id"
+}
+
+# Esc: the open thread folds, else the choice of a message is let go.
+fn msg_escape(int id) {
+	if [ -n "${MG[$id]["thread"]-}" ]; then
+		msg_thread_set "$id" ""
+	else
+		MG[$id]["pick"]=
+	fi
+}
+
+# The wheel, over the side the pointer is on: the list of rooms (up to its divider) or the open
+# room. A notch is the desktop's DT_SCROLLWHEEL rows, moved by dt_scrollmove as everywhere. The
+# conversation is counted from its newest line, as page up and page down count it, so reading
+# further back by wheel is reading further back by page up; a view that moves does not move the
+# choice. While the search is up, the wheel over the hits moves them, and over the conversation
+# beside them moves that, as in the room (the review of ticket 23410), at every width
+# (ticket 17251). While a list of people stands over the room, the
+# wheel over the room's side moves the list, and the room under it stays where it was.
+fn hudhud_wheel(int id, dir, int r = 0, int c = 0) {
+	local top nl vm n vis step=${DT_SCROLLWHEEL:-3}
+
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	case $dir in up | down) ;; *) return 0 ;; esac
+	if msg_sq_showing "$id"; then
+		if (( c <= ${MG[$id]["lw"]:-0} + 1 )); then
+			top := dt_scrollmove "$dir" "${MG[$id]["htop"]:-0}" "${MG[$id]["nh"]:-0}" "${MG[$id]["hvis"]:-5}" "$step"
+			MG[$id]["htop"]=$top
+			MG[$id]["hseen"]=${MG[$id]["hsel"]:-0}
+			return 0
+		fi
+	elif [ -n "${MG[$id]["whom"]-}" ] && (( c > ${MG[$id]["lw"]:-0} + 1 )); then
+		if [ "$dir" = up ]; then step=$((0 - step)); fi
+		msg_whoto "$id" $(( ${MG[$id]["whotop"]:-0} + step ))
+		return 0
+	fi
+	if (( c <= ${MG[$id]["lw"]:-0} + 1 )); then
+		# the list's rows: its headings and the rooms under the open ones (msg_listitems)
+		n=${MG[$id]["ln"]:-${MG[$id]["n"]:-0}}
+		vis=${MG[$id]["lvis"]:-1}
+		top := dt_scrollmove "$dir" "${MG[$id]["top"]:-0}" "$n" "$vis" "${DT_SCROLLWHEEL:-3}"
+		MG[$id]["top"]=$top
+		MG[$id]["lseen"] := msg_listfocus "$id"
+		return 0
+	fi
+	if [ "$dir" = up ]; then msg_back "$id" "${DT_SCROLLWHEEL:-3}"; return 0; fi
+	nl=${MG[$id]["nl"]:-0}
+	vm=${MG[$id]["vm"]:-10}
+	top=$((nl - vm - ${MG[$id]["off"]:-0}))
+	top := dt_scrollmove "$dir" "$top" "$nl" "$vm" "${DT_SCROLLWHEEL:-3}"
+	msg_setoff "$id" $((nl - vm - top))
+}
+
+# Page Up and the wheel read the same local history. The next layout clamps the view.
+fn msg_back(int id, int step) {
+	MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} + step ))
+	msg_older "$id"
+}
+
+# Every way back (the wheel, Page Up, the bar held at its top, [ on the oldest message) comes here
+# once it has reached the oldest line the window has read; with FORCE, whatever the view. When the
+# store holds more, more of it is read. When it does not, and the store is still fetching that
+# room (or catching it up), the sync is asked to fetch this room before any other (ticket 28629):
+# the window itself asks no server, and asks nothing while the store says to wait, that the room
+# began there, or that the server will not give more. What comes is drawn above: the view counts
+# from the newest line, so the line one reads stays where it was.
+fn msg_older(int id, force = "") {
+	local off=${MG[$id]["off"]:-0}
+
+	[ -z "${MG[$id]["pin"]-}" ] || return 0
+	[ -n "$force" ] || (( off + ${MG[$id]["vm"]:-10} >= ${MG[$id]["nl"]:-0} )) || return 0
+	if (( ${MG[$id]["more"]:-0} )); then
+		MG[$id]["limit"]=$(( ${MG[$id]["limit"]:-100} + 100 ))
+		msg_reread "$id"
+		return 0
+	fi
+	case ${MG[$id]["hist"]-} in
+	fetching | catching) msg_sync quiet "${MG[$id]["rid"]-}" ;;
+	esac
+	return 0
+}
+
+# A bar held and dragged, by the desktop's word: KEY is the bar that was drawn (conv or list), TOP
+# the first line (or room) it stands for. The same offset as the wheel and the page keys.
+fn hudhud_scroll(int id, key, int top) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	case $key in
+	conv)
+		msg_setoff "$id" $(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} - top ))
+		msg_older "$id"
+		;;
+	list)
+		# the bar counts the first heading and its first room as one place (msg_drawlist)
+		MG[$id]["top"]=$(( top + ${MG[$id]["lead"]:-0} ))
+		MG[$id]["lseen"] := msg_listfocus "$id"
+		;;
+	# the search's hits (their bar stands on the line, as the list's does), and the list of people
+	# over the room (ticket 23410)
+	hits)
+		MG[$id]["htop"]=$top
+		MG[$id]["hseen"]=${MG[$id]["hsel"]:-0}
+		;;
+	who) msg_whoto "$id" "$top" ;;
+	esac
+	return 0
+}
+
+# The open room read from OFF lines back from its newest, kept between none and as far as it goes.
+fn msg_setoff(int id, int off) {
+	local max=$(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} ))
+
+	(( off <= max )) || off=$max
+	(( off >= 0 )) || off=0
+	MG[$id]["off"]=$off
+}
+
+# A press: the left one is a click as ever, the right one asks what can be done with what is
+# under the pointer (hudhud_context). With a _mouse the desktop gives the press to it and not
+# to _click, as it does Files'; a right press would otherwise open the menu before the app had
+# chosen what it was on.
+fn hudhud_mouse(int id, act, btn, int r, int c, mods = "") {
+	local tag=
+
+	# the line between the list and the conversation (ticket 23410), as the Catalogue's: a press on
+	# it begins a drag (its thumb is the list's scrollbar, which the desktop takes before this), each
+	# step of the drag moves it, in the accent, and the release keeps it where it was let go
+	if [ -n "${MG[$id]["split"]-}" ]; then
+		case $act in
+		drag | release)
+			MG[$id]["live"] := msg_listat "$id" $((c - 1)) "${MG[$id]["w"]:-100}"
+			if [ "$act" = release ]; then
+				MG[$id]["split"]=
+				dt_splitdone MSG_LISTW "${MG[$id]["live"]}"
+				MG[$id]["live"]=
+			fi
+			return 0
+			;;
+		esac
+		MG[$id]["split"]=
+		MG[$id]["live"]=
+	fi
+	if [ "$act" = press ] && [ "$btn" = left ] && [ "${MG[$id]["mode"]-}" = rooms ] && [ -z "${MG[$id]["whom"]-}" ] &&
+	   (( c == ${MG[$id]["lw"]:-0} + 1 && r >= 1 && r <= ${MG[$id]["ldr"]:-0} )); then
+		# the search is cut at the same line at every width (ticket 17251)
+		MG[$id]["split"]=1
+		return 0
+	fi
+	# while the box has the keys, a press in it puts the cursor where it lands and a drag selects:
+	# the textarea's own (ticket 19807)
+	if msg_inbox "$id" && [ "$btn" = left ]; then
+		case $act in
+		press)
+			tag := dt_hit "$id" "$r" "$c" || tag=
+			if [ "$tag" = box ]; then
+				msg_tbin "$id"
+				tb_mouse "$id" press left "$r" "$c" "$mods"
+				msg_tbout "$id"
+				MG[$id]["tbdrag"]=1
+				return 0
+			fi
+			;;
+		drag | release)
+			if [ -n "${MG[$id]["tbdrag"]-}" ]; then
+				msg_tbin "$id"
+				tb_mouse "$id" "$act" left "$r" "$c" "$mods"
+				msg_tbout "$id"
+				[ "$act" != release ] || MG[$id]["tbdrag"]=
+				return 0
+			fi
+			;;
+		esac
+	fi
+	MG[$id]["tbdrag"]=
+	[ "$act" = press ] || return 0
+	case $btn in
+	left) hudhud_click "$id" "$r" "$c" left ;;
+	right) msg_rightclick "$id" "$r" "$c" ;;
+	esac
+	return 0
+}
+
+fn hudhud_click(int? id = "", int? r = "", int? c = "", btn = "") {
+	local tag cur
+	local -a wb
+
+	MG[$id]["ctx"]=
+
+	# while the list of who reacted is up, a click in it does nothing and a click anywhere else
+	# closes it, and is no more than that
+	if [ "${MG[$id]["mode"]-}" = rooms ] && [ -n "${MG[$id]["whom"]-}" ]; then
+		read -ra wb <<< "${MG[$id]["whobox"]-}"
+		# a click before the list is drawn, or one outside the window's body (the one that chose it in a
+		# menu above the window, ticket 23410), is not a click on the room beside the list
+		if [ -n "${wb[0]-}" ] && (( r >= 1 && c >= 1 )) && (( r < wb[0] || r > wb[1] || c < wb[2] || c > wb[3] )); then MG[$id]["whom"]=; fi
+		return 0
+	fi
+	tag := dt_hit "$id" "$r" "$c" || return 0
+	case ${MG[$id]["mode"]} in
+	signin)
+		[ -z "${MG[$id]["busy"]}" ] || return 0
+		case $tag in
+		server | user | pass)
+			MG[$id]["focus"]=$tag
+			# the field starts where the form drew it (MG fx, msg_drawform)
+			cur=$((c - ${MG[$id]["fx"]:-13}))
+			(( cur <= ${#MG[$id]["$tag"]} )) || cur=${#MG[$id]["$tag"]}
+			(( cur >= 0 )) || cur=0
+			MG[$id]["${tag}cur"]=$cur
+			;;
+		ok) MG[$id]["focus"]=ok; msg_do "$id" ;;
+		choose) MG[$id]["focus"]=choose; msg_cafile "$id" ;;
+		esac
+		;;
+	rooms)
+		case $tag in
+		room:*) msg_pick "$id" "${tag#room:}" ;;
+		# a click on a heading of the list folds it, or unfolds it (ticket 23410)
+		head:*) msg_fold "$id" toggle "${tag#head:}" ;;
+		thread:*)
+			# a click on a thread's line opens the thread, or folds it when it is open
+			msg_canwrite "$id" || return 0
+			MG[$id]["typing"]=
+			cur=${MGM[$id]["${tag#thread:}"]["eid"]-}
+			if [ "${MG[$id]["thread"]-}" = "$cur" ]; then msg_thread_set "$id" ""; else msg_thread_set "$id" "$cur"; fi
+			;;
+		who:*) MG[$id]["typing"]=; msg_who "$id" "${tag#who:}" ;;
+		emo:*) msg_react "$id" "${tag#emo:}" ;;
+		link:*)
+			# a click on a link's words says where it leads and opens it (once more when its words
+			# say another address than it leads to)
+			cur=${tag#link:}
+			msg_linkgo "$id" "${cur%%:*}" "${cur#*:}" 1
+			;;
+		fopen) msg_fileopen "$id" ;;
+		fsave) msg_filesave "$id" ;;
+		fpic) msg_picture "$id" ;;
+		attach) MG[$id]["typing"]=; msg_attach "$id" ;;
+		# the box's own buttons (ticket 19807): an emoji into it, and send, which is its Enter
+		boxemo) msg_boxemoji "$id" ;;
+		send) msg_sending || msg_send "$id" ;;
+		thr) msg_thread "$id" ;;
+		msg:* | per:*)
+			# a click on a message chooses it for a reply, and on the chosen one lets it go
+			msg_canwrite "$id" || return 0
+			MG[$id]["typing"]=
+			cur=${MGM[$id]["${tag#*:}"]["eid"]-}
+			if [ "${MG[$id]["pick"]-}" = "$cur" ]; then MG[$id]["pick"]=; else MG[$id]["pick"]=$cur; fi
+			;;
+		box)
+			msg_writing "$id"
+			cur=$((c - ${MG[$id]["bx"]:-0}))
+			(( cur <= ${#MG[$id]["compose"]} )) || cur=${#MG[$id]["compose"]}
+			(( cur >= 0 )) || cur=0
+			MG[$id]["composecur"]=$cur
+			;;
+		dtsearch) dt_searchopen "$id" ;;
+		hit:*) msg_sq_open "$id" "${tag#hit:}" ;;
+		rd:*) msg_sq_cycle "$id" "${tag#rd:}" ;;
+		rdmore) msg_sq_more "$id" ;;
+		esac
+		;;
+	esac
+	return 0
+}

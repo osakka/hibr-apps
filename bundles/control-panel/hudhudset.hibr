@@ -1,0 +1,109 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.626
+#
+# hudhudset -- the Control Panel pane for Hudhud (ticket 14423): the few things a person may
+# choose, each with the beginning the owner chose on ticket 14407, and nothing else.
+#   Open at Desktop Start   on: sync if an account is signed in
+#   Show People's Pictures   on: a picture, or their initials, stands beside what somebody says
+#   Picture Size             Small (2 rows by 4 columns) or Large (4 by 8)
+#   Reactions Show           Pictures, Names or A Number: how a reaction says who gave it
+#   Pictures People Send     On Asking (p draws one) or At Once (drawn by itself, never opened)
+#   Show in Menu Bar         on: Hudhud stands in the menu bar
+#   Show Last Message in List  on: who said what last under each chat's name; off: the names alone,
+#                            one row each, so more fit (ticket 24829)
+# The names are kept by hudhud.hibr (dt_keep) and changed here with dt_set, which keeps them for
+# every window and saves them: an open room follows at once. Named hudhudset, not Hudhud,
+# which is the app's own prefix.
+
+strict
+
+app hudhudset "The Control Panel pane for Hudhud" 1.5
+# replaces: control-panel/huitrixset control-panel/messengerset
+command -v cp_pane > /dev/null && cp_pane hudhudset "Hudhud" "☺" app
+
+# What the pane changes, declared here so it loads on its own under strict.
+declare -g MSG_BAR="${MSG_BAR-1}"
+declare -g MSG_ATSTART="${MSG_ATSTART-1}"
+declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}" MSG_PICSIZE="${MSG_PICSIZE-small}"
+declare -g MSG_REACTS="${MSG_REACTS-pictures}" MSG_SENTPICS="${MSG_SENTPICS-ask}"
+declare -g MSG_LASTMSG="${MSG_LASTMSG-1}"
+
+fn cp_set_msgsize(int? id = "", value = "") {
+	dt_set MSG_PICSIZE "$value"
+}
+
+fn cp_set_msgreacts(int? id = "", value = "") {
+	dt_set MSG_REACTS "$value"
+}
+
+fn cp_set_msgsent(int? id = "", value = "") {
+	dt_set MSG_SENTPICS "$value"
+}
+
+# A picture size in words.
+fn hudhudset_size(v) {
+	case $v in
+	large) ret "Large" ;;
+	*) ret "Small" ;;
+	esac
+}
+
+# How a reaction says who gave it, in words.
+fn hudhudset_reacts(v) {
+	case $v in
+	names) ret "Names" ;;
+	number) ret "A Number" ;;
+	*) ret "Pictures" ;;
+	esac
+}
+
+# When a picture somebody sent is drawn, in words.
+fn hudhudset_sent(v) {
+	case $v in
+	once) ret "At Once" ;;
+	*) ret "On Asking" ;;
+	esac
+}
+
+fn hudhudset_rows(int w) {
+	local n=0
+
+	dt_has hudhud_open || { cp_absent "$w" hudhud; ret 1; }
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Open at Desktop Start"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_ATSTART" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_ATSTART; n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Show People's Pictures"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_SHOWPICS" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_SHOWPICS; n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Picture Size"; CP[$w][$n]["key"]=msgsize
+	cp_choice "$w" "$n" "${MSG_PICSIZE:-small}" cp_set_msgsize small large
+	CP[$w][$n]["vname"]=hudhudset_size
+	n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Reactions Show"; CP[$w][$n]["key"]=msgreacts
+	cp_choice "$w" "$n" "${MSG_REACTS:-pictures}" cp_set_msgreacts pictures names number
+	CP[$w][$n]["vname"]=hudhudset_reacts
+	n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Pictures People Send"; CP[$w][$n]["key"]=msgsent
+	cp_choice "$w" "$n" "${MSG_SENTPICS:-ask}" cp_set_msgsent ask once
+	CP[$w][$n]["vname"]=hudhudset_sent
+	n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Show in Menu Bar"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_BAR" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_BAR; n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Show Last Message in List"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_LASTMSG" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_LASTMSG; n=$((n + 1))
+	ret "$n"
+}
+
+fn hudhudset_do(int w, k, int dir) {
+	case $k in
+	MSG_BAR | MSG_ATSTART | MSG_SHOWPICS | MSG_LASTMSG) cp_toggle "$k" ;;
+	esac
+	return 0
+}

@@ -1,0 +1,171 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+strict
+app hudhudbar "Hudhud. Status and unread messages." 0.1.1
+
+declare -g MSG_STATUS=online MSG_PENDING_STATUS= MSG_STATUS_ERROR= MSG_BAR_TEXT=
+declare -g MSG_PRESENCE_OFF= MSG_BAR_REGISTERED=
+
+fn msg_mark(state) {
+	case $state in
+	online) ret "●" ;;
+	unavailable) ret "◐" ;;
+	quiet) ret "−" ;;
+	offline) ret "○" ;;
+	*) ret "" ;;
+	esac
+}
+
+# Both cells belong to one bird. Never display only half of it.
+fn msg_bird() {
+	local left right
+	if [ "${DT_GLYPHSET-}" = blit ] && command -v dt_iconof > /dev/null; then
+		left := dt_iconof "@hudhud-left:"
+		right := dt_iconof "@hudhud-right:"
+		if [ -n "$left" ] && [ -n "$right" ]; then ret "$left$right"; fi
+	fi
+	ret h
+}
+
+fn msg_bar_changed() {
+	local state=$MSG_STATUS label count=$MSG_UNREAD
+
+	if [ "$MSG_SIGNED" != 1 ]; then
+		[ -z "$MSG_BAR_REGISTERED" ] || dt_baridrop hudhud
+		MSG_BAR_REGISTERED=
+		MSG_BAR_TEXT=
+		MSG_STATUS=online
+		MSG_PENDING_STATUS=
+		MSG_STATUS_ERROR=
+		MSG_PRESENCE_OFF=
+		return 0
+	fi
+	[ "$MSG_CONNECTED" = 1 ] || state=offline
+	label := msg_mark "$state"
+	(( count <= 9 )) || count="9+"
+	[ "$count" = 0 ] || label+="$count"
+	local bird
+	bird := msg_bird
+	label="$bird$label"
+	[ "$MSG_BAR" = 1 ] || label=
+	if [ -n "$MSG_BAR_REGISTERED" ] && [ "$MSG_BAR_TEXT" = "$label" ]; then return 0; fi
+	MSG_BAR_TEXT=$label
+	# Let the desktop draw the text. No separate drawing view survives Exit.
+	dt_baritem hudhud "$label" msg_toggle
+	if [ -z "$MSG_BAR_REGISTERED" ]; then
+		MSG_BAR_REGISTERED=1
+		dt_barilabel hudhud "Hudhud"
+		dt_bariswitch hudhud MSG_BAR msg_bar_changed
+		dt_bariright hudhud dt_barmenu hudhud hudhudbar
+	fi
+}
+
+fn msg_toggle() {
+	if [ -n "$MSG_WINDOW" ] && [ "${DT_FOCUS-}" = "$MSG_WINDOW" ]; then msg_hide
+	else msg_show; fi
+}
+
+fn msg_status_item(state, label, key) {
+	if [ "$MSG_CONNECTED" != 1 ] || [ -n "$MSG_PENDING_STATUS" ]; then
+		dt_dim "$label"
+	else
+		local current=0
+		[ "$MSG_STATUS" != "$state" ] || current=1
+		dt_mark "$label" "$key" "$current" msg_choose_status "$state"
+	fi
+}
+
+fn hudhudbar_context(item = "") {
+	local id=${MSG_WINDOW:-0}
+	dt_menu "Hudhud"
+	if [ "$MSG_CONNECTED" != 1 ]; then dt_dim "No connection"
+	elif [ -n "$MSG_PENDING_STATUS" ]; then dt_dim "Changing status…"
+	elif [ -n "$MSG_STATUS_ERROR" ]; then dt_dim "$MSG_STATUS_ERROR"
+	else
+		case $MSG_STATUS in
+		online) dt_dim "Online" ;;
+		unavailable) dt_dim "Away" ;;
+		quiet) dt_dim "Do not disturb · others see Away" ;;
+		esac
+	fi
+	dt_sep
+	msg_status_item online "Online" n
+	msg_status_item unavailable "Away" a
+	msg_status_item quiet "Do not disturb" d
+	dt_sep
+	dt_item "Open Hudhud" o msg_show
+	msg_mi "$id" "Settings${GL[ellipsis]}" t "" settings
+	msg_mi "$id" "Exit" x "" exit
+}
+
+fn msg_choose_status(state) {
+	[ "$MSG_CONNECTED" = 1 ] && [ -z "$MSG_PENDING_STATUS" ] || return 0
+	MSG_PENDING_STATUS=$state
+	msg_sync quiet
+}
+
+# Serialize the write with sync so an older request cannot undo it.
+# Keep the store's result on the last line for msg_synced.
+fn msg_pull(dir, want) {
+	local state=$MSG_STATUS requested=$MSG_PENDING_STATUS wire st=0
+	local -A own
+	if [ -n "$requested" ]; then
+		wire=$requested
+		[ "$wire" != quiet ] || wire=unavailable
+		if mxs_account_read "$dir" && mxc_put_presence "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$MXS_USER" "$wire"; then
+			# Sync is itself a presence write. Never send the old state between
+			# accepting the change and checking what the server now shows.
+			local report
+			report=$(mxs_sync_job "$dir" "$want" "$wire") || st=$?
+			if mxc_confirm_presence "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$MXS_USER" "$wire"; then
+				echo "confirmed $requested"
+			else
+				echo refused
+			fi
+			echo "$report"
+			return "$st"
+		fi
+		echo refused
+	elif [ -n "$MSG_WINDOW" ] && [ -s "$dir/presence" ] && mxs_account_read "$dir"; then
+		# Silence on an incremental sync does not mean presence is off.
+		own := mxc_presence "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$MXS_USER" || st=$?
+		case $st in 2) echo disabled ;; 0) echo enabled ;; esac
+	fi
+	[ "$state" != quiet ] || state=unavailable
+	mxs_sync_job "$dir" "$want" "$state"
+}
+
+fn msg_presence_result(int n) {
+	local file line
+	command -v dt_jobfile > /dev/null || return 0
+	file := dt_jobfile "$n"
+	[ -s "$file" ] && IFS= read -r line < "$file" || return 0
+	case $line in
+	"confirmed "*)
+		MSG_STATUS=${line#confirmed }
+		MSG_PENDING_STATUS=
+		MSG_STATUS_ERROR=
+		MSG_PRESENCE_OFF=
+		msg_bar_changed ;;
+	refused)
+		MSG_PENDING_STATUS=
+		# Failure to confirm our own status says nothing about other people.
+		MSG_STATUS_ERROR="Status unconfirmed" ;;
+	disabled) MSG_PRESENCE_OFF=1 ;;
+	enabled) MSG_PRESENCE_OFF= ;;
+	esac
+}
+
+fn msg_peer_name(peer, name, int width) {
+	local mark line
+	if [ -n "$peer" ] && [ -z "$MSG_PRESENCE_OFF" ]; then
+		mark := msg_mark "${MXS_PRESENCE["$peer"]["presence"]-}"
+		if [ -n "$mark" ]; then
+			name="$mark $name"
+			line=${MXS_PRESENCE["$peer"]["status_msg"]-}
+			if [ -n "$line" ] && (( ${#name} + 3 + ${#line} <= width )); then name+=" · $line"; fi
+		fi
+	fi
+	ret "$name"
+}

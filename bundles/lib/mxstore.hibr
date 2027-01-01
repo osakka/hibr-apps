@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 # hibr: 0.99.635
 # needs: lib/mxc
-# mxstore -- the store of huitrix: one account's rooms, people and messages kept
+# mxstore -- the store of Hudhud: one account's rooms, people and messages kept
 # on the computer, and the sync that brings them. A library (kind `lib`), built
 # to docs/adr/0001-one-matrix-library-one-store-and-search-asks-the-store.md
 # section 2, on lib/mxc.hibr (the one Matrix library) and hibr's `db`. It has
@@ -295,7 +295,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.12.2
+app mxstore "The store of Hudhud: rooms, people and messages kept on the computer" 0.12.3
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -1356,8 +1356,8 @@ MXS_RL_MAX=400
 
 # mxs_render FORM WIDTH: see the calls above. hibr's html module does the reading (it parses as a
 # browser does, runs nothing, fetches nothing, keeps no colour, and caps how deep it nests); all
-# that is done here is what huitrix needs of a stranger's text: the reply fallback is cut off
-# (huitrix draws the reply itself), and, after the layout, every control character is a space
+# that is done here is what Hudhud needs of a stranger's text: the reply fallback is cut off
+# (Hudhud draws the reply itself), and, after the layout, every control character is a space
 # in the lines and the addresses (an entity such as &#27; comes out of the parse as one). A
 # spoiler is shown as it is, plainly.
 fn mxs_render(form, int width) {

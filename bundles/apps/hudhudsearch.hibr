@@ -1,0 +1,686 @@
+#!/usr/bin/env hibr
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# hibr: 0.99.635
+
+strict
+
+app hudhudsearch "Hudhud. Search and hits." 0.2.1
+
+# --- the search -------------------------------------------------------------
+#
+# State, per window, in MG: sqon (the search is up), nq (readings) and nh (hits),
+# hsel (the hit the cursor is on), htop, hcut (where the next call goes on: the
+# library's MXS_CUT), sqbusy (calls are still to come), sqover (the field holds more
+# words than the library takes), sqerr, pvn (the hit the conversation beside the
+# hits is read for), pin and pints (the message a room was opened at), soff, spin and
+# spints (what the room view was before the search, to give back on escape).
+
+# Whether the desktop's search bar is up on this window (it is when / was pressed, and
+# while a query is in force).
+fn msg_sq_showing(int id) {
+	local n
+
+	n := dt_searchrows "$id"
+	[ "$n" = 1 ]
+}
+
+# The search has just come up or gone: set it up, or give back the room.
+fn msg_sq_edge(int id) {
+	local opened soff spin spints
+
+	if msg_sq_showing "$id"; then
+		if [ -z "${MG[$id]["sqon"]-}" ]; then
+			MG[$id]["sqon"]=1
+			MG[$id]["soff"]=${MG[$id]["off"]:-0}
+			MG[$id]["spin"]=${MG[$id]["pin"]-}
+			MG[$id]["spints"]=${MG[$id]["pints"]-}
+			MG[$id]["spinan"]=${MG[$id]["pinan"]-}
+			MG[$id]["spinats"]=${MG[$id]["pinats"]-}
+			MG[$id]["sthread"]=${MG[$id]["thread"]-}
+			MG[$id]["pvn"]=
+		fi
+		return 0
+	fi
+	[ -n "${MG[$id]["sqon"]-}" ] || return 0
+	opened=${MG[$id]["sqopened"]-}
+	soff=${MG[$id]["soff"]:-0}
+	spin=${MG[$id]["spin"]-}
+	spints=${MG[$id]["spints"]-}
+	msg_sq_reset "$id"
+	if [ -z "$opened" ]; then
+		# escape: the room that was open, as it was
+		MG[$id]["pin"]=$spin
+		MG[$id]["pints"]=$spints
+		MG[$id]["pinan"]=${MG[$id]["spinan"]-}
+		MG[$id]["pinats"]=${MG[$id]["spinats"]-}
+		MG[$id]["thread"]=${MG[$id]["sthread"]-}
+		msg_reread "$id"
+		MG[$id]["off"]=$soff
+		MG[$id]["pinscroll"]=
+	fi
+	dt_want 0
+}
+
+# The open room read again.
+fn msg_reread(int id) {
+	local d=${MG[$id]["dir"]}
+
+	if (( ${MG[$id]["n"]:-0} > 0 )) && mxs_open "$d"; then
+		msg_readroom "$id"
+		mxs_close
+	fi
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+}
+
+# Everything of a search forgotten.
+fn msg_sq_reset(int id) {
+	unset MGQ["$id"] MGH["$id"]
+	MG[$id]["sqon"]=
+	MG[$id]["sqopened"]=
+	MG[$id]["nq"]=0
+	MG[$id]["rdtop"]=0
+	MG[$id]["nh"]=0
+	MG[$id]["hsel"]=0
+	MG[$id]["htop"]=0
+	MG[$id]["hcut"]=0
+	MG[$id]["sqbusy"]=
+	MG[$id]["sqover"]=
+	MG[$id]["sqerr"]=
+	MG[$id]["sqcap"]=
+	MG[$id]["pvn"]=
+	MG[$id]["sgen"]=$(( ${MG[$id]["sgen"]:-0} + 1 ))
+}
+
+# The field changed: read it and search it. More than the library takes in words is
+# said and not searched, and the hits that are shown stay.
+fn msg_sq_new(int id, q) {
+	local -a w
+
+	MG[$id]["sgen"]=$(( ${MG[$id]["sgen"]:-0} + 1 ))
+	MG[$id]["sqbusy"]=
+	MG[$id]["sqover"]=
+	MG[$id]["sqerr"]=
+	w=()
+	read -ra w <<< "$q" || :
+	if (( ${#w[@]} > MXS_TERMS_MAX )); then
+		MG[$id]["sqover"]=1
+		return 0
+	fi
+	if (( ${#w[@]} == 0 )); then
+		unset MGQ["$id"] MGH["$id"]
+		MG[$id]["nq"]=0
+		MG[$id]["nh"]=0
+		MG[$id]["hsel"]=0
+		MG[$id]["pvn"]=
+		return 0
+	fi
+	msg_sq_read "$id" "$q"
+}
+
+# The field read by the library into MGQ, with the names the screen says, and searched.
+fn msg_sq_read(int id, q) {
+	local d=${MG[$id]["dir"]} k f now nm c x ids names
+	local -a cl
+
+	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 0
+	mxs_open "$d" || { MG[$id]["sqerr"]="The store could not be opened"; return 0; }
+	now := msg_now
+	if ! mxs_read "$q" "$now"; then
+		MG[$id]["sqerr"]=$MXS_ERR
+		mxs_close
+		return 0
+	fi
+	unset MGQ["$id"]
+	MG[$id]["nq"]=$MXS_NREAD
+	# words typed anew are shown from the first reading
+	MG[$id]["rdtop"]=0
+	for ((k = 0; k < MXS_NREAD; k++)); do
+		for f in word kind value could since until; do
+			MGQ[$id][$k]["$f"]=${MXS_READ["$k"]["$f"]-}
+		done
+		MGQ[$id][$k]["orig"]=${MXS_READ["$k"]["kind"]-}
+		nm=${MXS_READ["$k"]["word"]-}
+		x=${MXS_READ["$k"]["value"]-}
+		case ${MXS_READ["$k"]["kind"]-} in
+		# a person read from the field: told apart from anyone of the same name (ticket 21306)
+		person) nm := mxs_who "$x" "*" ;;
+		room)
+			mxs_room "$x" || :
+			c=${MXS_INFO["name"]-}
+			[ -z "$c" ] || nm=$c
+			;;
+		esac
+		MGQ[$id][$k]["label"]=$nm
+		# a word that is in several names: whose they could be
+		names=
+		ids=${MXS_READ["$k"]["could"]-}
+		cl=()
+		read -ra cl <<< "$ids" || :
+		for x in "${cl[@]}"; do
+			case $x in
+			"!"*)
+				mxs_room "$x" || :
+				c=${MXS_INFO["name"]-}
+				;;
+			*) c := mxs_who "$x" "*" ;;
+			esac
+			names+="${names:+ or }$c"
+		done
+		MGQ[$id][$k]["names"]=$names
+	done
+	mxs_close
+	msg_sq_search "$id"
+}
+
+# Search what MGQ says, from the newest message.
+fn msg_sq_search(int id) {
+	MG[$id]["sgen"]=$(( ${MG[$id]["sgen"]:-0} + 1 ))
+	MG[$id]["hcut"]=0
+	MG[$id]["sqerr"]=
+	MG[$id]["sqcap"]=
+	msg_sq_call "$id"
+}
+
+# MGQ back into MXS_READ, for the library to search.
+fn msg_sq_put(int id) {
+	local k f n=${MG[$id]["nq"]:-0}
+
+	MXS_READ=()
+	MXS_NREAD=$n
+	for ((k = 0; k < n; k++)); do
+		for f in word kind value could since until; do
+			MXS_READ["$k"]["$f"]=${MGQ[$id][$k]["$f"]-}
+		done
+	done
+}
+
+# One call of the search: the first one (hcut 0) begins again and drops the hits of
+# the search before; each next one goes on from hcut and adds older hits. It is as
+# much as the library does in a frame; what is left is for the next frames.
+fn msg_sq_call(int id) {
+	local d=${MG[$id]["dir"]} before=${MG[$id]["hcut"]:-0} nh=${MG[$id]["nh"]:-0} j k rid who tm
+	local -a a
+
+	MG[$id]["sqbusy"]=
+	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 0
+	mxs_open "$d" || { MG[$id]["sqerr"]="The store could not be opened"; return 0; }
+	msg_sq_put "$id"
+	a=(-l 20)
+	(( before == 0 )) || a+=(-b "$before")
+	if ! mxs_search_read "${a[@]}"; then
+		MG[$id]["sqerr"]=$MXS_ERR
+		mxs_close
+		return 0
+	fi
+	if (( before == 0 )); then
+		unset MGH["$id"]
+		nh=0
+		MG[$id]["hsel"]=0
+		MG[$id]["htop"]=0
+		MG[$id]["pvn"]=
+	fi
+	# the forms of these hits, so that each reads as its conversation does (msg_oneline)
+	mxs_forms || :
+	for ((j = 0; j < MXS_NM; j++)); do
+		k=$((nh + j))
+		rid=${MXS_MSGS[$j]["room"]}
+		who := mxs_who "${MXS_MSGS[$j]["sender"]}" "$rid"
+		tm := msg_when "${MXS_MSGS[$j]["ts"]}"
+		MGH[$id][$k]["rid"]=$rid
+		MGH[$id][$k]["room"] := msg_roomname "$id" "$rid"
+		MGH[$id][$k]["who"]=$who
+		# the hit's row says who in short, as a name alone; the conversation beside it tells apart
+		MGH[$id][$k]["short"] := mxs_who "${MXS_MSGS[$j]["sender"]}"
+		MGH[$id][$k]["time"]=$tm
+		MGH[$id][$k]["ts"]=${MXS_MSGS[$j]["ts"]}
+		MGH[$id][$k]["n"]=${MXS_MSGS[$j]["n"]}
+		MGH[$id][$k]["body"] := msg_oneline "$j"
+		MGH[$id][$k]["thread"]=${MXS_MSGS[$j]["thread"]-}
+	done
+	nh=$((nh + MXS_NM))
+	MG[$id]["nh"]=$nh
+	MG[$id]["hcut"]=$MXS_CUT
+	if (( MXS_CUT > 0 )); then
+		if (( nh < MSG_HITS_MAX )); then MG[$id]["sqbusy"]=1; else MG[$id]["sqcap"]=1; fi
+	fi
+	mxs_close
+	dt_want 0
+}
+
+# What goes on between keys: the older hits. A new key has dropped what was still to come.
+fn msg_sq_idle(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
+	[ -n "${MG[$id]["sqon"]-}" ] || return 0
+	if [ -n "${MG[$id]["sqbusy"]-}" ]; then msg_sq_call "$id"; fi
+	return 0
+}
+
+# The conversation around the hit the cursor is on, read for beside the hits, into the same MGM and
+# layout the room view has.
+fn msg_sq_preview(int id) {
+	local d=${MG[$id]["dir"]} sel=${MG[$id]["hsel"]:-0} n
+
+	(( ${MG[$id]["nh"]:-0} > sel )) || return 0
+	n=${MGH[$id][$sel]["n"]}
+	MG[$id]["pvn"]=$n
+	unset MGM["$id"]
+	MG[$id]["nm"]=0
+	# beside the hits a thread's message is shown among the room's, as one hit
+	MG[$id]["thread"]=
+	MG[$id]["pinan"]=
+	MG[$id]["pin"]=$n
+	MG[$id]["pints"]=${MGH[$id][$sel]["ts"]}
+	MG[$id]["pinscroll"]=1
+	MG[$id]["off"]=0
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	if mxs_open "$d"; then
+		mxs_around "${MGH[$id][$sel]["rid"]}" "${MGH[$id][$sel]["ts"]}" 5 5 "$n" || :
+		msg_keep "$id"
+		mxs_close
+	fi
+}
+
+# Open hit I in its room, at that message with what was said around it. The search
+# is over: the room is the room now, and escape no longer gives the old one back.
+fn msg_sq_open(int id, int i) {
+	local d=${MG[$id]["dir"]} rid ts n idx
+
+	(( i >= 0 && i < ${MG[$id]["nh"]:-0} )) || return 0
+	rid=${MGH[$id][$i]["rid"]}
+	ts=${MGH[$id][$i]["ts"]}
+	n=${MGH[$id][$i]["n"]}
+	idx := msg_roomidx "$id" "$rid"
+	(( idx >= 0 )) || return 0
+	# the room changes as any room chosen does (msg_leaveto, ticket 23410): the draft of the room
+	# left stays with it, the keys are on the room and not on a heading; then the hit is its anchor
+	msg_leaveto "$id" "$idx"
+	MG[$id]["pin"]=$n
+	MG[$id]["pints"]=$ts
+	MG[$id]["pinscroll"]=1
+	MG[$id]["sqopened"]=1
+	# a hit in a thread opens the thread, unfolded, and the room around its first message
+	MG[$id]["thread"]=${MGH[$id][$i]["thread"]-}
+	MG[$id]["pinan"]=
+	MG[$id]["pinats"]=
+	MG[$id]["pick"]=
+	dt_searchclear "$id"
+	if mxs_open "$d"; then
+		if [ -n "${MG[$id]["thread"]}" ]; then
+			if mxs_eid "$rid" "${MG[$id]["thread"]}"; then
+				MG[$id]["pinan"]=$MXS_EN
+				MG[$id]["pinats"]=$MXS_ETS
+			else
+				MG[$id]["thread"]=
+			fi
+		fi
+		msg_readroom "$id"
+		mxs_close
+	fi
+	# the room read is MG rid now: its own draft, never the room's left (the review of ticket 23410)
+	msg_restore "$id"
+	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
+	msg_sq_edge "$id"
+	return 0
+}
+
+# Move the cursor to hit I.
+fn msg_sq_move(int id, int i) {
+	local nh=${MG[$id]["nh"]:-0}
+
+	(( nh > 0 )) || return 0
+	(( i < nh )) || i=$((nh - 1))
+	(( i >= 0 )) || i=0
+	MG[$id]["hsel"]=$i
+}
+
+# Reading K, as the next of three: as it was read, left out, as a plain word. A word
+# is left out and then a word again.
+fn msg_sq_cycle(int id, int k) {
+	local cur=${MGQ[$id][$k]["kind"]-} orig=${MGQ[$id][$k]["orig"]-} nk
+
+	[ -n "$cur" ] || return 0
+	if [ "$cur" = off ]; then
+		nk=word
+	elif [ "$cur" = word ] && [ "$orig" != word ]; then
+		nk=$orig
+	else
+		nk=off
+	fi
+	MGQ[$id][$k]["kind"]=$nk
+	msg_sq_search "$id"
+}
+
+# The words of the readings that are searched as words, lower case, for marking.
+fn msg_sq_terms(int id) {
+	local k w nq=${MG[$id]["nq"]:-0}
+
+	MGT=()
+	for ((k = 0; k < nq; k++)); do
+		[ "${MGQ[$id][$k]["kind"]-}" = word ] || continue
+		w=${MGQ[$id][$k]["word"]-}
+		[ -z "$w" ] || MGT+=("${w,,}")
+	done
+}
+
+# TEXT at row R, column C with the words of MGT in it marked: in the pen as it is, or, with STYLES
+# (a style letter for each character, as html lines gives them), each run in its own look by the
+# desktop's dt_putstyled on GROUND (a message's block), else the window's. A mark stands where its
+# words are in columns, not in characters, so a glyph two columns wide before it moves nothing
+# (ticket 19017).
+fn msg_putmarked(int id, int r, int c, t, styles = "", ground = "") {
+	local low=${t,,} s term pre pos adv at cols wide=
+
+	if [ -n "$styles" ] && dt_has dt_putstyled; then
+		dt_putstyled "$id" "$r" "$c" "$t" "$styles" "$ground"
+	else
+		console put -p "w$id" "$r" "$c" "$t"
+	fi
+	(( ${#MGT[@]} > 0 )) || return 0
+	cols := str width "$t"
+	[ "$cols" = "${#t}" ] || wide=1
+	# the mark is the words' own ink and ground turned round: on a block, the block's ground
+	console pen "${ground:-$DT_FACE}" "$DT_INK" bold
+	for term in "${MGT[@]}"; do
+		s=$low
+		pos=0
+		while [[ $s == *"$term"* ]]; do
+			pre=${s%%"$term"*}
+			at=$((pos + ${#pre}))
+			if [ -n "$wide" ]; then at := str width "${t:0:$at}"; fi
+			console put -p "w$id" "$r" $((c + at)) "${t:$((pos + ${#pre})):${#term}}"
+			adv=$((${#pre} + ${#term}))
+			s=${s:$adv}
+			pos=$((pos + adv))
+		done
+	done
+}
+
+# The words of message J of MXS_MSGS on one line, for a hit and the lines around it, mxs_forms
+# having been called: a message that came in HTML reads as its conversation shows it (mxs_render,
+# the one reader), its lines one after another and no mark or tag of the form left; one that did
+# not, a file, or a form that says nothing is its plain text.
+fn msg_oneline(int j) {
+	local f=${MXS_FRM["${MXS_MSGS[$j]["n"]}"]-} t= l
+	local -i i
+
+	if [ -n "$f" ] && [ -z "${MXS_MSGS[$j]["furi"]-}" ] && mxs_render "$f" 1000; then
+		for ((i = 0; i < MXS_RLN; i++)); do
+			l=${MXS_RL[$i]["t"]}
+			while [[ $l == [[:space:]]* ]]; do l=${l:1}; done
+			while [[ $l == *[[:space:]] ]]; do l=${l:0:$((${#l} - 1))}; done
+			[ -n "$l" ] || continue
+			if [ -n "$t" ]; then t+=" "; fi
+			t+=$l
+		done
+	fi
+	[ -n "$t" ] || t=${MXS_MSGS[$j]["body"]}
+	t=${t//$'\n'/ }
+	ret "$t"
+}
+
+# BODY on one line, N wide, from a little before the first of the marked words when
+# that is further than N in.
+fn msg_snip(t, int n) {
+	local low term pre idx=-1
+
+	t=${t//$'\n'/ }
+	low=${t,,}
+	for term in "${MGT[@]}"; do
+		[[ $low == *"$term"* ]] || continue
+		pre=${low%%"$term"*}
+		if (( idx < 0 || ${#pre} < idx )); then idx=${#pre}; fi
+	done
+	if (( idx > n - 12 )); then t="…${t:$((idx - 10))}"; fi
+	t := msg_fit "$t" "$n"
+	ret "$t"
+}
+
+# What is said of the search, below the hits.
+fn msg_sq_status(int id) {
+	local q nh=${MG[$id]["nh"]:-0} s= i n=${MG[$id]["n"]:-0} e=0
+
+	q := dt_searchq "$id"
+	[ -n "$q" ] || { ret ""; return 0; }
+	if (( nh == 1 )); then s="1 message"; else s="$nh messages"; fi
+	if [ -n "${MG[$id]["sqerr"]-}" ]; then
+		s=${MG[$id]["sqerr"]}
+	elif [ -n "${MG[$id]["sqover"]-}" ]; then
+		if (( nh > 0 )); then s="at most $MXS_TERMS_MAX words · $s"; else s="at most $MXS_TERMS_MAX words"; fi
+	elif [ -n "${MG[$id]["sqbusy"]-}" ]; then
+		s="Still looking… $nh so far"
+	elif (( nh == 0 )); then
+		s="No messages found"
+	elif [ -n "${MG[$id]["sqcap"]-}" ]; then
+		s="$s, the newest"
+	fi
+	for ((i = 0; i < n; i++)); do
+		[ "${MGR[$id][$i]["enc"]}" != 1 ] || e=$((e + 1))
+	done
+	if (( e == 1 )); then
+		s+=" · 1 encrypted room not searched"
+	elif (( e > 1 )); then
+		s+=" · $e encrypted rooms not searched"
+	fi
+	ret "$s"
+}
+
+# The readings of the field from row R of the hits' pane, LW wide, where the list has its headings:
+# each as what it was taken as and numbered, in rows, the next row begun where one does not fit, so
+# that every reading is seen and can be clicked in a narrow pane too (ticket 17251). A click on
+# one, or its number (0 for the tenth), drops it. Past row RMAX, which keeps a hit in sight, the
+# readings are shown a part at a time, from MG rdtop: on the row above them, at the right, how many
+# are not in sight, as [N more], which a click on shows the next of (MG rdnext, the first again
+# after the last); MG rdend is the first not drawn. Says the last row the readings took.
+fn msg_drawchips(int id, int r, int lw, int rmax) {
+	local nq=${MG[$id]["nq"]:-0} top=${MG[$id]["rdtop"]:-0} k kind lab t c=3 r0=$r x
+
+	(( top < nq )) || top=0
+	MG[$id]["rdtop"]=$top
+	for ((k = top; k < nq; k++)); do
+		kind=${MGQ[$id][$k]["kind"]}
+		lab=${MGQ[$id][$k]["word"]}
+		case $kind in
+		off) lab="off $lab" ;;
+		person) lab="from ${MGQ[$id][$k]["label"]}" ;;
+		room) lab="in ${MGQ[$id][$k]["label"]}" ;;
+		time) lab="when $lab" ;;
+		*)
+			if [ -n "${MGQ[$id][$k]["names"]}" ]; then lab="$lab: ${MGQ[$id][$k]["names"]}?"; fi
+			;;
+		esac
+		t="[$((k + 1)) $lab]"
+		if (( c + ${#t} > lw && c > 3 )); then
+			(( r < rmax )) || break
+			r=$((r + 1))
+			c=3
+		fi
+		# one wider than the pane is cut to it rather than not said at all
+		if (( c + ${#t} > lw )); then t := msg_cut "$t" $((lw - c)); fi
+		if [ "$kind" = off ]; then
+			console pen "$DT_DIM" "$DT_PANE"
+		else
+			console pen "$DT_INK" "$DT_PANE" bold
+		fi
+		console put -p "w$id" "$r" "$c" "$t"
+		dt_wreg "$id" "$r" "$c" "${#t}" "rd:$k"
+		c=$((c + ${#t} + 1))
+	done
+	MG[$id]["rdend"]=$k
+	if (( k < nq )); then MG[$id]["rdnext"]=$k; else MG[$id]["rdnext"]=0; fi
+	if (( nq - (k - top) > 0 )); then
+		t="[$((nq - (k - top))) more]"
+		x=$((lw - ${#t}))
+		(( x >= 1 )) || x=1
+		console pen "$DT_INK" "$DT_PANE"
+		console put -p "w$id" $((r0 - 1)) "$x" "$t"
+		dt_wreg "$id" $((r0 - 1)) "$x" "${#t}" rdmore
+	fi
+	ret "$r"
+}
+
+# The next of the readings not in sight, as [N more] says them (msg_drawchips).
+fn msg_sq_more(int id) {
+	MG[$id]["rdtop"]=${MG[$id]["rdnext"]:-0}
+}
+
+# The search's screen, laid out as the room view is at every width (ticket 17251): the hits where
+# the list of rooms is, on its ground, cut from the rest at the same line (msg_listw, ticket 23410),
+# the readings where the list has a heading and the hits under them as its rooms are (msg_putrow);
+# beside them the conversation around the hit the cursor is on, under its room's head, drawn as the
+# room draws it (msg_drawconv) with the hit marked and its words; then what is said of the search,
+# and the bar of the desktop's search on the bottom row.
+fn msg_drawsearch(int id, int h, int w) {
+	local nh=${MG[$id]["nh"]:-0} q st hint lw x0 rw last=$((h - 2)) big=0 rh cr
+
+	q := dt_searchq "$id"
+	msg_sq_terms "$id"
+	if (( h >= 28 && w >= 90 )); then big=1; fi
+	# the wheel and a press on the line ask which side the pointer is over, and a key that moves the
+	# line how wide the window is
+	lw := msg_listw "$id" "$w"
+	MG[$id]["lw"]=$lw
+	MG[$id]["w"]=$w
+	MG[$id]["ldr"]=$last
+	x0=$((lw + 3))
+	rw=$((w - x0 - 1))
+	console pen "$DT_INK" "$DT_PANE"
+	console fill -p "w$id" 1 1 "$last" "$lw" " "
+	# the readings take the rows they need, as long as one hit stays in sight; the hits begin after
+	# them and a row of air
+	rh := msg_rowh
+	cr := msg_drawchips "$id" 2 "$lw" $((last - rh - 1))
+	msg_drawhits "$id" "$last" "$lw" "$x0" "$rw" "$big" $((cr + 2))
+	if [ -z "$q" ] && (( nh == 0 )); then
+		console pen "$DT_SOFT" "$DT_FACE"
+		msg_putnotice "$id" 3 "$x0" "$rw" "Type to search: words, a person's name, a room's name, or when."
+		msg_putnotice "$id" 4 "$x0" "$rw" "Every message kept on this computer is searched as you type."
+	elif (( nh == 0 )); then
+		console pen "$DT_SOFT" "$DT_FACE"
+		msg_putnotice "$id" 3 "$x0" "$rw" "Try fewer words, or drop one of the readings."
+	fi
+
+	# above the bar: what is said of the search, and the keys
+	st := msg_sq_status "$id"
+	if dt_searchon "$id"; then
+		hint="enter: open   tab: readings   esc: close"
+	else
+		hint="up/down: hits   enter: open   1-9: drop a reading   /: field   esc: close"
+		# with ten readings the tenth is 0, as on the row of numbers
+		(( ${MG[$id]["nq"]:-0} < 10 )) || hint=${hint/1-9:/0-9:}
+	fi
+	if [ -n "${MG[$id]["sqover"]-}" ]; then
+		console pen "$DT_ACTIVE" "$DT_FACE" bold
+	else
+		console pen "$DT_DIM" "$DT_FACE"
+	fi
+	# a narrow window keeps the two keys everybody needs, as long as they fit beside what is said
+	if (( ${#st} + ${#hint} + 4 > w )); then hint="enter: open   esc: close"; fi
+	# and what is said is cut before them, when the count is still whole in what is left
+	if (( ${#st} + ${#hint} + 4 > w && w - ${#hint} - 4 >= 16 )); then st := msg_fit "$st" $((w - ${#hint} - 4)); fi
+	if (( ${#st} + ${#hint} + 4 <= w )); then
+		console put -p "w$id" $((h - 1)) 1 "$st"
+		console pen "$DT_DIM" "$DT_FACE"
+		console put -p "w$id" $((h - 1)) $((w - ${#hint} - 1)) "$hint"
+	else
+		st := msg_fit "$st" $((w - 2))
+		console put -p "w$id" $((h - 1)) 1 "$st"
+	fi
+	# the bar on the window's own last row, as Mail and Files have it (mail.hibr, dt_searchdraw)
+	dt_searchdraw "$id" "$h" "$w"
+}
+
+# The hits in the pane LW wide, from row R0 (under the readings and a row of air) to LAST, each as a
+# room of the list is, in its rows (msg_rowh) and by the list's own drawer (msg_putrow): the room's
+# face and name, the time at the right, and under them who said it, by name alone, and the words
+# with the found ones marked; the one the cursor is on chosen, its bar in the accent while the keys
+# are on the hits and not in the field. Beside them, from column X0, RW wide, the conversation around
+# that one under its room's head (two rows in a BIG window), as the room view has it.
+fn msg_drawhits(int id, int last, int lw, int x0, int rw, int big, int r0 = 4) {
+	local nh=${MG[$id]["nh"]:-0} sel=${MG[$id]["hsel"]:-0} top=${MG[$id]["htop"]:-0}
+	local vis i r n rh idx face av tm bar=$DT_ACTIVE hb=0 title=
+
+	rh := msg_rowh
+	if dt_searchon "$id"; then bar=$DT_SOFT; fi
+	vis=$(( (last - r0 + 2) / rh ))
+	(( vis >= 1 )) || vis=1
+	MG[$id]["hvis"]=$vis
+	# the hit the cursor is on is brought into view when it has moved, and otherwise the view is only
+	# kept in range: the wheel and the bar move the hits and not the cursor (ticket 23410, as the
+	# list of rooms and the desktop's dt_scrollview have it)
+	if [ "${MG[$id]["hseen"]-}" != "$sel" ]; then
+		(( sel >= top )) || top=$sel
+		(( sel < top + vis )) || top=$((sel - vis + 1))
+	fi
+	(( top <= nh - vis )) || top=$((nh - vis))
+	(( top >= 0 )) || top=0
+	MG[$id]["htop"]=$top
+	MG[$id]["hseen"]=$sel
+	for ((i = top; i < nh && i < top + vis; i++)); do
+		r=$((r0 + (i - top) * rh))
+		idx := msg_roomidx "$id" "${MGH[$id][$i]["rid"]-}"
+		face=${MGH[$id][$i]["room"]}
+		av=
+		if (( idx >= 0 )); then
+			face=${MGR[$id][$idx]["name"]}
+			av=${MGR[$id][$idx]["av"]-}
+		fi
+		tm=
+		[ -z "${MGH[$id][$i]["ts"]-}" ] || tm := msg_short "${MGH[$id][$i]["ts"]}"
+		n=0
+		[ "$i" != "$sel" ] || n=1
+		msg_putrow "$id" "$r" "$lw" "$rh" "hit:$i" "${MGH[$id][$i]["rid"]-}" "$face" "$av" \
+			"${MGH[$id][$i]["room"]}" "$tm" "${MGH[$id][$i]["short"]:-${MGH[$id][$i]["who"]}}: " "${MGH[$id][$i]["body"]}" 0 "$n" "$bar" "" 1 "$idx"
+	done
+	# the line: the desktop's divider, with the hits' scrollbar on it, its thumb the bar's and the rest
+	# of the line the line's, as the list of rooms has it
+	dt_splitbar "$id" $((lw + 1)) 1 "$last" "${MG[$id]["split"]:-0}"
+	dt_scrollbar "$id" 1 $((lw + 1)) "$last" "$nh" "$vis" "$top" hits 1
+	(( nh > sel )) || return 0
+	n=${MGH[$id][$sel]["n"]}
+	if [ "${MG[$id]["pvn"]-}" != "$n" ]; then msg_sq_preview "$id"; fi
+	# the room's head, as the room view has it; a room that is not in the list has its name only
+	idx := msg_roomidx "$id" "${MGH[$id][$sel]["rid"]-}"
+	if (( idx >= 0 )); then
+		hb := msg_drawhead "$id" "$x0" "$rw" "$big" "$idx"
+	else
+		title=${MGH[$id][$sel]["room"]}
+	fi
+	msg_drawconv "$id" $((hb + 1)) "$last" "$x0" "$rw" "$title" 1
+}
+
+# A key in the search, the bar not wanting it: through the hits, or a reading.
+fn msg_sq_nav(int id, key) {
+	local sel=${MG[$id]["hsel"]:-0} nh=${MG[$id]["nh"]:-0} nq=${MG[$id]["nq"]:-0} vis=${MG[$id]["hvis"]:-5} k
+
+	case $key in
+	down | j) msg_sq_move "$id" $((sel + 1)) ;;
+	up | k) msg_sq_move "$id" $((sel - 1)) ;;
+	pagedown) msg_sq_move "$id" $((sel + vis)) ;;
+	pageup) msg_sq_move "$id" $((sel - vis)) ;;
+	home) msg_sq_move "$id" 0 ;;
+	end) msg_sq_move "$id" $((nh - 1)) ;;
+	enter) msg_sq_open "$id" "$sel" ;;
+	escape)
+		dt_searchclear "$id"
+		msg_sq_edge "$id"
+		;;
+	# a reading by its number; the tenth, the last there can be (MXS_TERMS_MAX), is 0, as on the
+	# row of numbers
+	[0-9])
+		k=$((key - 1))
+		(( key > 0 )) || k=9
+		(( k < nq )) || return 0
+		msg_sq_cycle "$id" "$k"
+		# one that was not in sight is brought into it, so that what the key did is seen
+		if (( k < ${MG[$id]["rdtop"]:-0} || k >= ${MG[$id]["rdend"]:-$nq} )); then MG[$id]["rdtop"]=$k; fi
+		;;
+	# the conversation beside the hits read further back and forward, as the room's older and newer
+	# are [ and ], and the line moved, as in the room (ticket 23410); typed in the field they are letters
+	"[") msg_back "$id" "${DT_SCROLLWHEEL:-3}" ;;
+	"]") msg_setoff "$id" $(( ${MG[$id]["off"]:-0} - ${DT_SCROLLWHEEL:-3} )) ;;
+	">") msg_listmove "$id" 1 ;;
+	"<") msg_listmove "$id" -1 ;;
+	*) return 1 ;;
+	esac
+	return 0
+}
