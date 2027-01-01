@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixlist "huitrix. Room list and selection." 0.3.0
+app huitrixlist "huitrix. Room list and selection." 0.3.1
 
 # --- reading the store ------------------------------------------------------
 
@@ -19,14 +19,21 @@ fn msg_load(int id) {
 # stood under until another is chosen (MG keep: its id and heading), so that the row the person reads
 # neither jumps away as it is read nor into Unread as a message comes. The choice is kept by the
 # room's id.
+# The person's own categories come first (ticket 15950): a room the person put under Favourites, a
+# category of their own or Low Priority (its tags, kept on the server: MXS_TAGS) stands there and
+# nowhere else, whatever is unread in it, in the order the person gave it (msg_ordnum); the first of
+# its tags in the order of the headings wins, so a room with two is shown once. The headings are
+# made again from the store each time (msg_setsections), so another computer's change shows here.
 fn msg_snapshot(id) {
-	local d i f want found=-1 fallback=-1 first=-1 pos=0 sec s keep a nw got=-1
-	local -A of
+	local d i f want found=-1 fallback=-1 first=-1 pos=0 sec s keep a nw got=-1 rid t tg tl j k
+	local -A of ord tags
+	local -a idx
 
 	d := msg_dir
 	[ -f "$d/msgs.db" ] && [ -f "$d/rooms.db" ] && [ -f "$d/people.db" ] || return 1
 	mxs_open "$d" || return 1
 	mxs_rooms
+	msg_setsections
 	if [ -z "$id" ]; then
 		mxs_close
 		return 0
@@ -44,20 +51,54 @@ fn msg_snapshot(id) {
 	MG[$id]["pvn"]=
 	MG[$id]["gen"]=$(( ${MG[$id]["gen"]:-0} + 1 ))
 	for ((i = 0; i < MXS_NR; i++)); do
-		s=rooms
-		[ "${MXS_ROOMS[$i]["direct"]}" != 1 ] || s=people
-		if [ "${MXS_ROOMS[$i]["enc"]}" != 1 ] && (( ${MXS_ROOMS[$i]["unread"]:-0} > 0 )); then s=unread; fi
-		if [ -n "$keep" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "${keep%$'\t'*}" ]; then s=${keep##*$'\t'}; fi
+		rid=${MXS_ROOMS[$i]["rid"]}
+		s=
+		tl=
+		for t in m.favourite "${MSG_CATS[@]}" m.lowpriority; do
+			[ -n "${MXS_TAGS["rooms"]["$rid"]["$t"]+x}" ] || continue
+			tl+="$t"$'\n'
+			if [ -z "$s" ]; then
+				s := msg_catsec "$t"
+				tg := msg_ordnum "${MXS_TAGS["rooms"]["$rid"]["$t"]["order"]-}"
+				ord[$i]=$tg
+			fi
+		done
+		tags[$i]=$tl
+		if [ -z "$s" ]; then
+			s=rooms
+			[ "${MXS_ROOMS[$i]["direct"]}" != 1 ] || s=people
+			if [ "${MXS_ROOMS[$i]["enc"]}" != 1 ] && (( ${MXS_ROOMS[$i]["unread"]:-0} > 0 )); then s=unread; fi
+			# the open room stays where it stood, among the headings that are not the person's own
+			if [ -n "$keep" ] && [ "$rid" = "${keep%$'\t'*}" ]; then
+				case ${keep##*$'\t'} in unread | people | rooms) s=${keep##*$'\t'} ;; esac
+			fi
+		fi
 		of[$i]=$s
 	done
-	# Preserve newest-first order within each heading and selection by id.
+	# Newest first within each heading, and under the person's own in the order they gave (those
+	# with none after, newest first); the choice is kept by the room's id.
 	for sec in "${MSG_SECTIONS[@]}"; do
+		idx=()
 		for ((i = 0; i < MXS_NR; i++)); do
 			[ "${of[$i]}" = "$sec" ] || continue
+			j=${#idx[@]}
+			if [ -n "${ord[$i]-}" ]; then
+				while (( j > 0 )); do
+					k=${idx[$((j - 1))]}
+					if [ -n "${ord[$k]-}" ] && (( ${ord[$k]} <= ${ord[$i]} )); then break; fi
+					idx[$j]=$k
+					j=$((j - 1))
+				done
+			fi
+			idx[$j]=$i
+		done
+		for i in "${idx[@]}"; do
 			for f in rid name enc ts who body eid from unread firstu rpe direct peer; do
 				MGR[$id][$pos]["$f"]=${MXS_ROOMS[$i]["$f"]-}
 			done
 			MGR[$id][$pos]["sec"]=$sec
+			MGR[$id][$pos]["ord"]=${ord[$i]-}
+			MGR[$id][$pos]["tags"]=${tags[$i]-}
 			# the other person's own picture, for a chat of two (a room has none kept here)
 			a=
 			[ -z "${MXS_ROOMS[$i]["peer"]-}" ] || a := mxs_avatar "${MXS_ROOMS[$i]["peer"]}"
@@ -65,7 +106,8 @@ fn msg_snapshot(id) {
 			if [ "${MXS_ROOMS[$i]["rid"]}" = "$MSG_ROOM" ]; then fallback=$pos; fi
 			if [ -n "$want" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$want" ]; then found=$pos; fi
 			if [ -n "$nw" ] && [ "${MXS_ROOMS[$i]["rid"]}" = "$nw" ]; then got=$pos; fi
-			if (( first < 0 )) && [ "$sec" != unread ]; then first=$pos; fi
+			# unread by the room's own state, whatever heading it stands under: a favourite can be unread too
+			if (( first < 0 )) && { [ "${MXS_ROOMS[$i]["enc"]}" = 1 ] || (( ${MXS_ROOMS[$i]["unread"]:-0} == 0 )); }; then first=$pos; fi
 			pos=$((pos + 1))
 		done
 	done
@@ -175,23 +217,110 @@ fn msg_pick(int id, int i) {
 # time. A heading with no room under it is not drawn. Up and down go from room to room over an open
 # heading, as Next Room says they do, and stop on a shut one, so that every heading is in reach of
 # the keys; <- on a room goes to its heading (MG hsec; hsel is the search's cursor), as in a tree.
+# Before them stand the person's own (ticket 15950): Favourites, then each category of theirs in the
+# order they gave, and after them Low Priority; each is a tag of Matrix, so any other Matrix app
+# shows the same. A heading's key has no space in it (MSG_SHUT keeps keys with a space between):
+# fav, low, and t: with the tag, its % and spaces written %25 and %20.
+
+# The headings in the order they stand, from the categories the store read (MXS_CATEGORIES); and
+# what else of the tags the window needs once the store is closed: the categories (MSG_CATS), and
+# whether the rooms' tags have come in from the server yet (MSG_SEEDED), before which no category is
+# changed, so that nothing the person has elsewhere is written over.
+fn msg_setsections() {
+	local t s
+
+	MSG_CATS=("${MXS_CATEGORIES[@]}")
+	MSG_SEEDED=${MXS_TAGS["seeded"]-}
+	MSG_SECTIONS=(fav)
+	for t in "${MSG_CATS[@]}"; do
+		s := msg_catsec "$t"
+		MSG_SECTIONS+=("$s")
+	done
+	MSG_SECTIONS+=(unread people rooms low)
+}
+
+# The key of the heading of tag TAG: m.favourite, m.lowpriority or a category's u. tag.
+fn msg_catsec(tag) {
+	local s
+
+	case $tag in
+	m.favourite) ret fav ;;
+	m.lowpriority) ret low ;;
+	esac
+	s=${tag//%/%25}
+	ret "t:${s// /%20}"
+}
+
+# The tag of heading SEC, or nothing for a heading that is no tag (unread, people, rooms).
+fn msg_sectag(sec) {
+	local s
+
+	case $sec in
+	fav) ret m.favourite ;;
+	low) ret m.lowpriority ;;
+	t:*)
+		s=${sec#t:}
+		s=${s//%20/ }
+		ret "${s//%25/%}"
+		;;
+	esac
+	ret ""
+}
 
 # The words of heading SEC.
 fn msg_secname(sec) {
+	local t
+
 	case $sec in
+	fav) ret "Favourites" ;;
+	low) ret "Low Priority" ;;
+	t:*)
+		t := msg_sectag "$sec"
+		ret "${t#u.}"
+		;;
 	unread) ret "Unread" ;;
 	people) ret "People" ;;
 	*) ret "Rooms" ;;
 	esac
 }
 
-# Where heading SEC stands among the headings: 0 first.
+# Where heading SEC stands among the headings: 0 first. One not there stands where Rooms does.
 fn msg_secrank(sec) {
-	case $sec in
-	unread) ret 0 ;;
-	people) ret 1 ;;
-	*) ret 2 ;;
-	esac
+	local i r=-1
+
+	for ((i = 0; i < ${#MSG_SECTIONS[@]}; i++)); do
+		if [ "${MSG_SECTIONS[$i]}" = "$sec" ]; then ret "$i"; fi
+		[ "${MSG_SECTIONS[$i]}" != rooms ] || r=$i
+	done
+	ret "$r"
+}
+
+# A room's order under a heading of tags, as Matrix writes it (a number from 0 to 1), in millionths
+# so that it can be compared and halved without a fraction: 0.4 is 400000. Nothing for none, or for
+# one that is no such number: that room goes after those with one.
+fn msg_ordnum(o) {
+	local w f n
+
+	[ -n "$o" ] || ret ""
+	[[ $o =~ ^([01]?)(\.([0-9]*))?$ ]] || ret ""
+	w=${BASH_REMATCH[1]:-0}
+	f=${BASH_REMATCH[3]-}000000
+	f=${f:0:6}
+	n=$(( w * 1000000 + 10#$f ))
+	(( n <= 1000000 )) || n=1000000
+	ret "$n"
+}
+
+# Millionths N as the order Matrix keeps: 400000 is 0.4.
+fn msg_ordtext(int n) {
+	local f
+
+	(( n < 1000000 )) || ret 1
+	(( n > 0 )) || ret 0
+	f=000000$n
+	f=${f: -6}
+	while [[ $f == *0 ]]; do f=${f%0}; done
+	ret "0.$f"
 }
 
 # 0 when heading SEC is shut.
@@ -726,4 +855,362 @@ fn msg_roomname(int id, rid) {
 	(( i < 0 )) || nm=${MGR[$id][$i]["name"]}
 	[ -n "$nm" ] || nm := mxs_plain "$rid"
 	ret "$nm"
+}
+
+# --- the person's own categories ---------------------------------------------
+#
+# Ticket 15950. A room is put under Favourites, a category or Low Priority from the list the
+# desktop opens by it (Room > Category..., c, the room's right button), ticked where it is; a
+# category is made from View > New Category..., and renamed, removed and moved from the heading's
+# right button and the View menu; Shift+Up and Shift+Down move the chosen room under its heading,
+# or the chosen heading among the categories. Each is saved on the server by the store, as a job
+# (mxs_tags_job, one after another), and the list is read again when it is done, so it shows what
+# the server kept; a refusal is said on the bottom row and nothing changes. Nothing is changed
+# before the rooms' tags have come in (MSG_SEEDED), nor while the last change is being saved.
+
+# 0 when a change of categories may begin now; else 1, and the bottom row says why.
+fn msg_tagready(int id) {
+	[ "${MG[$id]["mode"]-}" = rooms ] || return 1
+	if [ -z "${MSG_SEEDED-}" ]; then
+		msg_notice "$id" "Wait until the rooms have come in"
+		return 1
+	fi
+	if dt_jobrunning tags "$id" > /dev/null; then
+		msg_notice "$id" "The last change is still being saved"
+		return 1
+	fi
+	return 0
+}
+
+# Save the changes of MSG_TAGOPS (each: what, name, and for some a value and an order, a tab
+# between), saying SAID when they are. FROM and TO: a heading renamed, whose fold goes with it.
+fn msg_tagsave(int id, said, from = "", to = "") {
+	(( ${#MSG_TAGOPS[@]} > 0 )) || return 0
+	MSG_TAGDIR=${MG[$id]["dir"]}
+	MSG_TAGDONE=$said
+	MSG_TAGFOLD=
+	[ -z "$from" ] || MSG_TAGFOLD="$from $to"
+	if dt_job tags "$id" msg_tagsdone msg_tagsjob; then
+		msg_notice "$id" "Saving…"
+	else
+		msg_notice "$id" "It could not be saved"
+	fi
+}
+
+# The job's side: each change in turn, and none after one the server refused. A room's tags that
+# were changed before the refusal are put back, the last first, as the tags the list was made from
+# have them (msg_tagundo), so that a move refused half way moves nothing. The last line is what
+# mxs_tags_job says; partly STATUS WORDS when putting back was refused too.
+fn msg_tagsjob() {
+	local op nm arg o r u i j
+	local -a undo
+
+	undo=()
+	for ((i = 0; i < ${#MSG_TAGOPS[@]}; i++)); do
+		IFS=$'\t' read -r op nm arg o <<< "${MSG_TAGOPS[$i]}"
+		u=
+		case $op in tag | untag) u := msg_tagundo "$nm" "$arg" ;; esac
+		undo[$i]=$u
+	done
+	for ((i = 0; i < ${#MSG_TAGOPS[@]}; i++)); do
+		IFS=$'\t' read -r op nm arg o <<< "${MSG_TAGOPS[$i]}"
+		r=$(mxs_tags_job "$MSG_TAGDIR" "$op" "$nm" "${arg-}" "${o-}") && continue
+		for ((j = i - 1; j >= 0; j--)); do
+			[ -n "${undo[$j]}" ] || continue
+			IFS=$'\t' read -r op nm arg o <<< "${undo[$j]}"
+			if ! mxs_tags_job "$MSG_TAGDIR" "$op" "$nm" "${arg-}" "${o-}" > /dev/null; then
+				echo "partly ${r#error }"
+				return 1
+			fi
+		done
+		echo "$r"
+		return 1
+	done
+	echo saved
+}
+
+# The change that puts room RID's tag TAG back as the tags the list was made from have it: taken
+# away when it had none, else given with the order it had (none when it had none).
+fn msg_tagundo(rid, tag) {
+	[ -n "${MXS_TAGS["rooms"]["$rid"]["$tag"]+x}" ] || ret "untag"$'\t'"$rid"$'\t'"$tag"
+	ret "tag"$'\t'"$rid"$'\t'"$tag"$'\t'"${MXS_TAGS["rooms"]["$rid"]["$tag"]["order"]-}"
+}
+
+fn msg_tagsdone(int n, int st) {
+	local id=${DTJ[$n]["tag"]} l why f t
+
+	[ -n "${MG[$id]["mode"]-}" ] || return 0
+	l := dt_joblast "$n"
+	if [ "$l" = saved ]; then
+		if [ -n "${MSG_TAGFOLD-}" ]; then
+			f=${MSG_TAGFOLD% *}
+			t=${MSG_TAGFOLD#* }
+			if msg_shut "$f"; then
+				msg_setshut "$f" 0
+				msg_setshut "$t" 1
+			fi
+			[ "${MG[$id]["hsec"]-}" != "$f" ] || MG[$id]["hsec"]=$t
+		fi
+		msg_notice "$id" "$MSG_TAGDONE"
+	elif [[ $l == partly* ]]; then
+		# refused, and what was saved before it could not all be put back: the list shows it as it is
+		why=${l#partly }
+		why=${why#* }
+		why=${why#mxstore: }
+		msg_notice "$id" "Saved only in part${why:+: $why}"
+	else
+		why=${l#error }
+		why=${why#* }
+		why=${why#mxstore: }
+		msg_notice "$id" "Not saved${why:+: $why}"
+	fi
+	MSG_TAGOPS=()
+	msg_load "$id"
+	dt_want 0
+}
+
+# The heading the category commands act on: the one the keys are on, else the chosen room's.
+fn msg_cathead(int id) {
+	local sel=${MG[$id]["sel"]:-0}
+
+	if [ -n "${MG[$id]["hsec"]-}" ]; then ret "${MG[$id]["hsec"]}"; fi
+	(( ${MG[$id]["n"]:-0} > 0 )) || ret ""
+	ret "${MGR[$id][$sel]["sec"]:-rooms}"
+}
+
+# The words of a value of the list Category... opens: a tag, as its heading says it.
+fn msg_tagname(v) {
+	local s
+
+	s := msg_catsec "$v"
+	s := msg_secname "$s"
+	ret "$s"
+}
+
+# Room > Category..., c: the desktop's list by the chosen room, of Favourites, the categories and
+# Low Priority, with those the room is under ticked.
+fn msg_category(int id) {
+	local sel=${MG[$id]["sel"]:-0} at r=3 c=20 t
+	local -a on
+
+	(( ${MG[$id]["n"]:-0} > 0 )) || return 0
+	msg_tagready "$id" || return 0
+	on=()
+	while IFS= read -r t; do
+		[ -z "$t" ] || on+=("$t")
+	done <<< "${MGR[$id][$sel]["tags"]-}"
+	at := dt_wwhere "$id" "room:$sel" || at=
+	if [ -n "$at" ]; then
+		r=${at% *}
+		c=$(( ${at#* } + 2 ))
+	fi
+	DT_POPONNEXT=("${on[@]}")
+	DT_POPNAMENEXT=msg_tagname
+	dt_droplist "$id" "$r" "$c" msg_categoryto m.favourite "${MSG_CATS[@]}" m.lowpriority
+}
+
+# A tag chosen from that list: the room is taken out from under it when it was ticked, and else
+# put under it, after the rooms there.
+fn msg_categoryto(int? id = "", value = "") {
+	local sel rid sec nm
+
+	[ -n "$value" ] && [ -n "$id" ] || return 0
+	msg_tagready "$id" || return 0
+	sel=${MG[$id]["sel"]:-0}
+	rid=${MGR[$id][$sel]["rid"]-}
+	[ -n "$rid" ] || return 0
+	sec := msg_catsec "$value"
+	nm := msg_secname "$sec"
+	MSG_TAGOPS=()
+	if [[ $'\n'"${MGR[$id][$sel]["tags"]-}" == *$'\n'"$value"$'\n'* ]]; then
+		MSG_TAGOPS+=("untag"$'\t'"$rid"$'\t'"$value")
+		msg_tagsave "$id" "Taken out of $nm"
+	else
+		msg_placeops "$id" "$sec" "$rid" 1000000000
+		msg_tagsave "$id" "Put under $nm"
+	fi
+	dt_want 0
+}
+
+# The changes that put room RID at place AT among the other rooms under heading SEC (the end when
+# AT is past it), added to MSG_TAGOPS: one order half way between its neighbours', or, where there
+# is no room between them, every room there numbered again evenly (only those that change).
+fn msg_placeops(int id, sec, rid, int at) {
+	local tag n=${MG[$id]["n"]:-0} i lo=0 hi=1000000 o
+	local -a rs os
+
+	tag := msg_sectag "$sec"
+	[ -n "$tag" ] || return 0
+	rs=()
+	os=()
+	for ((i = 0; i < n; i++)); do
+		[ "${MGR[$id][$i]["sec"]-}" = "$sec" ] && [ "${MGR[$id][$i]["rid"]}" != "$rid" ] || continue
+		rs+=("${MGR[$id][$i]["rid"]}")
+		os+=("${MGR[$id][$i]["ord"]-}")
+	done
+	n=${#rs[@]}
+	(( at <= n )) || at=$n
+	(( at >= 0 )) || at=0
+	(( at == 0 )) || lo=${os[$((at - 1))]}
+	(( at == n )) || hi=${os[$at]}
+	if [ -n "$lo" ] && [ -n "$hi" ] && (( hi - lo >= 2 )); then
+		o := msg_ordtext $(( (lo + hi) / 2 ))
+		MSG_TAGOPS+=("tag"$'\t'"$rid"$'\t'"$tag"$'\t'"$o")
+		return 0
+	fi
+	rs=("${rs[@]:0:at}" "$rid" "${rs[@]:at}")
+	os=("${os[@]:0:at}" "" "${os[@]:at}")
+	n=${#rs[@]}
+	for ((i = 0; i < n; i++)); do
+		o=$(( (i + 1) * 1000000 / (n + 1) ))
+		[ "${os[$i]}" != "$o" ] || continue
+		o := msg_ordtext "$o"
+		MSG_TAGOPS+=("tag"$'\t'"${rs[$i]}"$'\t'"$tag"$'\t'"$o")
+	done
+}
+
+# Move Room Up (D -1) and Move Room Down (D 1): the chosen room one place along its heading, where
+# the heading is the person's own; at either end nothing moves.
+fn msg_roommove(int id, int d) {
+	local sel=${MG[$id]["sel"]:-0} n=${MG[$id]["n"]:-0} sec tag i p=-1 c=0 rid
+
+	(( n > 0 )) || return 0
+	sec=${MGR[$id][$sel]["sec"]:-rooms}
+	tag := msg_sectag "$sec"
+	if [ -z "$tag" ]; then
+		msg_notice "$id" "Rooms here stand newest first: put it under a category to give it a place"
+		return 0
+	fi
+	msg_tagready "$id" || return 0
+	rid=${MGR[$id][$sel]["rid"]}
+	for ((i = 0; i < n; i++)); do
+		[ "${MGR[$id][$i]["sec"]-}" = "$sec" ] || continue
+		[ "$i" != "$sel" ] || p=$c
+		c=$((c + 1))
+	done
+	(( p + d >= 0 && p + d < c )) || return 0
+	MSG_TAGOPS=()
+	msg_placeops "$id" "$sec" "$rid" $((p + d))
+	msg_tagsave "$id" "Moved"
+}
+
+# Move Category Up (D -1) and Move Category Down (D 1): the category the keys are on, one place
+# among the categories.
+fn msg_headmove(int id, int d) {
+	local sec tag i p=-1
+
+	sec := msg_cathead "$id"
+	[[ $sec == t:* ]] || return 0
+	msg_tagready "$id" || return 0
+	tag := msg_sectag "$sec"
+	for ((i = 0; i < ${#MSG_CATS[@]}; i++)); do
+		[ "${MSG_CATS[$i]}" != "$tag" ] || p=$i
+	done
+	(( p >= 0 && p + d >= 0 && p + d < ${#MSG_CATS[@]} )) || return 0
+	MSG_TAGOPS=("move"$'\t'"${tag#u.}"$'\t'"$((p + d))")
+	MG[$id]["hsec"]=$sec
+	msg_tagsave "$id" "Moved"
+}
+
+# TEXT with its ends trimmed and its lines made one.
+fn msg_catwords(text) {
+	local t=${text//[$'\n\t']/ }
+
+	t=${t#"${t%%[![:space:]]*}"}
+	t=${t%"${t##*[![:space:]]}"}
+	ret "$t"
+}
+
+# 0 when a category of the words NAME is there already.
+fn msg_cattaken(name) {
+	local t
+
+	for t in "${MSG_CATS[@]}"; do
+		[ "$t" != "u.$name" ] || return 0
+	done
+	return 1
+}
+
+# View > New Category...: the desktop's question asks its name.
+fn msg_newcat(int id) {
+	msg_tagready "$id" || return 0
+	dt_ask "New Category" "Name:" "" msg_newcatgot "A heading of your own in the list. Other Matrix apps show it too." > /dev/null
+	return 0
+}
+
+# 0 closes the question and the category is made; 1 keeps it open (the bottom row says why).
+fn msg_newcatgot(text, dlg = "") {
+	local id=$MSG_WINDOW t
+
+	[ -n "$id" ] || return 0
+	msg_tagready "$id" || return 0
+	t := msg_catwords "$text"
+	[ -n "$t" ] || return 1
+	if msg_cattaken "$t"; then
+		msg_notice "$id" "There is a category $t already"
+		return 1
+	fi
+	MSG_TAGOPS=("make"$'\t'"$t")
+	msg_tagsave "$id" "Category $t made: c puts a room under it"
+	return 0
+}
+
+# Rename Category...: the question, with the name it has.
+fn msg_renamecat(int id) {
+	local sec t
+
+	sec := msg_cathead "$id"
+	[[ $sec == t:* ]] || return 0
+	msg_tagready "$id" || return 0
+	t := msg_sectag "$sec"
+	MSG_CATAT=$sec
+	dt_ask "Rename Category" "Name:" "${t#u.}" msg_renamegot > /dev/null
+	return 0
+}
+
+fn msg_renamegot(text, dlg = "") {
+	local id=$MSG_WINDOW t old to
+
+	[ -n "$id" ] || return 0
+	msg_tagready "$id" || return 0
+	old := msg_sectag "${MSG_CATAT-}"
+	[ -n "$old" ] || return 0
+	t := msg_catwords "$text"
+	[ -n "$t" ] || return 1
+	[ "u.$t" != "$old" ] || return 0
+	# a rename that stopped half way left both names: the same rename again finishes it
+	if msg_cattaken "$t" && ! mxs_rename_pending "${old#u.}" "$t"; then
+		msg_notice "$id" "There is a category $t already"
+		return 1
+	fi
+	to := msg_catsec "u.$t"
+	MSG_TAGOPS=("rename"$'\t'"${old#u.}"$'\t'"$t")
+	msg_tagsave "$id" "Renamed to $t" "$MSG_CATAT" "$to"
+	return 0
+}
+
+# Remove Category...: the desktop asks first; its rooms go back under the other headings, and
+# nothing else of them changes.
+fn msg_removecat(int id) {
+	local sec t
+
+	sec := msg_cathead "$id"
+	[[ $sec == t:* ]] || return 0
+	msg_tagready "$id" || return 0
+	t := msg_sectag "$sec"
+	MSG_CATAT=$sec
+	dt_confirm "Remove the category ${t#u.}? Its rooms go back under the other headings." msg_removeyes
+}
+
+fn msg_removeyes() {
+	local id=$MSG_WINDOW t
+
+	[ -n "$id" ] || return 0
+	msg_tagready "$id" || return 0
+	t := msg_sectag "${MSG_CATAT-}"
+	[ -n "$t" ] || return 0
+	MSG_TAGOPS=("remove"$'\t'"${t#u.}")
+	[ "${MG[$id]["hsec"]-}" != "$MSG_CATAT" ] || MG[$id]["hsec"]=
+	msg_tagsave "$id" "Category ${t#u.} removed"
+	dt_want 0
 }

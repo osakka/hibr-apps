@@ -172,6 +172,13 @@
 #                           tag RID TAG [ORDER], untag RID TAG (full tags),
 #                           make NAME, rename NAME NEW, remove NAME,
 #                           move NAME INDEX (zero based). Names omit u.
+#   mxs_rename_pending NAME NEW   0 when rename NAME NEW stopped half way (both names
+#                           are there) and the same rename would finish it. Until
+#                           then NAME stands just before NEW in MXS_CATEGORIES, the two
+#                           one heading where the order has either; the other one
+#                           (MXS_RENAMING) is never written in the order. Removing or
+#                           making either name forgets it once the server takes the
+#                           first change of that.
 #   mxs_markread DIR RID EID   say the room is read up to the event, and keep it (MXS_KEPT
 #                           as for mxs_send); mxs_markread_job says it as a job does
 #                           ("read", "read later" or "error STATUS WHY")
@@ -288,7 +295,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.12.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.12.2
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -665,6 +672,10 @@ fn mxs_presence_save(dir) {
 MXS_CATEGORY_TYPE=org.hibr.huitrix.categories
 declare -gA MXS_TAGS
 declare -ga MXS_CATEGORIES
+# of the two names of a rename stopped half way, which stand side by side as one heading, the one
+# never written in the order (mxs_categories): the old one once the order has the new one, before
+# that the new one; else empty (ticket 15950)
+declare -g MXS_RENAMING=""
 
 fn mxs_tags_load(dir) {
 	local doc='{}'
@@ -687,10 +698,16 @@ fn mxs_category_name(tag) {
 }
 
 # Explicit names first. Insertion sort just the distinct, unlisted names.
+# A rename that stopped half way (ticket 15950) wrote the new name in the
+# old one's place before every room lost the old one: while one of the two is
+# not in the order, the old one stands just before the new, where the order
+# has either, so its rooms stay under it, where they were, until it is finished.
 fn mxs_categories() {
-	local rid tag i start j
+	local rid tag i start j from=${MXS_TAGS["from"]-} to=${MXS_TAGS["to"]-}
 	local -A seen
+	local -a cats
 	MXS_CATEGORIES=()
+	MXS_RENAMING=
 	if [ "$(json type MXS_TAGS["event"] .order 2> /dev/null)" = array ]; then
 		for i in "${!MXS_TAGS["event"]["order"][@]}"; do
 			tag=${MXS_TAGS["event"]["order"]["$i"]-}
@@ -705,7 +722,7 @@ fn mxs_categories() {
 		for tag in "${!MXS_TAGS["rooms"]["$rid"][@]}"; do
 			[ -z "${seen["$tag"]-}" ] || continue
 			mxs_category_name "$tag" || continue
-			seen["$tag"]=1
+			seen["$tag"]=2
 			j=${#MXS_CATEGORIES[@]}
 			while (( j > start )) && [[ $tag < "${MXS_CATEGORIES[$((j - 1))]}" ]]; do
 				MXS_CATEGORIES[$j]=${MXS_CATEGORIES[$((j - 1))]}
@@ -714,6 +731,20 @@ fn mxs_categories() {
 			MXS_CATEGORIES[$j]=$tag
 		done
 	done
+	# Before the order has the new name (review of v11), the new one stands just after the old one,
+	# and it is the one never written: either way the two are one heading where the written one is.
+	if [ -n "$from" ] && [ -n "$to" ] && [ -n "${seen["$from"]-}" ] && [ -n "${seen["$to"]-}" ] &&
+	   { [ "${seen["$from"]}" = 2 ] || [ "${seen["$to"]}" = 2 ]; }; then
+		if [ "${seen["$from"]}" = 2 ] && [ "${seen["$to"]}" = 1 ]; then MXS_RENAMING=$from; else MXS_RENAMING=$to; fi
+		cats=()
+		for tag in "${MXS_CATEGORIES[@]}"; do
+			if [ "$tag" = "$MXS_RENAMING" ]; then continue; fi
+			if [ "$tag" = "$to" ]; then cats+=("$from"); fi
+			cats+=("$tag")
+			if [ "$tag" = "$from" ]; then cats+=("$to"); fi
+		done
+		MXS_CATEGORIES=("${cats[@]}")
+	fi
 	return 0
 }
 
@@ -750,6 +781,8 @@ fn mxs_order_write(dir, ...names) {
 	json parse event "$value" || return 1
 	json parse event["order"] '[]' || return 1
 	for name in "${names[@]}"; do
+		# the name of a rename stopped half way never written stays out, so it keeps its place
+		[ -z "$MXS_RENAMING" ] || [ "$name" != "$MXS_RENAMING" ] || continue
 		event["order"]["$i"]=$name
 		i=$((i + 1))
 	done
@@ -760,9 +793,22 @@ fn mxs_order_write(dir, ...names) {
 	mxs_tags_save "$dir"
 }
 
+# 0 when renaming the category NAME to NEW (names without u.) stopped half way, as the tags loaded
+# last say: the new name is there already only because of it, and the same rename finishes it.
+# Both names must be categories still; removing or making either forgets it (mxs_tags_job).
+fn mxs_rename_pending(name, new) {
+	local tag f=0 t=0
+	[ "${MXS_TAGS["from"]-}" = "u.$name" ] && [ "${MXS_TAGS["to"]-}" = "u.$new" ] || return 1
+	for tag in "${MXS_CATEGORIES[@]}"; do
+		if [ "$tag" = "u.$name" ]; then f=1; fi
+		if [ "$tag" = "u.$new" ]; then t=1; fi
+	done
+	[ "$f" = 1 ] && [ "$t" = 1 ]
+}
+
 fn mxs_category_change(dir, op, name, arg) {
-	local old="u.$name" new="u.$arg" tag found=0 taken=0 rid order retry=0
-	local -a names
+	local old="u.$name" new="u.$arg" tag found=0 taken=0 rid order retry=0 p=0 q m=0 a=0
+	local -a names cats
 	mxs_category_name "$old" || { mxs_fail "mxstore: a category needs a name of at most 253 bytes without controls"; return 1; }
 	for tag in "${MXS_CATEGORIES[@]}"; do
 		if [ "$tag" = "$old" ]; then found=1; fi
@@ -774,13 +820,36 @@ fn mxs_category_change(dir, op, name, arg) {
 		return
 	fi
 	[ "$found" = 1 ] || { mxs_fail "mxstore: unknown category"; return 1; }
+	cats=("${MXS_CATEGORIES[@]}")
 	case $op in
 	move)
 		[[ $arg =~ ^(0|[1-9][0-9]{0,8})$ ]] && (( arg < ${#MXS_CATEGORIES[@]} )) || { mxs_fail "mxstore: invalid category position"; return 1; }
+		# The two names of a rename stopped half way are one heading (ticket 15950), where the
+		# written one stands: positions are counted over the headings, the two as one, so a move
+		# onto either of them passes both, and moving either moves the written one. Past either
+		# end, nothing moves.
+		if [ -n "$MXS_RENAMING" ]; then
+			if [ "$MXS_RENAMING" = "${MXS_TAGS["to"]-}" ]; then tag=${MXS_TAGS["from"]-}; else tag=${MXS_TAGS["to"]-}; fi
+			while [ "${MXS_CATEGORIES[$p]}" != "$old" ]; do p=$((p + 1)); done
+			q=${MXS_CATEGORIES[$arg]}
+			if [ "$old" = "$MXS_RENAMING" ]; then old=$tag; fi
+			if [ "$q" = "$MXS_RENAMING" ]; then q=$tag; fi
+			cats=()
+			for tag in "${MXS_CATEGORIES[@]}"; do
+				if [ "$tag" = "$old" ]; then m=${#cats[@]}; fi
+				if [ "$tag" = "$q" ]; then a=${#cats[@]}; fi
+				[ "$tag" = "$MXS_RENAMING" ] || cats+=("$tag")
+			done
+			if (( a == m && arg > p )); then a=$((m + 1)); fi
+			if (( a == m && arg < p )); then a=$((m - 1)); fi
+			(( a >= 0 && a < ${#cats[@]} )) || a=$m
+			arg=$a
+		fi
 		;;
 	rename)
 		mxs_category_name "$new" || { mxs_fail "mxstore: invalid new category name"; return 1; }
-		if [ "${MXS_TAGS["from"]-}" = "$old" ] && [ "${MXS_TAGS["to"]-}" = "$new" ]; then retry=1; fi
+		# finishing it writes the new name where the heading is, even before the order had it
+		if mxs_rename_pending "$name" "$arg"; then retry=1; MXS_RENAMING=; fi
 		if [ "$taken" = 1 ] && [ "$retry" = 0 ]; then mxs_fail "mxstore: category already exists"; return 1; fi
 		for rid in "${!MXS_TAGS["rooms"][@]}"; do
 			[ -n "${MXS_TAGS["rooms"]["$rid"]["$old"]+x}" ] || continue
@@ -795,7 +864,7 @@ fn mxs_category_change(dir, op, name, arg) {
 	esac
 
 	names=()
-	for tag in "${MXS_CATEGORIES[@]}"; do
+	for tag in "${cats[@]}"; do
 		if [ "$op" = rename ] && [ "$tag" = "$new" ]; then continue; fi
 		if [ "$tag" = "$old" ]; then
 			if [ "$op" = rename ]; then names+=("$new"); fi
@@ -824,14 +893,34 @@ fn mxs_category_change(dir, op, name, arg) {
 	fi
 }
 
+# Any other action may write the order of the categories again (ticket 15950), so the mark that a
+# rename stopped half way had already written it is dropped: the next try of that rename writes the
+# order once more. The pair (from, to) stays, so that rename can still be finished while both names
+# are there; but removing or making either name forgets it, so that a category of the same name
+# made later is never merged with the other by that rename. It is forgotten only once the server
+# takes the first change of that removing or making: refused before, the rename can be finished.
 fn mxs_tags_job(dir, op, name, arg = "", order = "") {
-	local st=0
+	local st=0 drop=0
 	if mxs_lock "$dir"; then
 		if mxs_account_read "$dir" && mxs_tags_load "$dir"; then
-			case $op in
-			tag|untag) mxs_tag_write "$dir" "$op" "$name" "$arg" "$order" || st=$? ;;
-			*) mxs_category_change "$dir" "$op" "$name" "$arg" || st=$? ;;
-			esac
+			if [ "$op" != rename ] && [ -n "${MXS_TAGS["renamed"]+x}" ]; then
+				unset MXS_TAGS["renamed"]
+				mxs_tags_save "$dir" || st=1
+			fi
+			# forgotten here and kept only with the first change the server takes, which saves the
+			# tags: a refusal before it leaves the rename to be finished
+			if { [ "$op" = remove ] || [ "$op" = make ]; } &&
+			   { [ "${MXS_TAGS["from"]-}" = "u.$name" ] || [ "${MXS_TAGS["to"]-}" = "u.$name" ]; }; then
+				unset MXS_TAGS["from"] MXS_TAGS["to"]
+				drop=1
+			fi
+			if [ "$drop" = 1 ]; then mxs_categories; fi
+			if [ "$st" = 0 ]; then
+				case $op in
+				tag|untag) mxs_tag_write "$dir" "$op" "$name" "$arg" "$order" || st=$? ;;
+				*) mxs_category_change "$dir" "$op" "$name" "$arg" || st=$? ;;
+				esac
+			fi
 		else
 			st=1
 		fi

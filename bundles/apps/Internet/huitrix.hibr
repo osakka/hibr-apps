@@ -155,10 +155,18 @@
 # or View > People in This Room, shows who is in the room over the conversation, in the list of who
 # reacted: those who joined and those asked in, each with their face and name, moved by the keys, the
 # wheel over it and its scrollbar.
+#
+# Categories of the person's own, each a heading of the list (ticket 15950): Favourites first, then
+# the person's categories in the order they gave, then Unread, People and Rooms, and Low Priority
+# last. c, Room > Category... or the room's right button ticks the headings a room is under, from
+# the desktop's list; View > New Category... makes one; a category's heading renames, removes and
+# moves it from its right button and the View menu; Shift+Up and Shift+Down move the chosen room
+# under its heading, or the chosen category. They are Matrix's tags, saved on the server, so any
+# Matrix app and the next sign in show the same.
 
 strict
 
-app huitrix "huitrix, an early version: Matrix chat saved here" 0.14.0
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.14.1
 # replaces: apps/messenger
 # needs: lib/mxstore
 # modules: db bytes fetch html
@@ -195,21 +203,35 @@ command -v dt_keep > /dev/null &&
 # Where the window was left (ticket 23410), kept by the desktop so that it is so the next time:
 #   MSG_LISTW  the list's width, where the line between it and the conversation was dragged to
 #              (the desktop's dt_split); empty until it was ever moved
-#   MSG_SHUT   the headings of the list that are shut: unread, people, rooms, a space between
+#   MSG_SHUT   the headings of the list that are shut: fav, unread, people, rooms, low and t:TAG
+#              for a category (msg_catsec), a space between
 # State and not a choice made in the Control Panel, as the desktop's own dividers are (CP_DIVCOL,
 # CAT_SPLIT): tests/huitrix/settings leaves these two out of what must be in the pane.
 declare -g MSG_LISTW="${MSG_LISTW-}"
 declare -g MSG_SHUT="${MSG_SHUT-}"
 command -v dt_keep > /dev/null && dt_keep MSG_LISTW MSG_SHUT
-# The list's headings, in the order they stand; the rows of the list a frame draws (msg_listitems);
-# and how many columns Wider List and Narrower List move the line.
-declare -ga MSG_SECTIONS=(unread people rooms)
+# The list's headings, in the order they stand (made again with the person's categories each time
+# the store is read, msg_setsections); the rows of the list a frame draws (msg_listitems); and how
+# many columns Wider List and Narrower List move the line.
+declare -ga MSG_SECTIONS=(fav unread people rooms low)
 declare -ga MSG_LI
 declare -g MSG_LISTSTEP=4
 # What the job that begins a conversation is given (it has its own copy): person or room, and who
 # or what it is called.
 declare -g MSG_NEWKIND=
 declare -g MSG_NEWWHAT=
+# The person's own categories (ticket 15950), as the store last read them: their tags in order, and
+# whether the rooms' tags have come in from the server (nothing is changed before). What the job
+# that saves a change is given (its own copy): the changes, a tab between the words of each, and
+# the store's folder; what is said when it is done, the heading a rename folds as the old one was,
+# and the heading a rename or a removal acts on while the desktop asks.
+declare -ga MSG_CATS=()
+declare -g MSG_SEEDED=
+declare -ga MSG_TAGOPS=()
+declare -g MSG_TAGDIR=
+declare -g MSG_TAGDONE=
+declare -g MSG_TAGFOLD=
+declare -g MSG_CATAT=
 
 # The library comes from the catalogue (# needs: above). A checkout of huitrix is
 # used as it stands, for its tests and for whoever works on it, when

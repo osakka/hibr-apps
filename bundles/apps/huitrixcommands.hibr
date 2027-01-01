@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.2.0
+app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.2.1
 
 # --- the window -------------------------------------------------------------
 
@@ -79,7 +79,7 @@ fn huitrix_find(int id) {
 # learned), and shows the letter that does it beside its words.
 MSG_COMMANDS=(write reply react thread who older newer nextlink openlink open save picture attach find sync
 	signout settings exit prevroom nextroom firstroom lastroom searchroom newchat members fold unfold wider
-	narrower searchfrom)
+	narrower category newcat renamecat removecat headup headdown roomup roomdown searchfrom)
 
 fn msg_cmd(int id, what) {
 	local sel=${MG[$id]["sel"]:-0}
@@ -116,6 +116,15 @@ fn msg_cmd(int id, what) {
 	unfold) msg_fold "$id" open ;;
 	wider) msg_listmove "$id" 1 ;;
 	narrower) msg_listmove "$id" -1 ;;
+	# ticket 15950: the person's own categories
+	category) msg_category "$id" ;;
+	newcat) msg_newcat "$id" ;;
+	renamecat) msg_renamecat "$id" ;;
+	removecat) msg_removecat "$id" ;;
+	headup) msg_headmove "$id" -1 ;;
+	headdown) msg_headmove "$id" 1 ;;
+	roomup) msg_roommove "$id" -1 ;;
+	roomdown) msg_roommove "$id" 1 ;;
 	esac
 	# a command chosen in a menu may come after the desktop has drawn the window for the menu going
 	# away: a frame is asked for, so that what it did is seen (ticket 23410: who is here, from the View
@@ -126,7 +135,7 @@ fn msg_cmd(int id, what) {
 
 # Whether the command can be done just now (0), or the item is dimmed (1).
 fn msg_can(int id, what) {
-	local pk n=${MG[$id]["n"]:-0} sel=${MG[$id]["sel"]:-0}
+	local pk n=${MG[$id]["n"]:-0} sel=${MG[$id]["sel"]:-0} hs tg
 
 	case $what in settings | exit) return 0 ;; esac
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 1
@@ -140,6 +149,21 @@ fn msg_can(int id, what) {
 	prevroom | nextroom | firstroom | lastroom | searchroom | fold | unfold) (( n > 0 )) ; return $? ;;
 	# who is in it: drawn over the conversation, so of a room whose conversation is shown
 	members) (( n > 0 )) && [ "${MGR[$id][$sel]["enc"]-}" != 1 ] ; return $? ;;
+	# the categories (ticket 15950): none is changed before the rooms' tags have come in
+	category | newcat | renamecat | removecat | headup | headdown | roomup | roomdown)
+		[ -n "${MSG_SEEDED-}" ] || return 1
+		case $what in
+		newcat) return 0 ;;
+		category) (( n > 0 )); return $? ;;
+		roomup | roomdown)
+			(( n > 0 )) || return 1
+			tg := msg_sectag "${MGR[$id][$sel]["sec"]:-rooms}"
+			[ -n "$tg" ]; return $?
+			;;
+		esac
+		hs := msg_cathead "$id"
+		[[ $hs == t:* ]]; return $?
+		;;
 	esac
 	msg_canwrite "$id" || return 1
 	case $what in
@@ -192,11 +216,22 @@ fn huitrix_menus() {
 	msg_mi "$id" "Fold Heading" f "←" fold
 	msg_mi "$id" "Unfold Heading" u "→" unfold
 	dt_sep
+	# the person's own headings (ticket 15950): of the heading the keys are on, else the room's
+	msg_mi "$id" "New Category${GL[ellipsis]}" c "" newcat
+	msg_mi "$id" "Rename Category${GL[ellipsis]}" r "" renamecat
+	msg_mi "$id" "Remove Category${GL[ellipsis]}" m "" removecat
+	msg_mi "$id" "Move Category Up" a "Shift+↑" headup
+	msg_mi "$id" "Move Category Down" d "Shift+↓" headdown
+	dt_sep
 	msg_mi "$id" "Wider List" w ">" wider
 	msg_mi "$id" "Narrower List" n "<" narrower
 	dt_menu "Room"
 	msg_mi "$id" "Write a Message" w Enter write
 	msg_mi "$id" "Search${GL[ellipsis]}" s / find
+	dt_sep
+	msg_mi "$id" "Category${GL[ellipsis]}" c c category
+	msg_mi "$id" "Move Room Up" u "Shift+↑" roomup
+	msg_mi "$id" "Move Room Down" o "Shift+↓" roomdown
 	dt_sep
 	msg_mi "$id" "Previous Room" p "↑" prevroom
 	msg_mi "$id" "Next Room" n "↓" nextroom
@@ -234,8 +269,22 @@ fn msg_menu_room(int id) {
 	msg_mi "$id" "Write a Message" w Enter write
 	msg_mi "$id" "Search in this Room${GL[ellipsis]}" s "" searchroom
 	msg_mi "$id" "People in This Room" p i members
+	msg_mi "$id" "Category${GL[ellipsis]}" c c category
 	dt_sep
 	msg_mi "$id" "Sync Now" y r sync
+}
+
+# The right button on a heading (ticket 15950): fold it, and, of a category, what is done to it.
+fn msg_menu_heading(int id) {
+	dt_menu "Heading"
+	msg_mi "$id" "Fold Heading" f "←" fold
+	msg_mi "$id" "Unfold Heading" u "→" unfold
+	dt_sep
+	msg_mi "$id" "New Category${GL[ellipsis]}" c "" newcat
+	msg_mi "$id" "Rename Category${GL[ellipsis]}" r "" renamecat
+	msg_mi "$id" "Remove Category${GL[ellipsis]}" m "" removecat
+	msg_mi "$id" "Move Category Up" a "Shift+↑" headup
+	msg_mi "$id" "Move Category Down" d "Shift+↓" headdown
 }
 
 # The right button on a person (the line with their name): who they are, and what is theirs.
@@ -268,6 +317,7 @@ fn huitrix_context(int id) {
 	case $ctx in
 	person) msg_menu_person "$id" ;;
 	message) msg_menu_message "$id" ;;
+	heading) msg_menu_heading "$id" ;;
 	*) msg_menu_room "$id" ;;
 	esac
 }
@@ -285,6 +335,11 @@ fn msg_rightclick(int id, int r, int c) {
 	room:*)
 		msg_pick "$id" "${tag#room:}"
 		MG[$id]["ctx"]=room
+		;;
+	head:*)
+		# a heading (ticket 15950): the keys go to it, and it is not folded, as a left press would
+		MG[$id]["hsec"]=${tag#head:}
+		MG[$id]["ctx"]=heading
 		;;
 	msg:* | per:* | thread:* | who:*)
 		msg_canwrite "$id" || return 0
@@ -412,6 +467,15 @@ fn huitrix_key(int id, key) {
 	right) msg_cmd "$id" unfold ;;
 	n) msg_cmd "$id" newchat ;;
 	i) msg_cmd "$id" members ;;
+	# the categories (ticket 15950): c puts the room under one; Shift+↑ and Shift+↓ move the
+	# heading the keys are on, else the room, as the View and Room menus say
+	c) msg_cmd "$id" category ;;
+	shift-up)
+		if [[ ${MG[$id]["hsec"]-} == t:* ]]; then msg_cmd "$id" headup; else msg_cmd "$id" roomup; fi
+		;;
+	shift-down)
+		if [[ ${MG[$id]["hsec"]-} == t:* ]]; then msg_cmd "$id" headdown; else msg_cmd "$id" roomdown; fi
+		;;
 	">") msg_cmd "$id" wider ;;
 	"<") msg_cmd "$id" narrower ;;
 	t) msg_cmd "$id" thread ;;
