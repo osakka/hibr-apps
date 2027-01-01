@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixlist "huitrix. Room list and selection." 0.3.1
+app huitrixlist "huitrix. Room list and selection." 0.3.2
 
 # --- reading the store ------------------------------------------------------
 
@@ -492,6 +492,17 @@ fn msg_rowh() {
 	if [ "${MSG_SHOWPICS-1}" = 1 ] && (( MSG_AV_ROWS > 2 )); then ret $((MSG_AV_ROWS + 1)); else ret 3; fi
 }
 
+# How many rows of the list a room takes: as msg_rowh says, or where the person chose not to see
+# each chat's last message (MSG_LASTMSG 0, ticket 24829) its name alone, one row and one of air. The
+# search's hits always have their words, and keep msg_rowh.
+fn msg_listrowh() {
+	local rh
+
+	if [ "${MSG_LASTMSG-1}" = 0 ]; then ret 2; return 0; fi
+	rh := msg_rowh
+	ret "$rh"
+}
+
 # How many rows of MSG_LI, from the one at TOP, are drawn between row R0 and LAST: a heading takes
 # two rows, a room RH (the last of them air). When the first is a room its heading stands above it,
 # as it stays while scrolling. One at least.
@@ -553,7 +564,8 @@ fn msg_listmove(int id, int d) {
 # The list of rooms, on a ground of its own (DT_PANE), columns 1 to LW, from row 1 to the row
 # above the status (ticket 19801). A row of air, then the headings that have rooms, each with a row
 # of air under it (the one at the top stays while scrolling), and under each open one its rooms in
-# two rows and one of air (msg_drawlistrow). KEYS says where the keys are: list, msgs or box. The
+# two rows and one of air, or one and one of air without the last messages (msg_listrowh,
+# msg_drawlistrow). KEYS says where the keys are: list, msgs or box. The
 # line between the list and the conversation is column LW + 1: the desktop's divider, and its
 # scrollbar stands on it when not every row fits.
 fn msg_drawlist(int id, int h, int lw, keys) {
@@ -564,7 +576,7 @@ fn msg_drawlist(int id, int h, int lw, keys) {
 	console fill -p "w$id" 1 1 "$last" "$lw" " "
 	msg_listitems "$id"
 	ni=${#MSG_LI[@]}
-	rh := msg_rowh
+	rh := msg_listrowh
 	fk := msg_listfocus "$id"
 	# the chosen room under a shut heading (as the window opens, say) is shown by that heading
 	MG[$id]["lfk"]=$fk
@@ -707,10 +719,11 @@ fn msg_drawlistrow(int id, int r, int lw, int i, keys, int rh = 3) {
 # LEAD (who said it) and L2, the words, and U filled in the accent (a number, so that it does not
 # depend on the colour). With MARKS the words of MGT are marked in L2, which starts a little before
 # the first of them when that is further in (msg_snip). The chosen row is on DT_CARD with a bar
-# beside it in BAR. Every row of it answers a click, as REG. RI is where the room is in MGR (-1 when
+# beside it in BAR. With RH 2 (the list without the last messages, msg_listrowh) it is NAME alone on
+# one row, no face and no TM, and U at its right end. Every row of it answers a click, as REG. RI is where the room is in MGR (-1 when
 # it is not there): a chat of two is named by the person in it (msg_peer_name).
 fn msg_putrow(int id, int r, int lw, int rh, reg, rid, face, av, nm, tm, lead, l2, int u, int sel, bar, ink = "", int marks = 0, int ri = -1) {
-	local on=$DT_PANE badge= t nw nx=3 tall=$((rh - 1)) k
+	local on=$DT_PANE badge= t nw nx=3 tall=$((rh - 1)) k br=$((r + 1))
 
 	[ -n "$ink" ] || ink=$DT_INK
 	if (( u > 0 )); then
@@ -724,13 +737,19 @@ fn msg_putrow(int id, int r, int lw, int rh, reg, rid, face, av, nm, tm, lead, l
 		console pen "$DT_INK" "$bar"
 		console fill -p "w$id" "$r" 1 "$tall" 1 " "
 	fi
-	if [ "${MSG_SHOWPICS-1}" = 1 ]; then
+	# one row (RH 2: the list without the last messages, msg_listrowh) is the name alone, with no
+	# face, which is taller, and no time, the count standing where the time would; two rows and more
+	# have all of it, the count on the row of the words
+	if (( tall < 2 )); then
+		tm= br=$r
+	elif [ "${MSG_SHOWPICS-1}" = 1 ]; then
 		msg_avsize
 		msg_avatar "$id" "$r" 3 "$rid" "$face" "$av"
 		nx=$((3 + MSG_AV_COLS + 1))
 	fi
 	# the name from column NX to the column before the last of the list, the time at its right end
 	nw=$((lw - nx))
+	if (( br == r )) && [ -n "$badge" ]; then nw=$((nw - ${#badge} - 1)); fi
 	# Unread includes both rooms and direct chats.
 	if (( ri >= 0 )) && [ "${MGR[$id][$ri]["direct"]-0}" = 1 ]; then
 		nm := msg_peer_name "${MGR[$id][$ri]["peer"]-}" "$nm" "$nw"
@@ -744,14 +763,17 @@ fn msg_putrow(int id, int r, int lw, int rh, reg, rid, face, av, nm, tm, lead, l
 	t := msg_cut "$nm" "$nw"
 	console put -p "w$id" "$r" "$nx" "$t"
 	if [ -n "$badge" ]; then
-		nw=$((nw - ${#badge} - 1))
+		(( br == r )) || nw=$((nw - ${#badge} - 1))
 		console pen "$DT_SELINK" "$DT_ACTIVE" bold
-		console put -p "w$id" $((r + 1)) $((lw - ${#badge})) "$badge"
+		console put -p "w$id" "$br" $((lw - ${#badge})) "$badge"
 		console pen "$DT_INK" "$on"
 	else
 		console pen "$DT_SOFT" "$on"
 	fi
-	if (( marks )) && (( nw - ${#lead} >= 12 )); then
+	# the words under the name, where there is a row for them
+	if (( br == r )); then
+		true
+	elif (( marks )) && (( nw - ${#lead} >= 12 )); then
 		t := msg_snip "$l2" $((nw - ${#lead}))
 		msg_putmarked "$id" $((r + 1)) "$nx" "$lead$t"
 	else

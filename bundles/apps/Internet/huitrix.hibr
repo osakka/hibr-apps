@@ -163,10 +163,14 @@
 # moves it from its right button and the View menu; Shift+Up and Shift+Down move the chosen room
 # under its heading, or the chosen category. They are Matrix's tags, saved on the server, so any
 # Matrix app and the next sign in show the same.
+#
+# Whether the list shows each chat's last message is the person's own (ticket 24829, Show Last
+# Message in List in the pane, MSG_LASTMSG): off, each room is one row and one of air, its name
+# (bold while unread) and how many are unread at the right, with no face and no time, so more fit.
 
 strict
 
-app huitrix "huitrix, an early version: Matrix chat saved here" 0.14.1
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.14.2
 # replaces: apps/messenger
 # needs: lib/mxstore
 # modules: db bytes fetch html
@@ -191,14 +195,17 @@ command -v dt_app > /dev/null && dt_app huitrix "huitrix" 32 110 once "☺"
 #   MSG_REACTS    pictures, names or number: how a reaction shows who gave it
 #   MSG_SENTPICS  ask (a picture somebody sent is drawn when p asks) or once (drawn by itself,
 #                 fetched in the background; it is never opened by itself)
+#   MSG_LASTMSG   1 or 0: who said what last under each name of the list (0: the names alone, one
+#                 row each, so more fit; ticket 24829)
 declare -g MSG_BAR="${MSG_BAR-1}"
 declare -g MSG_ATSTART="${MSG_ATSTART-1}"
 declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}"
 declare -g MSG_PICSIZE="${MSG_PICSIZE-small}"
 declare -g MSG_REACTS="${MSG_REACTS-pictures}"
 declare -g MSG_SENTPICS="${MSG_SENTPICS-ask}"
+declare -g MSG_LASTMSG="${MSG_LASTMSG-1}"
 command -v dt_keep > /dev/null &&
-	dt_keep MSG_BAR MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
+	dt_keep MSG_BAR MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS MSG_LASTMSG
 
 # Where the window was left (ticket 23410), kept by the desktop so that it is so the next time:
 #   MSG_LISTW  the list's width, where the line between it and the conversation was dragged to

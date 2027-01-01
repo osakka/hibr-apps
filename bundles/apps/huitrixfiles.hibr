@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixfiles "huitrix. Files and pictures." 0.1.2
+app huitrixfiles "huitrix. Files and pictures." 0.1.3
 
 # The size of a person's picture as the person chose it (MSG_PICSIZE): the cells it takes, and the
 # narrowest conversation, in columns, that has room for it and its words. Called before anything
@@ -340,7 +340,7 @@ fn msg_sentfetched(int n, int st) {
 # The Control Panel changed a setting of huitrix: the room is laid out again with it at once, and
 # the pictures it now needs are fetched. Called on every idle; it does nothing when nothing changed.
 fn msg_settings(int id) {
-	local sig="${MSG_SHOWPICS-1}/${MSG_PICSIZE-small}/${MSG_REACTS-pictures}/${MSG_SENTPICS-ask}"
+	local sig="${MSG_SHOWPICS-1}/${MSG_PICSIZE-small}/${MSG_REACTS-pictures}/${MSG_SENTPICS-ask}/${MSG_LASTMSG-1}"
 
 	[ "${MG[$id]["sig"]-}" != "$sig" ] || return 0
 	MG[$id]["sig"]=$sig

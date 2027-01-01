@@ -9,13 +9,16 @@
 #   Picture Size             Small (2 rows by 4 columns) or Large (4 by 8)
 #   Reactions Show           Pictures, Names or A Number: how a reaction says who gave it
 #   Pictures People Send     On Asking (p draws one) or At Once (drawn by itself, never opened)
+#   Show in Menu Bar         on: huitrix stands in the menu bar
+#   Show Last Message in List  on: who said what last under each chat's name; off: the names alone,
+#                            one row each, so more fit (ticket 24829)
 # The names are kept by huitrix.hibr (dt_keep) and changed here with dt_set, which keeps them for
 # every window and saves them: an open room follows at once. Named huitrixset, not huitrix,
 # which is the app's own prefix.
 
 strict
 
-app huitrixset "The Control Panel pane for huitrix" 1.3
+app huitrixset "The Control Panel pane for huitrix" 1.4
 command -v cp_pane > /dev/null && cp_pane huitrixset "huitrix" "☺" app
 
 # What the pane changes, declared here so it loads on its own under strict.
@@ -23,6 +26,7 @@ declare -g MSG_BAR="${MSG_BAR-1}"
 declare -g MSG_ATSTART="${MSG_ATSTART-1}"
 declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}" MSG_PICSIZE="${MSG_PICSIZE-small}"
 declare -g MSG_REACTS="${MSG_REACTS-pictures}" MSG_SENTPICS="${MSG_SENTPICS-ask}"
+declare -g MSG_LASTMSG="${MSG_LASTMSG-1}"
 
 fn cp_set_msgsize(int? id = "", value = "") {
 	dt_set MSG_PICSIZE "$value"
@@ -89,12 +93,16 @@ fn huitrixset_rows(int w) {
 	CP[$w][$n]["wtype"]=bool
 	CP[$w][$n]["val"]=off; [ "$MSG_BAR" = 1 ] && CP[$w][$n]["val"]=on
 	CP[$w][$n]["key"]=MSG_BAR; n=$((n + 1))
+	CP[$w][$n]["kind"]=set; CP[$w][$n]["text"]="Show Last Message in List"
+	CP[$w][$n]["wtype"]=bool
+	CP[$w][$n]["val"]=off; [ "$MSG_LASTMSG" = 1 ] && CP[$w][$n]["val"]=on
+	CP[$w][$n]["key"]=MSG_LASTMSG; n=$((n + 1))
 	ret "$n"
 }
 
 fn huitrixset_do(int w, k, int dir) {
 	case $k in
-	MSG_BAR | MSG_ATSTART | MSG_SHOWPICS) cp_toggle "$k" ;;
+	MSG_BAR | MSG_ATSTART | MSG_SHOWPICS | MSG_LASTMSG) cp_toggle "$k" ;;
 	esac
 	return 0
 }

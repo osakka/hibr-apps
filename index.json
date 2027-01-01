@@ -269,10 +269,10 @@
     },
     "apps/huitrix": {
       "title": "huitrix",
-      "version": "0.14.1",
+      "version": "0.14.2",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/huitrix.hibr",
-      "sha256": "e8ce5209bf1299e21a9ac4be0a31eaaa3f93de6324d18d5c215fe4091e9377d0",
+      "sha256": "f4801789b3faccd2fd5f3003f805648ea91e49de28514ad0bfc99567810e0e58",
       "about": "huitrix, an early version: Matrix chat saved here\n\na Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -305,7 +305,7 @@
           "kind": "apps",
           "as": "huitrixlist.hibr",
           "path": "bundles/apps/huitrixlist.hibr",
-          "sha256": "9458d75753dfcfba141456d3895855e5ee24217589f02f71c647914a1b8da02c"
+          "sha256": "30bc698b9e265d49726cea61b1c94999131f3c8a0be1973740d7306614e0d8fe"
         },
         {
           "kind": "apps",
@@ -329,7 +329,7 @@
           "kind": "apps",
           "as": "huitrixfiles.hibr",
           "path": "bundles/apps/huitrixfiles.hibr",
-          "sha256": "d8562031e30aa8fc6746f6f26caa583f6e660a15a1c4a6fe90e975a4998373ad"
+          "sha256": "be84bc7efe67c10fcd3460eab10bb12e8d5679586d95e7e3052be2e35dbf31d4"
         },
         {
           "kind": "apps",
@@ -341,7 +341,7 @@
           "kind": "control-panel",
           "as": "huitrixset.hibr",
           "path": "bundles/control-panel/huitrixset.hibr",
-          "sha256": "c2f98d829be5d0aacfa7666b1644b4cf62ead7b09228b327b29e9508c12d4260"
+          "sha256": "d358813cf19e03848f10c21e1f92a36ee82d7497f180145cbcf9d4c2993ede14"
         }
       ]
     },
@@ -398,7 +398,7 @@
           "kind": "apps",
           "as": "huitrixlist.hibr",
           "path": "bundles/apps/huitrixlist.hibr",
-          "sha256": "9458d75753dfcfba141456d3895855e5ee24217589f02f71c647914a1b8da02c"
+          "sha256": "30bc698b9e265d49726cea61b1c94999131f3c8a0be1973740d7306614e0d8fe"
         },
         {
           "kind": "apps",
@@ -422,7 +422,7 @@
           "kind": "apps",
           "as": "huitrixfiles.hibr",
           "path": "bundles/apps/huitrixfiles.hibr",
-          "sha256": "d8562031e30aa8fc6746f6f26caa583f6e660a15a1c4a6fe90e975a4998373ad"
+          "sha256": "be84bc7efe67c10fcd3460eab10bb12e8d5679586d95e7e3052be2e35dbf31d4"
         },
         {
           "kind": "apps",
@@ -2247,10 +2247,10 @@
     },
     "huitrix": {
       "title": "huitrix",
-      "version": "0.14.1",
+      "version": "0.14.2",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/huitrix.hibr",
-      "sha256": "e8ce5209bf1299e21a9ac4be0a31eaaa3f93de6324d18d5c215fe4091e9377d0",
+      "sha256": "f4801789b3faccd2fd5f3003f805648ea91e49de28514ad0bfc99567810e0e58",
       "about": "huitrix, an early version: Matrix chat saved here\n\na Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
