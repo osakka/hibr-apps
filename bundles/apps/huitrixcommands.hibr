@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.1
+app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.2
 
 # --- the window -------------------------------------------------------------
 
@@ -482,17 +482,33 @@ fn huitrix_wheel(int id, dir, int r = 0, int c = 0) {
 	msg_setoff "$id" $((nl - vm - top))
 }
 
-# Page Up and the wheel read the same local history. Widen the store read
-# only when crossing the oldest loaded line. The next layout clamps the view.
+# Page Up and the wheel read the same local history. The next layout clamps the view.
 fn msg_back(int id, int step) {
-	local off=$(( ${MG[$id]["off"]:-0} + step ))
+	MG[$id]["off"]=$(( ${MG[$id]["off"]:-0} + step ))
+	msg_older "$id"
+}
 
-	MG[$id]["off"]=$off
-	if (( off + ${MG[$id]["vm"]:-10} > ${MG[$id]["nl"]:-0} && ${MG[$id]["more"]:-0} )) &&
-	   [ -z "${MG[$id]["pin"]-}" ]; then
+# Every way back (the wheel, Page Up, the bar held at its top, [ on the oldest message) comes here
+# once it has reached the oldest line the window has read; with FORCE, whatever the view. When the
+# store holds more, more of it is read. When it does not, and the store is still fetching that
+# room (or catching it up), the sync is asked to fetch this room before any other (ticket 28629):
+# the window itself asks no server, and asks nothing while the store says to wait, that the room
+# began there, or that the server will not give more. What comes is drawn above: the view counts
+# from the newest line, so the line one reads stays where it was.
+fn msg_older(int id, force = "") {
+	local off=${MG[$id]["off"]:-0}
+
+	[ -z "${MG[$id]["pin"]-}" ] || return 0
+	[ -n "$force" ] || (( off + ${MG[$id]["vm"]:-10} >= ${MG[$id]["nl"]:-0} )) || return 0
+	if (( ${MG[$id]["more"]:-0} )); then
 		MG[$id]["limit"]=$(( ${MG[$id]["limit"]:-100} + 100 ))
 		msg_reread "$id"
+		return 0
 	fi
+	case ${MG[$id]["hist"]-} in
+	fetching | catching) msg_sync quiet "${MG[$id]["rid"]-}" ;;
+	esac
+	return 0
 }
 
 # A bar held and dragged, by the desktop's word: KEY is the bar that was drawn (conv or list), TOP
@@ -500,7 +516,10 @@ fn msg_back(int id, int step) {
 fn huitrix_scroll(int id, key, int top) {
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
 	case $key in
-	conv) msg_setoff "$id" $(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} - top )) ;;
+	conv)
+		msg_setoff "$id" $(( ${MG[$id]["nl"]:-0} - ${MG[$id]["vm"]:-10} - top ))
+		msg_older "$id"
+		;;
 	list)
 		MG[$id]["top"]=$top
 		MG[$id]["lseen"]=${MG[$id]["sel"]:-0}

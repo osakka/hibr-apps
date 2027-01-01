@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixbox "huitrix. Writing, replying and sending." 0.1.1
+app huitrixbox "huitrix. Writing, replying and sending." 0.1.2
 
 # Reply: the chosen message is answered (the newest one when none is chosen), and the box has
 # the keyboard.
@@ -239,6 +239,10 @@ fn msg_sent(int n, int st) {
 	sent*)
 		msg_notice "$id" "Sent" untilsync
 		[ "$l" != "sent later" ] || msg_notice "$id" "Sent: it shows after the next sync" untilsync
+		# a room being caught up keeps what comes until it has caught up: so does the notice (ticket 28629)
+		if [ "$l" = "sent later" ] && [ "${MG[$id]["rid"]-}" = "$rid" ] && msg_catching "$id"; then
+			msg_notice "$id" "Sent: it shows when the room has caught up" caught
+		fi
 		if [ "${MG[$id]["rid"]-}" = "$rid" ]; then
 			MG[$id]["compose"]=
 			MG[$id]["composecur"]=0

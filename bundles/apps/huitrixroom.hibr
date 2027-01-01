@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.1.1
+app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.1.2
 
 # Only a window has typing and read receipts.
 fn msg_live(int id) {
@@ -26,6 +26,12 @@ fn msg_readroom(int id) {
 	MG[$id]["nm"]=0
 	MG[$id]["tw"]=
 	MG[$id]["twuntil"]=0
+	# how far the store has the room's history (msg_histline says it at the top, msg_layout at the
+	# end); nothing of it for a room read around a hit
+	MG[$id]["hist"]=
+	MG[$id]["gap"]=0
+	MG[$id]["missing"]=0
+	MG[$id]["hwait"]=0
 	[ "${MGR[$id][$sel]["enc"]}" != 1 ] || return 0
 	msg_typingline "$id" "$rid"
 	if [ -n "${MG[$id]["pin"]-}" ]; then
@@ -40,20 +46,100 @@ fn msg_readroom(int id) {
 		local limit=${MG[$id]["limit"]:-100} j
 		if (( ${MG[$id]["off"]:-0} == 0 )); then limit=100; fi
 		mxs_last "$rid" "$limit"
-		# Keep the oldest lines available to a reader across a sync.
-		if (( ${MG[$id]["off"]:-0} > 0 && MXS_NM == limit )); then
-			for ((j = 0; j < MXS_NM; j++)); do
-				[ "${MXS_MSGS[$j]["eid"]}" != "${MG[$id]["newest"]-}" ] || break
+		# Keep the lines a reader reads back to across a sync, however many came meanwhile: the read
+		# is widened until it holds the message that was the newest (the view's anchor, msg_layout),
+		# and then by as many as came, so that what was read before is all still read (ticket 28629,
+		# a hundred that came together after one was away)
+		if (( ${MG[$id]["off"]:-0} > 0 )) && [ -n "${MG[$id]["newest"]-}" ]; then
+			local -i w=0
+			# a thousand at most: past that, or for a message of another room, the view is not held
+			while :; do
+				for ((j = 0; j < MXS_NM; j++)); do
+					[ "${MXS_MSGS[$j]["eid"]}" != "${MG[$id]["newest"]}" ] || break
+				done
+				(( j == MXS_NM && MXS_NM == limit && w < 10 )) || break
+				w=$((w + 1))
+				limit=$((limit + 100))
+				mxs_last "$rid" "$limit"
 			done
-			if (( j > 0 && j < MXS_NM )); then
+			if (( j > 0 && j < MXS_NM && MXS_NM == limit )); then
 				limit=$((limit + j))
 				mxs_last "$rid" "$limit"
 			fi
 		fi
 		MG[$id]["limit"]=$limit
 		MG[$id]["more"]=$((MXS_NM == limit))
+		# what the store says of the room's history (ticket 28601): fetching, start, catching,
+		# waiting, refused (older ones) or encrypted; gap 1 while it is catching up at the end or the
+		# server refused to fill the gap, missing 1 for the second; and, while it waits for the
+		# server, until when (milliseconds)
+		if mxs_room "$rid"; then
+			MG[$id]["hist"]=${MXS_INFO["history"]-}
+			MG[$id]["gap"]=${MXS_INFO["gap"]:-0}
+			MG[$id]["missing"]=${MXS_INFO["missing"]:-0}
+			MG[$id]["hwait"]=${MXS_HISTORY["wait"]:-0}
+		fi
+		# "it shows when the room has caught up" goes once it has; once it never will (the server
+		# refused the rest), it says so instead, until the next sync
+		if [ "${MG[$id]["untilsync"]-}" = caught ] && ! msg_catching "$id"; then
+			if [ "${MG[$id]["missing"]}" = 1 ]; then
+				msg_notice "$id" "Sent, but it may not show here: the server did not give all of this room" untilsync
+			else
+				msg_notice "$id" ""
+			fi
+		fi
 	fi
 	msg_keep "$id"
+}
+
+# Whether the open room is being caught up at its end (what came while one was away is still to
+# come), as msg_readroom read the store: a gap the server refused to fill is not, for it stays.
+fn msg_catching(int id) {
+	[ "${MG[$id]["gap"]:-0}" = 1 ] && [ "${MG[$id]["missing"]:-0}" != 1 ]
+}
+
+# What the room says of its gap, in RET, where its newest messages would be (the end of the room, or
+# the empty view when none of them can be shown): that newer ones are still coming, or that some the
+# server did not give; empty when it has none. A short form after a tab, for a narrow window.
+fn msg_gapline(int id) {
+	if [ "${MG[$id]["gap"]:-0}" != 1 ]; then
+		ret ""
+	elif [ "${MG[$id]["missing"]:-0}" = 1 ]; then
+		ret "The server did not give some messages of this room"$'\t'"Some messages are missing"
+	else
+		ret "Newer messages are still coming…"
+	fi
+}
+
+# What the top of the open room says, in RET, when the window has read all the store holds of it
+# (ticket 28629): that older messages are coming, that the room began there, or that the server
+# does not answer and when it is tried again (the store's wait; when the whole sync failed, the
+# window's next one). Empty when there is nothing to say (an encrypted room, a hit's view). A long
+# line has a short one after a tab, for a narrow window (msg_drawblk), so the time is not cut off.
+fn msg_histline(int id) {
+	local t ev
+
+	case ${MG[$id]["hist"]-} in
+	start) ret "The room began here" ;;
+	# a store kept before the start was written down: older ones may be missing, and it is not said
+	# the room began here
+	unknown) ret "Older messages may be missing" ;;
+	refused) ret "The server does not give older messages of this room"$'\t'"No older messages from the server" ;;
+	waiting)
+		t := msg_when "${MG[$id]["hwait"]:-0}"
+		ret "The server does not answer now. Trying again at $t"$'\t'"No answer. Trying again at $t"
+		;;
+	fetching | catching)
+		if [[ $MSG_SYNC_ERROR == "Could not sync"* ]]; then
+			ev := msg_every
+			t := msg_when $(( (MSG_LAST + ev) * 1000 ))
+			ret "The server does not answer now. Trying again at $t"$'\t'"No answer. Trying again at $t"
+		else
+			ret "Fetching older messages…"
+		fi
+		;;
+	*) ret "" ;;
+	esac
 }
 
 # Who is writing in the room, the store being open, as the one line the room shows above
@@ -292,7 +378,7 @@ fn msg_when(int ms) {
 # text is wrapped four columns narrower, for the block's edges.
 fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 	local j k=0 b p cut lo q pin=${MG[$id]["pin"]-} thr=${MG[$id]["thread"]-} rw0=$rw ind s tc aw fb fl isf fu=${MG[$id]["fu"]-} avs me=${MG[$id]["me"]-}
-	local n=${MG[$id]["nm"]:-0} grp=0 sm= cont= own= rf ri
+	local n=${MG[$id]["nm"]:-0} grp=0 sm= cont= own= rf ri nlo=0
 	local -a parts btxt bkind
 	# of a message that came in HTML: the style letters and the links of each of its lines, by index in btxt
 	local -A bsty blnk
@@ -315,6 +401,16 @@ fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 	# the lines of the open thread and of its first message, for bringing it into view
 	MG[$id]["tlo"]=
 	MG[$id]["thi"]=
+	# a room the store is still catching up after one was away says so at its end, under the
+	# newest message it has, until it has caught up; one whose gap the server refused to fill says
+	# that messages are missing, and goes on saying it, whatever comes after (ticket 28629). One
+	# quiet line, and air.
+	if (( blk && n > 0 )) && [ -z "$pin" ] && [ "${MG[$id]["gap"]:-0}" = 1 ]; then
+		q := msg_gapline "$id"
+		msg_edgeline "$id" 0 "$q"
+		msg_edgeline "$id" 1 "" B
+		k=2
+	fi
 	for ((j = 0; j < n; j++)); do
 		btxt=()
 		bkind=()
@@ -468,10 +564,13 @@ fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 			k=$((k + 1))
 		fi
 		lo=$k
-		# The previous newest message has moved down by exactly the new lines.
+		(( j > 0 )) || nlo=$lo
+		# The previous newest message has moved by exactly the lines that came or went under it:
+		# new messages, and the line that says newer ones are coming (newlo, where it stood before).
 		# Older history added at the other end must leave the offset alone.
-		if (( blk && j > 0 && ${MG[$id]["off"]:-0} > 0 )) && [ "${MGM[$id][$j]["eid"]}" = "${MG[$id]["newest"]-}" ]; then
-			MG[$id]["off"]=$(( ${MG[$id]["off"]} + lo ))
+		if (( blk && ${MG[$id]["off"]:-0} > 0 )) && [ "${MGM[$id][$j]["eid"]}" = "${MG[$id]["newest"]-}" ]; then
+			MG[$id]["off"]=$(( ${MG[$id]["off"]} + lo - ${MG[$id]["newlo"]:-0} ))
+			(( ${MG[$id]["off"]} >= 0 )) || MG[$id]["off"]=0
 		fi
 		for ((b = ${#btxt[@]} - 1; b >= 0; b--)); do
 			MGL[$id][$k]["t"]=${btxt[$b]}
@@ -526,11 +625,33 @@ fn msg_layout(int id, int rw, int av = 0, rxm = number, int blk = 0) {
 		fi
 		cont=$sm
 	done
+	# above the oldest message, once the window has read all the store holds of the room: what is
+	# true of what lies before it (msg_histline), so that the top never looks like the room's start
+	# when it is not (ticket 28629). Air, then one quiet line.
+	if (( blk && n > 0 && ! ${MG[$id]["more"]:-0} )) && [ -z "$pin" ]; then
+		q := msg_histline "$id"
+		if [ -n "$q" ]; then
+			msg_edgeline "$id" "$k" "" B
+			msg_edgeline "$id" $((k + 1)) "$q"
+			k=$((k + 2))
+		fi
+	fi
 	MG[$id]["nl"]=$k
 	if (( blk )); then
 		MG[$id]["newest"]=${MGM[$id][0]["eid"]-}
+		MG[$id]["newlo"]=$nlo
 		msg_blockwidths "$id" "$k"
 	fi
+}
+
+# Layout line K of the open room as one that is no message's: TEXT, of kind KIND (E, a quiet line
+# at the top or the end of the room, drawn by msg_drawblk; B, air).
+fn msg_edgeline(int id, int k, text, kind = E) {
+	MGL[$id][$k]["t"]=$text
+	MGL[$id][$k]["m"]=
+	MGL[$id][$k]["k"]=$kind
+	MGL[$id][$k]["p"]=
+	MGL[$id][$k]["i"]=
 }
 
 # Whether message J of the open room goes on the block of the one before it (J + 1, the older):
@@ -720,8 +841,24 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	MG[$id]["off"]=$off
 	MG[$id]["vm"]=$vm
 	if (( nl == 0 )); then
+		# a room with nothing to show says so only when that is all there is (ticket 28629): what its gap
+		# is comes first, as at the end of a room with messages (newer ones coming, or some the server
+		# did not give), then what is true of the older ones; each in its short form when narrow
+		t="No messages here yet"
+		if (( rep )); then
+			p := msg_gapline "$id"
+			if [ -z "$p" ]; then
+				case ${MG[$id]["hist"]-} in
+				fetching | catching | waiting | refused | unknown) p := msg_histline "$id" ;;
+				esac
+			fi
+			if [ -n "$p" ]; then
+				t=${p%%$'\t'*}
+				if (( ${#t} > rw )) && [[ $p == *$'\t'* ]]; then t=${p#*$'\t'}; fi
+			fi
+		fi
 		console pen "$DT_DIM" "$DT_FACE"
-		msg_putnotice "$id" $((r0 + 2)) "$x0" "$rw" "No messages here yet"
+		msg_putnotice "$id" $((r0 + 2)) "$x0" "$rw" "$t"
 	fi
 	for ((i = 0; i < vm && off + i < nl; i++)); do
 		r=$((last - i))
@@ -913,6 +1050,18 @@ fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) 
 		;;
 	N)
 		console pen "$DT_ACTIVE" "$DT_FACE" bold
+		console put -p "w$id" "$r" $((x0 + (rw - ${#t}) / 2)) "$t"
+		;;
+	E)
+		# what is true of the room before its oldest message or after its newest (ticket 28629): quiet
+		# words in the middle, as the day's; on a narrow window the short words after a tab, if the
+		# line has them, and cut to the width only when those do not fit either
+		if [[ $t == *$'\t'* ]]; then
+			x=${t%%$'\t'*}
+			if (( ${#x} <= rw )); then t=$x; else t=${t#*$'\t'}; fi
+		fi
+		t := msg_cut "$t" "$rw"
+		console pen "$DT_SOFT" "$DT_FACE"
 		console put -p "w$id" "$r" $((x0 + (rw - ${#t}) / 2)) "$t"
 		;;
 	D)
@@ -1358,6 +1507,8 @@ fn msg_choose(int id, int d) {
 	(( ke < 0 )) || { (( ke < off + vm - 2 )) || off=$((ke - vm + 3)); }
 	(( off >= 0 )) || off=0
 	MG[$id]["off"]=$off
+	# [ on the oldest message the window has read reads back as the wheel does (ticket 28629)
+	if (( d > 0 && j == n - 1 )); then msg_older "$id" 1; fi
 }
 
 # --- who is writing, and what is read ---------------------------------------

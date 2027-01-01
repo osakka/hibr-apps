@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixaccount "huitrix. Sign-in, sync, notifications and shared utilities." 0.1.1
+app huitrixaccount "huitrix. Sign-in, sync, notifications and shared utilities." 0.1.2
 
 # The account's folder.
 fn msg_dir() { ret "${XDG_DATA_HOME:-$HOME/.local/share}/hibr/huitrix/main"; }
@@ -370,8 +370,11 @@ fn msg_notice(int id, text, untilsync = "") {
 	MG[$id]["untilsync"]=$untilsync
 }
 
-fn msg_sync(quiet = "") {
-	local d
+# With ROOM, the store fetches that room's history before any other's (mxs_sync_job DIR RID):
+# somebody turned back to the top of what it has (msg_older). While a sync runs, the room is
+# kept in MSG_WANT, and msg_synced starts the next one at once.
+fn msg_sync(quiet = "", room = "") {
+	local d want
 
 	[ "$MSG_SIGNED" = 1 ] || return 0
 	# A refresh can join the clock's request. Keep any previous sync
@@ -379,10 +382,13 @@ fn msg_sync(quiet = "") {
 	if [ -z "$quiet" ]; then
 		MSG_SYNC_VISIBLE=1
 	fi
+	[ -z "$room" ] || MSG_WANT=$room
 	d := msg_dir
 	if dt_jobrunning sync main > /dev/null; then return 0; fi
 	MSG_LAST=$EPOCHSECONDS
-	if ! dt_job sync main msg_synced mxs_sync_job "$d"; then
+	want=$MSG_WANT
+	MSG_WANT=
+	if ! dt_job sync main msg_synced mxs_sync_job "$d" "$want"; then
 		MSG_SYNC_VISIBLE=
 		MSG_SYNC_ERROR="The sync could not be started"
 		msg_state 1 0 "$MSG_UNREAD" "$MSG_NEWEST"
@@ -403,7 +409,8 @@ fn msg_synced(int n, int st) {
 		connected=1
 		if [ -n "$id" ]; then
 			MG[$id]["avgen"]=$(( ${MG[$id]["avgen"]:-0} + 1 ))
-			if [ -n "${MG[$id]["untilsync"]-}" ]; then msg_notice "$id" ""; fi
+			# a notice that waits for the room to catch up goes in msg_readroom, when it has
+			if [ -n "${MG[$id]["untilsync"]-}" ] && [ "${MG[$id]["untilsync"]}" != caught ]; then msg_notice "$id" ""; fi
 		fi
 		;;
 	"error 4"*)
@@ -440,6 +447,8 @@ fn msg_synced(int n, int st) {
 	else
 		msg_state 1 "$connected" "$MSG_UNREAD" "$MSG_NEWEST"
 	fi
+	# somebody turned back to a room's oldest message meanwhile: that room is fetched now
+	if [ -n "$MSG_WANT" ]; then msg_sync quiet; fi
 	[ -z "$id" ] || dt_want 0
 	return 0
 }

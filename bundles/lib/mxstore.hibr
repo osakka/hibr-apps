@@ -131,8 +131,12 @@
 #   mxs_pull / mxs_save_since DIR NEXT       the two halves of a sync, apart
 #   mxs_room RID            the room's name, enc, prev and back, in MXS_INFO
 #                           back is 1 only for complete history. gap is 1 while
-#                           behind or permanently missing events. history says
-#                           fetching, start, catching, waiting, refused or encrypted.
+#                           behind or permanently missing events; missing is 1 for
+#                           the second (the server refused to fill the gap). history
+#                           says fetching, start, catching, waiting, refused (older
+#                           messages refused), unknown (a store kept before 0.11.3 whose
+#                           gap was refused: whether older ones were is not known) or
+#                           encrypted.
 #   mxs_last RID [LIMIT]    the room's newest messages, newest first, in MXS_MSGS:
 #                           [i][n sender ts kind eid reply body]
 #   mxs_rooms               every room with what was said last, the room with the
@@ -274,7 +278,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.11.1
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.11.3
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -1798,6 +1802,9 @@ fn mxs_walk(priority) {
 				# Only this sync's timeline is available for fallback. Earlier
 				# held timelines outside the fetched pages remain in the gap.
 				if [ "${MXS_HISTORY["refused"]["$rid"]-}" != f ]; then MXS_HISTORY["refused"]["$rid"]=$direction; fi
+				# older messages refused is kept on its own, so that a forward refusal after it (or
+				# before it) never makes the room look as if it began where the store stopped
+				if [ "$direction" = b ]; then MXS_HISTORY["older"]["$rid"]=refused; fi
 				MXS_HISTORY["$direction"]["$rid"]=""
 				if [ "$direction" = f ] && [ -n "${MXS_PENDING["$rid"]-}" ]; then
 					mxs_timeline "$rid" "${MXS_PENDING["$rid"]}" || return 1
@@ -1833,6 +1840,8 @@ fn mxs_walk(priority) {
 			mxs_flush || return 1
 			if [ "$direction" = f ] && [ "$end" = "$to" ]; then end=; fi
 			MXS_HISTORY["$direction"]["$rid"]=$end
+			# a backward page with no end is the room's start: the one proof of it (mxs_room)
+			if [ "$direction" = b ] && [ -z "$end" ]; then MXS_HISTORY["older"]["$rid"]=began; fi
 		done
 	done
 	mxs_history_save || return 1
@@ -2162,20 +2171,33 @@ fn mxs_room(rid) {
 	MXS_INFO["prev"]=${r[0]["prev"]}
 	MXS_INFO["back"]=0
 	MXS_INFO["gap"]=0
+	MXS_INFO["missing"]=0
 	MXS_INFO["history"]=fetching
-	if [ -n "${MXS_HISTORY["f"]["$rid"]-}" ] || [ "${MXS_HISTORY["refused"]["$rid"]-}" = f ]; then
+	if [ -n "${MXS_HISTORY["f"]["$rid"]-}" ]; then
 		MXS_INFO["gap"]=1
 		MXS_INFO["history"]=catching
+	fi
+	# the server refused to fill the gap for good: the messages of the gap are missing, and stay so;
+	# history then says what is true of the older ones, as for any room (ticket 28629)
+	if [ "${MXS_HISTORY["refused"]["$rid"]-}" = f ]; then
+		MXS_INFO["gap"]=1
+		MXS_INFO["missing"]=1
 	fi
 	wait=${MXS_HISTORY["wait"]-0}
 	now=$(( EPOCHSECONDS * 1000 ))
 	if [ "${MXS_INFO["enc"]}" = 1 ]; then
 		MXS_INFO["history"]=encrypted
-	elif [ -n "${MXS_HISTORY["refused"]["$rid"]-}" ]; then
+	elif [ "${MXS_HISTORY["refused"]["$rid"]-}" = b ] || [ "${MXS_HISTORY["older"]["$rid"]-}" = refused ]; then
 		MXS_INFO["history"]=refused
-	elif [ "${MXS_INFO["gap"]}" = 0 ] && [ -z "${MXS_HISTORY["b"]["$rid"]-unknown}" ]; then
-		MXS_INFO["back"]=1
+	elif [ -z "${MXS_HISTORY["f"]["$rid"]-}" ] && [ -z "${MXS_HISTORY["b"]["$rid"]-unknown}" ] &&
+		{ [ "${MXS_HISTORY["older"]["$rid"]-}" = began ] || [ "${MXS_INFO["missing"]}" = 0 ]; }; then
+		# back is 1 only for a history with nothing missing
+		[ "${MXS_INFO["gap"]}" != 0 ] || MXS_INFO["back"]=1
 		MXS_INFO["history"]=start
+	elif [ -z "${MXS_HISTORY["f"]["$rid"]-}" ] && [ -z "${MXS_HISTORY["b"]["$rid"]-unknown}" ]; then
+		# a store kept before the start was written down, whose one refusal says forward: its older
+		# messages may have been refused too, so the room is not said to begin here
+		MXS_INFO["history"]=unknown
 	elif (( wait > now && wait <= now + 86400000 )); then
 		MXS_INFO["history"]=waiting
 	fi

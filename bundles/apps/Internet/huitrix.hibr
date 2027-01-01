@@ -19,7 +19,10 @@
 # the account file, and is never an argument.
 #
 # The wheel moves the side under the pointer. Drag either scrollbar to move
-# that view. Wheel up or Page Up reads further back in the stored conversation.
+# that view. Wheel up or Page Up reads further back in the stored conversation;
+# at the top of what the store has, the store fetches that room's older messages
+# first, and the top of the room says whether they are coming, the room began
+# there, or the server does not answer (ticket 28629).
 # Keys: up and down (or k and j) choose a room, and the conversation shows at
 # once; pageup and pagedown read further back; r syncs now. [ and ] choose an
 # older or a newer message to reply to; Esc lets the choice go. Enter goes into
@@ -133,7 +136,7 @@
 
 strict
 
-app huitrix "huitrix, an early version: Matrix chat saved here" 0.11.2
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.11.3
 # replaces: apps/messenger
 # needs: lib/mxstore
 # modules: db bytes fetch html
@@ -206,6 +209,10 @@ declare -g MSG_NEWEST=
 # to the account. Window actions have their own notices.
 declare -g MSG_SYNC_VISIBLE=
 declare -g MSG_SYNC_ERROR=
+# The room whose older messages someone turned back to while a sync was running: the next sync
+# asks the store to fetch it first (mxs_sync_job DIR RID), and it is started as soon as the
+# running one ends (ticket 28629).
+declare -g MSG_WANT=
 
 # Seconds between syncs, with or without a window: a short round, so that
 # new messages, what is unread and who is writing come within a few seconds. Each round is
