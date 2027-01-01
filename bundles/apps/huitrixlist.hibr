@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixlist "huitrix. Room list and selection." 0.2.0
+app huitrixlist "huitrix. Room list and selection." 0.2.1
 
 # --- reading the store ------------------------------------------------------
 
@@ -31,6 +31,7 @@ fn msg_snapshot(id) {
 		mxs_close
 		return 0
 	fi
+	mxs_presence_load "$d" || MXS_PRESENCE=()
 	MG[$id]["me"]=$MSG_ME
 	want=${MG[$id]["rid"]-}
 	keep=${MG[$id]["keep"]-}
@@ -586,6 +587,10 @@ fn msg_drawlistrow(int id, int r, int lw, int i, keys, int rh = 3) {
 	fi
 	# the name from column NX to the column before the last of the list, the time at its right end
 	nw=$((lw - nx))
+	# Unread includes both rooms and direct chats.
+	if [ "${MGR[$id][$i]["direct"]-0}" = 1 ]; then
+		nm := msg_peer_name "${MGR[$id][$i]["peer"]-}" "$nm" "$nw"
+	fi
 	if [ -n "$tm" ] && (( ${#nm} + 1 + ${#tm} > nw )); then tm=; fi
 	if [ -n "$tm" ]; then
 		console pen "$DT_SOFT" "$on"

@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.3
+app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.4
 
 # --- the window -------------------------------------------------------------
 
@@ -101,7 +101,7 @@ fn msg_cmd(int id, what) {
 	find) huitrix_find "$id" ;;
 	sync) msg_sync ;;
 	signout) msg_signout "$id" ;;
-	settings) dt_panelpane huitrix ;;
+	settings) dt_panelpane huitrixset ;;
 	exit) msg_exit ;;
 	prevroom) msg_roomstep "$id" -1 ;;
 	nextroom) msg_roomstep "$id" 1 ;;

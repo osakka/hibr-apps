@@ -122,13 +122,15 @@
 #   mxs_signout DIR         end this session on the server, then forget the account (its
 #                           token goes); what was read stays. mxs_signout_job says it
 #                           in one line, "signedout" or "error STATUS WHY"
-#   mxs_sync_once DIR [RID] keep and flush new events, save since, then page
-#                           gaps and older history, giving RID priority in each
+#   mxs_sync_once DIR [RID [PRESENCE]]
+#                           keep and flush new events, save since, then page
+#                           gaps and older history, giving RID priority in each.
+#                           Send PRESENCE on both seed and incremental syncs.
 #   mxs_presence_load DIR   read once for all rooms, even with the store closed.
 #                           MXS_PRESENCE[USER][presence status_msg]. Missing means
 #                           unknown. A silent server can leave old states here.
 #   mxs_open DIR / mxs_close                     open the store; close it
-#   mxs_pull / mxs_save_since DIR NEXT       the two halves of a sync, apart
+#   mxs_pull [PRESENCE] / mxs_save_since DIR NEXT       the two halves of a sync, apart
 #   mxs_room RID            the room's name, enc, prev and back, in MXS_INFO
 #                           back is 1 only for complete history. gap is 1 while
 #                           behind or permanently missing events; missing is 1 for
@@ -185,7 +187,7 @@
 #   mxs_who UID [RID]       the name the person goes by, or the id when none; with RID (a room,
 #                           or * for everyone the store knows) a namesake there is told apart:
 #                           `Bo (@bo:server)`
-#   mxs_sync_job DIR [RID]  mxs_sync_once as a job says it: one line, "synced" or
+#   mxs_sync_job DIR [RID [PRESENCE]]  mxs_sync_once as a job says it: one line, "synced" or
 #                           "error STATUS WHY", and the same status
 #   mxs_send DIR RID KEY TEXT [REPLY [THREAD]]
 #                           say TEXT in a room (REPLY: the event answered;
@@ -286,7 +288,7 @@
 
 declare -ga MXS_APPWAS
 MXS_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.12.0
+app mxstore "The store of huitrix: rooms, people and messages kept on the computer" 0.12.1
 if [ -n "${MXS_APPWAS[3]}" ]; then
 	APP_NAME=${MXS_APPWAS[0]}
 	APP_DESC=${MXS_APPWAS[1]}
@@ -1875,7 +1877,7 @@ fn mxs_timeline(rid, raw) {
 
 # mxs_pull: one sync, from where `since` says, kept and flushed; MXS_NEXT is how
 # far it came. It does not save that: mxs_save_since does, after this.
-fn mxs_pull() {
+fn mxs_pull(presence = "") {
 	local raw since= st id rid t src i k type out uid nm due=0 ev av
 	local seed= data key status titles chats tag_data tags_dirty=0
 	local presence_loaded=0 presence_dirty=0
@@ -1907,12 +1909,12 @@ fn mxs_pull() {
 	if [ -n "$since" ] && { [ ! -s "$MXS_DIR/titles" ] || [ -z "${MXS_TAGS["seeded"]-}" ]; }; then
 		# Fetch state and account data once for old stores. Only the
 		# normal sync below advances since, so we don't skip messages.
-		seed := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "" 0 '{"room":{"timeline":{"limit":0}}}'
+		seed := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "" 0 '{"room":{"timeline":{"limit":0}}}' "$presence"
 		st=$?
 		if [ "$st" != 0 ]; then mxs_fail "$MXC_ERR"; return "$st"; fi
 		due=1
 	fi
-	raw := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$since" 0
+	raw := mxc_sync "$MXS_SERVER" "$MXS_CA" "$MXS_TOKEN" "$since" 0 "" "$presence"
 	st=$?
 	if [ "$st" != 0 ]; then
 		mxs_fail "$MXC_ERR"
@@ -2140,9 +2142,9 @@ fn mxs_save_since(dir, next) {
 	printf '%s\n' "$next" > "$dir/since.tmp" && mv "$dir/since.tmp" "$dir/since" || { mxs_fail "mxstore: how far the sync came could not be saved"; return 1; }
 }
 
-# mxs_sync_once DIR [RID]: take the lock, open the store, pull, save how far it came,
+# mxs_sync_once DIR [RID [PRESENCE]]: take the lock, open the store, pull, save how far it came,
 # close and let go. 5 when another sync holds the store.
-fn mxs_sync_once(dir, priority = "") {
+fn mxs_sync_once(dir, priority = "", presence = "") {
 	local st=0
 
 	if ! mxs_lock "$dir"; then
@@ -2151,7 +2153,7 @@ fn mxs_sync_once(dir, priority = "") {
 	fi
 	MXS_DIR=$dir
 	if mxs_once history mxs_archive && mxs_open "$dir"; then
-		mxs_pull
+		mxs_pull "$presence"
 		st=$?
 		if [ "$st" = 0 ]; then
 			mxs_save_since "$dir" "$MXS_NEXT"
@@ -2614,10 +2616,10 @@ fn mxs_create_job(dir, kind, what) {
 
 # mxs_sync_job DIR: one sync, said in one line on standard output, for a job (the
 # desktop's, or lib/mxsync.hibr): the one place the words are.
-fn mxs_sync_job(dir, priority = "") {
+fn mxs_sync_job(dir, priority = "", presence = "") {
 	local st=0
 
-	mxs_sync_once "$dir" "$priority" || st=$?
+	mxs_sync_once "$dir" "$priority" "$presence" || st=$?
 	if [ "$st" = 0 ]; then
 		echo "synced"
 	else

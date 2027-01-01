@@ -76,7 +76,14 @@
 #                                         line if omitted. Verifies by GET. Status 2
 #                                         for refusal or unconfirmed state. Even a
 #                                         match cannot prove visibility to others.
-#   mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON]]]
+#   mxc_put_presence SERVER CA TOKEN USER STATE [LINE]
+#                                         sends the write only. A successful PUT
+#                                         does not confirm the resulting status.
+#   mxc_confirm_presence SERVER CA TOKEN USER STATE [LINE]
+#                                         checks by GET, returning 2 on mismatch.
+#                                         Use these halves when a sync carrying the
+#                                         same state must run between them.
+#   mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON [PRESENCE]]]]
 #                                         listens once and returns, with the answer as
 #                                         JSON text. The caller reads next_batch from
 #                                         it, and keeps it, after it has kept what was
@@ -209,7 +216,7 @@
 # script that sources it keeps its own app name, description and version.
 declare -ga MXC_APPWAS
 MXC_APPWAS=("${APP_NAME-}" "${APP_DESC-}" "${APP_VER-}" "${APP_NAME+x}")
-app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.8.0
+app mxc "The Matrix library of huitrix: sign in, listen, rooms, older messages, writing and files" 0.8.1
 if [ -n "${MXC_APPWAS[3]}" ]; then
 	APP_NAME=${MXC_APPWAS[0]}
 	APP_DESC=${MXC_APPWAS[1]}
@@ -558,8 +565,14 @@ fn mxc_presence(server, ca, tok, user) {
 }
 
 fn mxc_set_presence(server, ca, tok, user, state, line = "") {
+	mxc_put_presence "$server" "$ca" "$tok" "$user" "$state" "$line" || return
+	mxc_confirm_presence "$server" "$ca" "$tok" "$user" "$state" "$line"
+}
+
+# The desktop sync job sends the same state on its poll between PUT and GET.
+fn mxc_put_presence(server, ca, tok, user, state, line = "") {
 	local path body out
-	local -A request got
+	local -A request
 	if ! mxc_presence_state "$state"; then
 		mxc_fail 1 "mxc: presence must be online, unavailable or offline"
 		return 1
@@ -570,7 +583,13 @@ fn mxc_set_presence(server, ca, tok, user, state, line = "") {
 	request["status_msg"]=$line
 	body := json emit request || return 1
 	out := mxc_req PUT "$server" "$ca" "$tok" "$path" "$body" || return
-	# Some servers acknowledge a write while presence is disabled.
+	ret ""
+}
+
+# Some servers acknowledge a write while presence is disabled.
+fn mxc_confirm_presence(server, ca, tok, user, state, line = "") {
+	local -A got
+	line := mxc_clean "$line"
 	got := mxc_presence "$server" "$ca" "$tok" "$user" || return
 	if [ "${got["presence"]}" != "$state" ] || [ "${got["status_msg"]-}" != "$line" ]; then
 		mxc_fail 2 "mxc: the server did not confirm your status. Presence may be switched off."
@@ -579,11 +598,11 @@ fn mxc_set_presence(server, ca, tok, user, state, line = "") {
 	ret ""
 }
 
-# mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON]]]: listen once. With
+# mxc_sync SERVER CA TOKEN [SINCE [WAIT_MS [FILTER_JSON [PRESENCE]]]]: listen once. With
 # no SINCE it is the whole picture; with it, what came after. It waits at most
 # WAIT_MS (0: answers at once) and returns; the sync answer is JSON text in
 # RET. The library keeps no position: the caller keeps next_batch.
-fn mxc_sync(server, ca, tok, since = "", wait = 0, filter = "") {
+fn mxc_sync(server, ca, tok, since = "", wait = 0, filter = "", presence = "") {
 	local path out e
 	local -A S
 
@@ -596,6 +615,10 @@ fn mxc_sync(server, ca, tok, since = "", wait = 0, filter = "") {
 		return 1
 	fi
 	path="$MXC_V3/sync?timeout=$wait"
+	if [ -n "$presence" ]; then
+		mxc_presence_state "$presence" || { mxc_fail 1 "mxc_sync: invalid presence"; return 1; }
+		path+="&set_presence=$presence"
+	fi
 	if [ -n "$since" ]; then
 		e := mxc_enc "$since" || return
 		path+="&since=$e"

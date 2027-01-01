@@ -153,12 +153,13 @@
 
 strict
 
-app huitrix "huitrix, an early version: Matrix chat saved here" 0.12.0
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.13.0
 # replaces: apps/messenger
 # needs: lib/mxstore
 # modules: db bytes fetch html
 # part: apps/huitrixcommands.hibr
 # part: apps/huitrixaccount.hibr
+# part: menubar/huitrixbar.hibr
 # part: apps/huitrixlist.hibr
 # part: apps/huitrixroom.hibr
 # part: apps/huitrixreact.hibr
@@ -177,13 +178,14 @@ command -v dt_app > /dev/null && dt_app huitrix "huitrix" 32 110 once "☺"
 #   MSG_REACTS    pictures, names or number: how a reaction shows who gave it
 #   MSG_SENTPICS  ask (a picture somebody sent is drawn when p asks) or once (drawn by itself,
 #                 fetched in the background; it is never opened by itself)
+declare -g MSG_BAR="${MSG_BAR-1}"
 declare -g MSG_ATSTART="${MSG_ATSTART-1}"
 declare -g MSG_SHOWPICS="${MSG_SHOWPICS-1}"
 declare -g MSG_PICSIZE="${MSG_PICSIZE-small}"
 declare -g MSG_REACTS="${MSG_REACTS-pictures}"
 declare -g MSG_SENTPICS="${MSG_SENTPICS-ask}"
 command -v dt_keep > /dev/null &&
-	dt_keep MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
+	dt_keep MSG_BAR MSG_ATSTART MSG_SHOWPICS MSG_PICSIZE MSG_REACTS MSG_SENTPICS
 
 # Where the window was left (ticket 23410), kept by the desktop so that it is so the next time:
 #   MSG_LISTW  the list's width, where the line between it and the conversation was dragged to

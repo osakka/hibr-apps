@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixaccount "huitrix. Sign-in, sync, notifications and shared utilities." 0.1.2
+app huitrixaccount "huitrix. Sign-in, sync, notifications and shared utilities." 0.1.3
 
 # The account's folder.
 fn msg_dir() { ret "${XDG_DATA_HOME:-$HOME/.local/share}/hibr/huitrix/main"; }
@@ -54,8 +54,13 @@ fn msg_signoutjob() {
 fn msg_signedout(int n, int st) {
 	local id=${DTJ[$n]["tag"]} l why
 
-	[ -n "${MG[$id]["mode"]-}" ] || return 0
 	l := dt_joblast "$n"
+	if [[ $l == signedout* ]]; then
+		dt_untick msg_tick
+		msg_state 0 0 0 ""
+		id=$MSG_WINDOW
+	fi
+	[ -n "$id" ] && [ -n "${MG[$id]["mode"]-}" ] || return 0
 	case $l in
 	signedout*)
 		MG[$id]["typing"]=
@@ -345,6 +350,7 @@ fn msg_exit() {
 	MSG_EXITING=1
 	MSG_CHECKED=
 	dt_untick msg_tick
+	msg_state 0 0 0 ""
 	[ -z "$MSG_WINDOW" ] || dt_del "$MSG_WINDOW"
 	return 0
 }
@@ -388,7 +394,7 @@ fn msg_sync(quiet = "", room = "") {
 	MSG_LAST=$EPOCHSECONDS
 	want=$MSG_WANT
 	MSG_WANT=
-	if ! dt_job sync main msg_synced mxs_sync_job "$d" "$want"; then
+	if ! dt_job sync main msg_synced msg_pull "$d" "$want"; then
 		MSG_SYNC_VISIBLE=
 		MSG_SYNC_ERROR="The sync could not be started"
 		msg_state 1 0 "$MSG_UNREAD" "$MSG_NEWEST"
@@ -399,7 +405,8 @@ fn msg_sync(quiet = "", room = "") {
 fn msg_synced(int n, int st) {
 	local id=$MSG_WINDOW l why connected=0
 
-	[ -z "$MSG_EXITING" ] || return 0
+	[ -z "$MSG_EXITING" ] && [ "$MSG_SIGNED" = 1 ] || return 0
+	msg_presence_result "$n"
 
 	MSG_SYNC_VISIBLE=
 	MSG_SYNC_ERROR=
@@ -448,7 +455,7 @@ fn msg_synced(int n, int st) {
 		msg_state 1 "$connected" "$MSG_UNREAD" "$MSG_NEWEST"
 	fi
 	# somebody turned back to a room's oldest message meanwhile: that room is fetched now
-	if [ -n "$MSG_WANT" ]; then msg_sync quiet; fi
+	if [ -n "$MSG_WANT$MSG_PENDING_STATUS" ]; then msg_sync quiet; fi
 	[ -z "$id" ] || dt_want 0
 	return 0
 }
@@ -483,7 +490,7 @@ fn msg_notify() {
 			who := mxs_plain "${MXS_ROOMS[$i]["who"]}"
 			body := mxs_plain "${MXS_ROOMS[$i]["body"]}"
 			(( ${#body} <= MSG_NOTE_MAX )) || body="${body:0:$((MSG_NOTE_MAX - 1))}…"
-			if command -v dt_notifyfrom > /dev/null; then
+			if [ "$MSG_STATUS" != quiet ] && command -v dt_notifyfrom > /dev/null; then
 				# a 1:1 is called by the other person, so "WHO in ROOM" would say the name twice
 				if [ "${MXS_ROOMS[$i]["direct"]-0}" = 1 ]; then
 					dt_notifyfrom "huitrix" "$who: $body" msg_show "$rid"
