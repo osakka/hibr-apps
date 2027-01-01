@@ -100,14 +100,19 @@
 # up and down, or by a click on it.
 #
 # The search (/): one field, and whatever is typed is read by the library
-# (mxs_read) into readings: a person, a room, a time or a word, each shown above
-# the hits and each to be dropped (the number of a reading, or a click on it; again
-# it is searched as a word, and again as it was read). The hits come newest first on
-# every key, older ones in the next frames. Up and down move through them and the
+# (mxs_read) into readings: a person, a room, a time or a word, each shown at the
+# head of the hits and each to be dropped (the number of a reading, or a click on it;
+# again it is searched as a word, and again as it was read). The hits come newest first
+# on every key, older ones in the next frames. Up and down move through them and the
 # conversation around the one the cursor is on shows beside them; enter or a click
-# opens it in its room, at that message. In a window narrower than MSG_NARROW the
-# hits are small conversations at full width. Escape leaves the search and the room
+# opens it in its room, at that message. Escape leaves the search and the room
 # that was open is as it was. Nothing of how a field is read is in this file.
+# The search is laid out as the room view is, at every width (ticket 17251): the hits
+# where the list is and drawn as its rooms are (short names, the room's face, the same
+# bar), the readings where it has a heading, and beside them the conversation drawn
+# by the room's own drawing under the room's head, the hit marked with the bar of the
+# accent and its words; the one drawing of a conversation, in the room, in a thread
+# and beside a hit. The desktop's search bar is on the bottom row.
 #
 # The look (ticket 19801, the drawing the owner chose on ticket 19001). The window is laid out
 # on the desktop's grounds (hibr 0.99.631), and mixes no colour of its own. The list is a pane
@@ -153,7 +158,7 @@
 
 strict
 
-app huitrix "huitrix, an early version: Matrix chat saved here" 0.13.0
+app huitrix "huitrix, an early version: Matrix chat saved here" 0.14.0
 # replaces: apps/messenger
 # needs: lib/mxstore
 # modules: db bytes fetch html
@@ -265,13 +270,8 @@ declare -g MSG_TYPING_AGAIN=25
 declare -g MSG_READ_WAIT=15
 # How many characters of a message a notification shows.
 declare -g MSG_NOTE_MAX=80
-# A window narrower than this many columns shows the hits as small conversations
-# (way B of the search); the one place that says where narrow begins.
-declare -g MSG_NARROW=80
 # How many hits are kept at most, however far the history goes.
 declare -g MSG_HITS_MAX=100
-# How many hits one frame reads the conversation of, in a narrow window.
-declare -g MSG_CTX_STEP=4
 declare -ga MSG_ORDER=(server user pass ok choose)
 declare -g MSG_DIR=
 declare -g MSG_SERVER=

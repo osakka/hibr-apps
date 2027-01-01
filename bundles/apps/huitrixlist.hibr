@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixlist "huitrix. Room list and selection." 0.2.1
+app huitrixlist "huitrix. Room list and selection." 0.3.0
 
 # --- reading the store ------------------------------------------------------
 
@@ -549,54 +549,69 @@ fn msg_drawsec(int id, int r, int lw, sec, keys, int empty = 0) {
 # is on DT_CARD with a bar beside it, in the accent while the list has the keys (KEYS is list and no
 # heading has them) and DT_SOFT while they are elsewhere. Every row of it answers a click.
 fn msg_drawlistrow(int id, int r, int lw, int i, keys, int rh = 3) {
-	local on=$DT_PANE s= nm l2 u badge= tm= t nw nx=3 ink=$DT_INK bold= bar tall=$((rh - 1)) k
+	local nm lead= l2 u=${MGR[$id][$i]["unread"]:-0} tm= ink= s=0 bar=$DT_SOFT
 
 	nm=${MGR[$id][$i]["name"]}
 	if [ "${MGR[$id][$i]["enc"]}" = 1 ]; then
 		nm="x $nm"
 		l2="not read yet"
 		ink=$DT_SOFT
+		u=0
 	elif [ "${MGR[$id][$i]["ts"]}" = 0 ]; then
 		l2="no messages yet"
 	else
-		l2="${MGR[$id][$i]["who"]}: ${MGR[$id][$i]["body"]}"
+		lead="${MGR[$id][$i]["who"]}: "
+		l2=${MGR[$id][$i]["body"]}
 	fi
 	if [ "${MGR[$id][$i]["ts"]}" != 0 ]; then tm := msg_short "${MGR[$id][$i]["ts"]}"; fi
-	u=${MGR[$id][$i]["unread"]:-0}
-	if (( u > 0 )) && [ "${MGR[$id][$i]["enc"]}" != 1 ]; then
+	if [ "$i" = "${MG[$id]["sel"]:-0}" ]; then s=1; fi
+	if [ "$keys" = list ] && [ -z "${MG[$id]["hsec"]-}" ]; then bar=$DT_ACTIVE; fi
+	msg_putrow "$id" "$r" "$lw" "$rh" "room:$i" "${MGR[$id][$i]["rid"]}" "${MGR[$id][$i]["name"]}" "${MGR[$id][$i]["av"]-}" \
+		"$nm" "$tm" "$lead" "$l2" "$u" "$s" "$bar" "$ink" 0 "$i"
+}
+
+# One row of a list from row R, RH rows with its row of air, LW wide: the rooms' (msg_drawlistrow)
+# and the search's hits (msg_drawhits, ticket 17251) are drawn by it alike. The face of room RID,
+# named FACE, with picture AV, where faces are shown (the one picture setting, as beside the words:
+# none when they are off, Large where chosen); NAME in INK (DT_INK when empty), bold while U are
+# unread or it is chosen (SEL), and TM at the right, which goes before the name is cut; under them
+# LEAD (who said it) and L2, the words, and U filled in the accent (a number, so that it does not
+# depend on the colour). With MARKS the words of MGT are marked in L2, which starts a little before
+# the first of them when that is further in (msg_snip). The chosen row is on DT_CARD with a bar
+# beside it in BAR. Every row of it answers a click, as REG. RI is where the room is in MGR (-1 when
+# it is not there): a chat of two is named by the person in it (msg_peer_name).
+fn msg_putrow(int id, int r, int lw, int rh, reg, rid, face, av, nm, tm, lead, l2, int u, int sel, bar, ink = "", int marks = 0, int ri = -1) {
+	local on=$DT_PANE badge= t nw nx=3 tall=$((rh - 1)) k
+
+	[ -n "$ink" ] || ink=$DT_INK
+	if (( u > 0 )); then
 		badge=" $u "
 		(( u < 100 )) || badge=" 99+ "
-		bold=1
 	fi
-	if [ "$i" = "${MG[$id]["sel"]:-0}" ]; then
-		s=1
-		on=$DT_CARD
-	fi
+	(( ! sel )) || on=$DT_CARD
 	console pen "$DT_INK" "$on"
 	console fill -p "w$id" "$r" 1 "$tall" "$lw" " "
-	if [ -n "$s" ]; then
-		bar=$DT_SOFT
-		if [ "$keys" = list ] && [ -z "${MG[$id]["hsec"]-}" ]; then bar=$DT_ACTIVE; fi
+	if (( sel )); then
 		console pen "$DT_INK" "$bar"
 		console fill -p "w$id" "$r" 1 "$tall" 1 " "
 	fi
 	if [ "${MSG_SHOWPICS-1}" = 1 ]; then
 		msg_avsize
-		msg_avatar "$id" "$r" 3 "${MGR[$id][$i]["rid"]}" "${MGR[$id][$i]["name"]}" "${MGR[$id][$i]["av"]-}"
+		msg_avatar "$id" "$r" 3 "$rid" "$face" "$av"
 		nx=$((3 + MSG_AV_COLS + 1))
 	fi
 	# the name from column NX to the column before the last of the list, the time at its right end
 	nw=$((lw - nx))
 	# Unread includes both rooms and direct chats.
-	if [ "${MGR[$id][$i]["direct"]-0}" = 1 ]; then
-		nm := msg_peer_name "${MGR[$id][$i]["peer"]-}" "$nm" "$nw"
+	if (( ri >= 0 )) && [ "${MGR[$id][$ri]["direct"]-0}" = 1 ]; then
+		nm := msg_peer_name "${MGR[$id][$ri]["peer"]-}" "$nm" "$nw"
 	fi
 	if [ -n "$tm" ] && (( ${#nm} + 1 + ${#tm} > nw )); then tm=; fi
 	if [ -n "$tm" ]; then
 		console pen "$DT_SOFT" "$on"
 		console put -p "w$id" "$r" $((lw - ${#tm})) "$tm"
 	fi
-	if [ -n "$bold" ] || [ -n "$s" ]; then console pen "$ink" "$on" bold; else console pen "$ink" "$on"; fi
+	if [ -n "$badge" ] || (( sel )); then console pen "$ink" "$on" bold; else console pen "$ink" "$on"; fi
 	t := msg_cut "$nm" "$nw"
 	console put -p "w$id" "$r" "$nx" "$t"
 	if [ -n "$badge" ]; then
@@ -607,10 +622,15 @@ fn msg_drawlistrow(int id, int r, int lw, int i, keys, int rh = 3) {
 	else
 		console pen "$DT_SOFT" "$on"
 	fi
-	t := msg_fit "$l2" "$nw"
-	console put -p "w$id" $((r + 1)) "$nx" "$t"
+	if (( marks )) && (( nw - ${#lead} >= 12 )); then
+		t := msg_snip "$l2" $((nw - ${#lead}))
+		msg_putmarked "$id" $((r + 1)) "$nx" "$lead$t"
+	else
+		t := msg_fit "$lead$l2" "$nw"
+		console put -p "w$id" $((r + 1)) "$nx" "$t"
+	fi
 	for ((k = 0; k < tall; k++)); do
-		dt_wreg "$id" $((r + k)) 1 "$lw" "room:$i"
+		dt_wreg "$id" $((r + k)) 1 "$lw" "$reg"
 	done
 }
 
@@ -688,13 +708,22 @@ fn msg_created(int n, int st) {
 	dt_want 0
 }
 
-# The name of room RID, as the rooms were read.
-fn msg_roomname(int id, rid) {
-	local i n=${MG[$id]["n"]:-0} nm=
+# Where room RID is in MGR, as the rooms were read; -1 when it is not there.
+fn msg_roomidx(int id, rid) {
+	local i n=${MG[$id]["n"]:-0}
 
 	for ((i = 0; i < n; i++)); do
-		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then nm=${MGR[$id][$i]["name"]}; break; fi
+		if [ "${MGR[$id][$i]["rid"]}" = "$rid" ]; then ret "$i"; return 0; fi
 	done
+	ret -1
+}
+
+# The name of room RID, as the rooms were read.
+fn msg_roomname(int id, rid) {
+	local i nm=
+
+	i := msg_roomidx "$id" "$rid"
+	(( i < 0 )) || nm=${MGR[$id][$i]["name"]}
 	[ -n "$nm" ] || nm := mxs_plain "$rid"
 	ret "$nm"
 }

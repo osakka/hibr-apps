@@ -269,10 +269,10 @@
     },
     "apps/huitrix": {
       "title": "huitrix",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/huitrix.hibr",
-      "sha256": "4d685c99489eea3a0bd49f1ab6c8cdbcfa36feb2d992df3b94b095217c43d54c",
+      "sha256": "f224fe986d6e4d88ca14351db76e8cdbed761cb8eda67b03a42740be56902a0e",
       "about": "huitrix, an early version: Matrix chat saved here\n\na Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",
@@ -287,7 +287,7 @@
           "kind": "apps",
           "as": "huitrixcommands.hibr",
           "path": "bundles/apps/huitrixcommands.hibr",
-          "sha256": "c7ab72467454301e6312cb37acba5c0d83d6af02177a6fcc00e41680b3650283"
+          "sha256": "601692c48c0b090466e930c8204489a2d3a299c0e882b65591dad5b92fb2b666"
         },
         {
           "kind": "apps",
@@ -305,13 +305,13 @@
           "kind": "apps",
           "as": "huitrixlist.hibr",
           "path": "bundles/apps/huitrixlist.hibr",
-          "sha256": "0c6dfd6f711e8b8a7492254ba092895a9330b037db3a6e0e455ba2a38387ed36"
+          "sha256": "4349c315b5bece6126700c2afa0a423b1228eadb2b1becc7e162246a0a0a5db4"
         },
         {
           "kind": "apps",
           "as": "huitrixroom.hibr",
           "path": "bundles/apps/huitrixroom.hibr",
-          "sha256": "e81b316a1270b0fc918198902a40dca9227dbd784ed4c592fe77c1052e44d919"
+          "sha256": "34528e4082f2d215f16382984e0ba26dfe8a01c86de4539ee7c088cc6d69e2e6"
         },
         {
           "kind": "apps",
@@ -335,7 +335,7 @@
           "kind": "apps",
           "as": "huitrixsearch.hibr",
           "path": "bundles/apps/huitrixsearch.hibr",
-          "sha256": "f25d0ef80af273ccb881b840ff53b2fa2b7864125b6bfcd3684c6bce73d9e5ec"
+          "sha256": "061842c06a359a8324b4d6b1f7dbd4faa2b488535c9b07efe13f54d9c503f37c"
         },
         {
           "kind": "control-panel",
@@ -386,7 +386,7 @@
           "kind": "apps",
           "as": "huitrixcommands.hibr",
           "path": "bundles/apps/huitrixcommands.hibr",
-          "sha256": "c7ab72467454301e6312cb37acba5c0d83d6af02177a6fcc00e41680b3650283"
+          "sha256": "601692c48c0b090466e930c8204489a2d3a299c0e882b65591dad5b92fb2b666"
         },
         {
           "kind": "apps",
@@ -398,13 +398,13 @@
           "kind": "apps",
           "as": "huitrixlist.hibr",
           "path": "bundles/apps/huitrixlist.hibr",
-          "sha256": "0c6dfd6f711e8b8a7492254ba092895a9330b037db3a6e0e455ba2a38387ed36"
+          "sha256": "4349c315b5bece6126700c2afa0a423b1228eadb2b1becc7e162246a0a0a5db4"
         },
         {
           "kind": "apps",
           "as": "huitrixroom.hibr",
           "path": "bundles/apps/huitrixroom.hibr",
-          "sha256": "e81b316a1270b0fc918198902a40dca9227dbd784ed4c592fe77c1052e44d919"
+          "sha256": "34528e4082f2d215f16382984e0ba26dfe8a01c86de4539ee7c088cc6d69e2e6"
         },
         {
           "kind": "apps",
@@ -428,7 +428,7 @@
           "kind": "apps",
           "as": "huitrixsearch.hibr",
           "path": "bundles/apps/huitrixsearch.hibr",
-          "sha256": "f25d0ef80af273ccb881b840ff53b2fa2b7864125b6bfcd3684c6bce73d9e5ec"
+          "sha256": "061842c06a359a8324b4d6b1f7dbd4faa2b488535c9b07efe13f54d9c503f37c"
         },
         {
           "kind": "control-panel",
@@ -2247,10 +2247,10 @@
     },
     "huitrix": {
       "title": "huitrix",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "kind": "apps",
       "bundle": "bundles/apps/Internet/huitrix.hibr",
-      "sha256": "4d685c99489eea3a0bd49f1ab6c8cdbcfa36feb2d992df3b94b095217c43d54c",
+      "sha256": "f224fe986d6e4d88ca14351db76e8cdbed761cb8eda67b03a42740be56902a0e",
       "about": "huitrix, an early version: Matrix chat saved here\n\na Matrix chat client for the hibr desktop. The first time it asks for a server and an account; after that it shows two columns: the rooms, each with what was said last, and the open conversation beside them. An encrypted room is dim with an x, and says plainly that it is not read yet. It reads and writes: a message box at the foot of an open room, and a reply to a chosen message. / opens the search (hibr's own search bar).\n\nEverything it shows is read from the store of lib/mxstore.hibr, kept under ~/.local/share/hibr/huitrix/main. The store is opened, read and closed, never held, since the sync and the send (mxs_send, which takes the same lock) are the only writers. The sync, the send and the sign in run as jobs (dt_job), so no callback waits for the network. The password is typed into a field, handed to the job in a variable of this process, and forgotten at once; it is never on a command line, in the store or in a log. The token is read by the send job from the account file, and is never an argument.",
       "licence": "LGPL-3.0-or-later",
       "author": "Omar Sakka",

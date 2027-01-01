@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.1.4
+app huitrixcommands "huitrix. Desktop callbacks, commands and menus." 0.2.0
 
 # --- the window -------------------------------------------------------------
 
@@ -499,8 +499,8 @@ fn msg_escape(int id) {
 # conversation is counted from its newest line, as page up and page down count it, so reading
 # further back by wheel is reading further back by page up; a view that moves does not move the
 # choice. While the search is up, the wheel over the hits moves them, and over the conversation
-# beside them moves that, as in the room (the review of ticket 23410); a narrow window's hits are the
-# whole width, and the wheel goes through them. While a list of people stands over the room, the
+# beside them moves that, as in the room (the review of ticket 23410), at every width
+# (ticket 17251). While a list of people stands over the room, the
 # wheel over the room's side moves the list, and the room under it stays where it was.
 fn huitrix_wheel(int id, dir, int r = 0, int c = 0) {
 	local top nl vm n vis step=${DT_SCROLLWHEEL:-3}
@@ -508,11 +508,6 @@ fn huitrix_wheel(int id, dir, int r = 0, int c = 0) {
 	[ "${MG[$id]["mode"]-}" = rooms ] || return 0
 	case $dir in up | down) ;; *) return 0 ;; esac
 	if msg_sq_showing "$id"; then
-		if [ -n "${MG[$id]["narrow"]-}" ]; then
-			if [ "$dir" = up ]; then step=-1; else step=1; fi
-			msg_sq_move "$id" $(( ${MG[$id]["hsel"]:-0} + step ))
-			return 0
-		fi
 		if (( c <= ${MG[$id]["lw"]:-0} + 1 )); then
 			top := dt_scrollmove "$dir" "${MG[$id]["htop"]:-0}" "${MG[$id]["nh"]:-0}" "${MG[$id]["hvis"]:-5}" "$step"
 			MG[$id]["htop"]=$top
@@ -631,11 +626,9 @@ fn huitrix_mouse(int id, act, btn, int r, int c, mods = "") {
 	fi
 	if [ "$act" = press ] && [ "$btn" = left ] && [ "${MG[$id]["mode"]-}" = rooms ] && [ -z "${MG[$id]["whom"]-}" ] &&
 	   (( c == ${MG[$id]["lw"]:-0} + 1 && r >= 1 && r <= ${MG[$id]["ldr"]:-0} )); then
-		# a narrow window's search has no line: its hits are the whole width
-		if ! msg_sq_showing "$id" || [ -z "${MG[$id]["narrow"]-}" ]; then
-			MG[$id]["split"]=1
-			return 0
-		fi
+		# the search is cut at the same line at every width (ticket 17251)
+		MG[$id]["split"]=1
+		return 0
 	fi
 	# while the box has the keys, a press in it puts the cursor where it lands and a drag selects:
 	# the textarea's own (ticket 19807)
@@ -748,6 +741,7 @@ fn huitrix_click(int? id = "", int? r = "", int? c = "", btn = "") {
 		dtsearch) dt_searchopen "$id" ;;
 		hit:*) msg_sq_open "$id" "${tag#hit:}" ;;
 		rd:*) msg_sq_cycle "$id" "${tag#rd:}" ;;
+		rdmore) msg_sq_more "$id" ;;
 		esac
 		;;
 	esac

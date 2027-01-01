@@ -4,7 +4,7 @@
 
 strict
 
-app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.1.3
+app huitrixroom "huitrix. Conversation, links, typing and receipts." 0.2.0
 
 # Only a window has typing and read receipts.
 fn msg_live(int id) {
@@ -840,13 +840,15 @@ fn msg_emptyline(int id, int rw, int rep) {
 	ret "$t"
 }
 
-# One conversation, from the lines msg_layout made: its title on row R0, and its
-# lines on the rows below it down to row LAST, the newest at the bottom, from the
-# line MG off. The message picked out (a hit that was opened) has its own colour, a
-# bar beside it, and is brought to the middle once. With MARKS the words the search
-# is for are marked wherever they are.
+# One conversation, from the lines msg_layout made in blocks (ticket 19801): its title on row R0,
+# and its lines on the rows below it down to row LAST, the newest at the bottom, from the line MG
+# off, and the desktop's scrollbar at its right when it holds more than it shows. It is the one
+# drawing of a conversation, wherever it stands: the open room and its thread (REP 1) and the
+# conversation beside a hit (ticket 17251). The message picked out (a hit that was opened) is on
+# the accent with a bar beside it, and is brought to the middle once. With MARKS the words the
+# search is for are marked wherever they are.
 fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int rep = 0) {
-	local t nl vm off i r k who tm p m pk= kd sty x0s=$x0 rws=$rw x0b=$x0 rwb=$rw av=0
+	local t nl vm off i r k pk= x0s=$x0 rws=$rw x0b=$x0 rwb=$rw av=0
 
 	# REP: the open room, where a message may be chosen to reply to (its rows are
 	# registered as msg:N, and the chosen one is drawn in the selection's colours)
@@ -855,24 +857,23 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	console pen "$DT_INK" "$DT_FACE" bold
 	t := msg_fit "$title" "$rw"
 	console put -p "w$id" "$r0" "$x0" "$t"
-	# in the open room, where there is room for it, a person's picture (or their initials) stands
-	# beside what they say: the words stand in from the left by its width and one more
-	# the person's settings decide what stands there (ticket 14423): pictures beside the words, and
-	# how a reaction says who gave it (pictures where there is room, else the number as it always was)
+	# where there is room for it, a person's picture (or their initials) stands beside what they
+	# say: the words stand in from the left by its width and one more. The person's settings decide
+	# what stands there (ticket 14423): pictures beside the words, and how a reaction says who gave
+	# it (pictures where there is room, else the number as it always was)
 	msg_avsize
 	local rxm=number
-	if (( rep )); then
-		if [ "${MSG_SHOWPICS-1}" = 1 ] && (( rw >= MSG_AV_MIN )); then av=1; fi
-		case ${MSG_REACTS-pictures} in
-		names) rxm=names ;;
-		number) ;;
-		*) if (( rw >= MSG_AV_MIN )); then rxm=pictures; fi ;;
-		esac
-	fi
+	if [ "${MSG_SHOWPICS-1}" = 1 ] && (( rw >= MSG_AV_MIN )); then av=1; fi
+	case ${MSG_REACTS-pictures} in
+	names) rxm=names ;;
+	number) ;;
+	*) if (( rw >= MSG_AV_MIN )); then rxm=pictures; fi ;;
+	esac
 	local lkey="$av/$rxm/$MSG_AV_ROWS"
-	# the open room is laid out in blocks (ticket 19801); the search's conversation as before
+	# laid out again for another room, width or look; MG lblk says whether the open room laid it out,
+	# for msg_markread, so the search's conversation and the room's are laid out each for itself
 	if [ "${MG[$id]["lgen"]-}" != "${MG[$id]["gen"]}" ] || [ "${MG[$id]["lrw"]-}" != "$rw" ] || [ "${MG[$id]["lav"]-}" != "$lkey" ] || [ "${MG[$id]["lblk"]-}" != "$rep" ]; then
-		msg_layout "$id" "$rw" "$av" "$rxm" "$rep"
+		msg_layout "$id" "$rw" "$av" "$rxm" 1
 		MG[$id]["lgen"]=${MG[$id]["gen"]}
 		MG[$id]["lrw"]=$rw
 		MG[$id]["lav"]=$lkey
@@ -895,9 +896,6 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 	for ((i = 0; i < vm && off + i < nl; i++)); do
 		r=$((last - i))
 		k=$((off + i))
-		t=${MGL[$id][$k]["t"]}
-		p=${MGL[$id][$k]["p"]-}
-		kd=${MGL[$id][$k]["k"]}
 		# a thread's lines are drawn in, beside a bar, in a narrower width
 		x0=$x0s
 		rw=$rws
@@ -907,74 +905,11 @@ fn msg_drawconv(int id, int r0, int last, int x0, int rw, title, int marks, int 
 			x0=$((x0s + MSG_INDENT))
 			rw=$((rws - MSG_INDENT))
 		fi
-		# the open room: in blocks, and the whole width of a line answers a click
-		if (( rep )); then
-			msg_drawblk "$id" "$r" "$k" "$x0" "$rw" "$x0b" "$pk" "$off" "$rxm"
-			msg_regline "$id" "$r" "$k" "$x0b" "$rwb"
-			continue
-		fi
-		if [ -n "$p" ]; then
-			console pen "$DT_ACTIVE" "$DT_FACE" bold
-			console put -p "w$id" "$r" $((x0 - 1)) "▌"
-		fi
-		m=${MGL[$id][$k]["m"]-}
-		if [ -n "$pk" ] && [ "$m" = "$pk" ]; then
-			# the chosen message: its whole width, in the selection's colours
-			console pen "$DT_SELINK" "$DT_ACTIVE"
-			t=${t//$'\t'/  }
-			t := msg_fit "$t" "$rw"
-			console put -p "w$id" "$r" "$x0" "$t"
-		elif [ "${MGL[$id][$k]["k"]}" = H ]; then
-			who=${t%%$'\t'*}
-			tm=${t#*$'\t'}
-			if [ -n "$p" ]; then
-				console pen "$DT_SELINK" "$DT_ACTIVE" bold
-				t := msg_fit "$who  $tm" "$rw"
-				console put -p "w$id" "$r" "$x0" "$t"
-			else
-				console pen "$DT_ACTIVE" "$DT_FACE" bold
-				console put -p "w$id" "$r" "$x0" "$who"
-				console pen "$DT_DIM" "$DT_FACE"
-				console put -p "w$id" "$r" "$((x0 + ${#who} + 2))" "$tm"
-			fi
-		else
-			if [ -n "$p" ]; then
-				console pen "$DT_SELINK" "$DT_ACTIVE" bold
-				t := msg_fit "$t" "$rw"
-			elif [ "$kd" = Q ]; then
-				console pen "$DT_DIM" "$DT_FACE"
-			elif [ "$kd" = R ] || [ "$kd" = T ]; then
-				console pen "$DT_ACTIVE" "$DT_FACE"
-			elif [ "$kd" = N ]; then
-				console pen "$DT_ACTIVE" "$DT_FACE" bold
-			elif [ "$kd" = F ]; then
-				console pen "$DT_SELINK" "$DT_WELL"
-				t=" $t "
-			else
-				console pen "$DT_INK" "$DT_FACE"
-			fi
-			# this path draws the search's conversation alone, whose found words are marked (msg_putmarked):
-			# a message that came in HTML has its bold, italic, code, links and quotes, drawn by the
-			# desktop's dt_putstyled on the window's ground, as the open room has them on its block
-			# (msg_drawblk). The hit that was opened stays in the selection's one pen, as the chosen
-			# message does there: dt_putstyled has no pens for DT_ACTIVE (ticket 19017).
-			sty=
-			[ -n "$p" ] || sty=${MGL[$id][$k]["ls"]-}
-			if (( marks )); then
-				msg_putmarked "$id" "$r" "$x0" "$t" "$sty"
-			elif [ -n "$sty" ] && dt_has dt_putstyled; then
-				dt_putstyled "$id" "$r" "$x0" "$t" "$sty"
-			else
-				console put -p "w$id" "$r" "$x0" "$t"
-			fi
-		fi
-		# the links of a line answer a click on their own words, before the whole width does
-		if [ -n "${MGL[$id][$k]["lk"]-}" ]; then msg_linkreg "$id" "$r" "$x0" "$k"; fi
-		# the picture of a file, where its block of rows is wholly in view
-		if [ "$kd" = GT ] && [ -n "$m" ]; then msg_picat "$id" "$m" "$r" "$x0" "$k" "$off"; fi
+		msg_drawblk "$id" "$r" "$k" "$x0" "$rw" "$x0b" "$pk" "$off" "$rxm" "$marks"
+		# in the open room the whole width of a line answers a click
+		if (( rep )); then msg_regline "$id" "$r" "$k" "$x0b" "$rwb"; fi
 	done
-	# the open room has the desktop's scrollbar at its right, when it holds more than it shows
-	if (( rep )); then dt_scrollbar "$id" $((r0 + 1)) $((x0b + rwb + 1)) "$vm" "$nl" "$vm" $((nl - vm - off)) conv; fi
+	dt_scrollbar "$id" $((r0 + 1)) $((x0b + rwb + 1)) "$vm" "$nl" "$vm" $((nl - vm - off)) conv
 }
 
 # What a click on line K of the open room, at row R, does: the whole width from X0, RW wide,
@@ -1020,9 +955,10 @@ fn msg_whotip(int id, tag, uid) {
 # in the selection's colours, and a hit that was opened has a bar beside it too. X0 and RW are
 # the line's own (a thread's are drawn in), X0B the column of a person's picture, PK the chosen
 # message, OFF the first line in view, RXM how a reaction says who gave it (pictures, names, number).
-fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) {
+# With MARKS the words the search is for are marked in the text (msg_putmarked, ticket 17251).
+fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm, int marks = 0) {
 	local t=${MGL[$id][$k]["t"]} kd=${MGL[$id][$k]["k"]} m=${MGL[$id][$k]["m"]-} p=${MGL[$id][$k]["p"]-}
-	local g=${MGL[$id][$k]["g"]-} own=${MGL[$id][$k]["o"]-} bw bx bg ink soft who tm rl x
+	local g=${MGL[$id][$k]["g"]-} own=${MGL[$id][$k]["o"]-} bw bx bg ink soft who tm rl x sty
 
 	bw=$(( ${MGL[$id][$k]["w"]:-0} + 4 ))
 	(( bw >= 12 )) || bw=12
@@ -1122,8 +1058,15 @@ fn msg_drawblk(int id, int r, int k, int x0, int rw, int x0b, pk, int off, rxm) 
 			;;
 		esac
 		if [ -n "$t" ] && [ "$kd" != G ] && [ "$kd" != GT ]; then
-			if [ "$bg" != "$DT_ACTIVE" ] && [ -n "${MGL[$id][$k]["ls"]-}" ] && dt_has dt_putstyled; then
-				dt_putstyled "$id" "$r" $((bx + 2)) "$t" "${MGL[$id][$k]["ls"]}" "$bg"
+			# a message that came in HTML has its bold, italic, code, links and quotes on its block;
+			# the chosen one and a hit that was opened stay in the selection's one pen, for
+			# dt_putstyled has no pens for DT_ACTIVE (ticket 19017)
+			sty=
+			[ "$bg" = "$DT_ACTIVE" ] || sty=${MGL[$id][$k]["ls"]-}
+			if (( marks )); then
+				msg_putmarked "$id" "$r" $((bx + 2)) "$t" "$sty" "$bg"
+			elif [ -n "$sty" ] && dt_has dt_putstyled; then
+				dt_putstyled "$id" "$r" $((bx + 2)) "$t" "$sty" "$bg"
 			else
 				console put -p "w$id" "$r" $((bx + 2)) "$t"
 			fi
