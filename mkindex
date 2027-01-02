@@ -995,14 +995,17 @@ fn needsof(path, kind) {
 
 # A library of this catalogue a script loads and does not say it needs, as
 # `. "${BASH_SOURCE%/*}/mxc.hibr"` with no `# needs: lib/mxc`: installed by
-# itself it would come without it, and fail on the person's machine. Empty when
-# everything is said; `needs` is what needsof read.
+# itself it would come without it, and fail on the person's machine. One it
+# brings as a part of its own (`# part: lib/mxc.hibr`) comes with it, and is
+# said. Empty when everything is; `needs` is what needsof read.
 fn unsaid(path, kind, needs) {
-	local l n
+	local l n parts
 
 	case $kind in
 	themes | colours | lang | mods | bundles) ret ""; return 0 ;;
 	esac
+	parts := partsof "$path" "$kind"
+	parts=" $parts "
 	needs=" ${needs//,/ } "
 	while read -r l; do
 		case $l in
@@ -1014,6 +1017,7 @@ fn unsaid(path, kind, needs) {
 		n=${n##*/}
 		[ "${path##*/}" != "$n.hibr" ] && [ -f "$HERE/bundles/lib/$n.hibr" ] || continue
 		case $needs in *" lib/$n "*) continue ;; esac
+		case $parts in *" lib/$n.hibr "*) continue ;; esac
 		ret "$n"
 		return 0
 	done < "$path"

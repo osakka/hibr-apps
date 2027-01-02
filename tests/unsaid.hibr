@@ -1,0 +1,53 @@
+#!/usr/bin/env hibr
+#
+# unsaid -- mkindex refuses an app that loads a library and neither needs it
+# nor brings it, and passes one that does either.
+#
+#   hibr tests/unsaid.hibr
+#
+# Each case is a catalogue of its own in a scratch folder: one app, one
+# library. No key is there, so nothing is signed; and mkindex runs inside that
+# folder, since it takes away an index.json.asc it cannot renew where it stands.
+
+set -u
+
+HERE=${BASH_SOURCE%/*}
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+BAD=0
+
+# One catalogue holding the app with that header line, indexed.
+fn indexed(line) {
+	rm -rf "$W/t"
+	mkdir -p "$W/t/bundles/apps" "$W/t/bundles/lib"
+	cp "$HERE/../mkindex" "$HERE/../archof.hibr" "$W/t/"
+	printf '%s\n' '#!/usr/bin/env hibr' '#' '# probe -- a probe' '#' '# It loads a library.' '#' \
+		'# SPDX-License-Identifier: LGPL-3.0-or-later' '# author: A Tester' '# hibr: 0.99.600' \
+		'app probe "A probe" 1.0' "$line" \
+		'. "${BASH_SOURCE%/*}/../lib/plib.hibr"' > "$W/t/bundles/apps/probe.hibr"
+	printf '%s\n' '#!/usr/bin/env hibr' '#' '# plib -- a library' '#' '# It is loaded.' '#' \
+		'# SPDX-License-Identifier: LGPL-3.0-or-later' '# author: A Tester' '# hibr: 0.99.600' \
+		'app plib "A library" 1.0' > "$W/t/bundles/lib/plib.hibr"
+	(cd "$W/t" && APT_GNUPGHOME=$W/nokeys HIBR_TREE=$W/notree hibr ./mkindex) > "$W/out" 2>&1
+}
+
+# What a case should do, and whether it did.
+fn check(what, int want, text, int got) {
+	if [ "$got" = "$want" ] && grep -qF -- "$text" "$W/out"; then
+		printf 'ok   %s\n' "$what"
+	else
+		printf 'FAIL %s (status %s)\n' "$what" "$got"
+		tail -5 "$W/out"
+		BAD=1
+	fi
+}
+
+indexed "# needs: lib/plib"
+check "a library it needs" 0 "2 entries" "$?"
+indexed "# part: lib/plib.hibr"
+check "a library it brings as a part, no entry of its own" 0 "1 entries" "$?"
+indexed "# modules: db"
+check "a library it neither needs nor brings" 1 "it loads lib/plib and does not say so" "$?"
+indexed "# part: lib/plib2.hibr"
+check "a part whose name only begins the same" 1 "it loads lib/plib and does not say so" "$?"
+exit "$BAD"
